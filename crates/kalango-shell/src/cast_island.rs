@@ -5,17 +5,17 @@
 //! Resuming is not here: the service takes it only from Kalango Cast's own connection, so "Resume" opens the app.
 
 use std::cell::RefCell;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{glib, Align, Orientation};
+use kalango_i18n::tr;
 use serde_json::{json, Value};
 
-use crate::i18n::tr;
-use crate::ui::{caixa, rotulo};
+use crate::superficies::{caixa, rotulo};
 
 /// What the island needs of a recording.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,7 +32,11 @@ fn socket() -> Option<PathBuf> {
 
 /// One request to the recording service (blocking, short timeout: for a worker thread).
 pub fn call(method: &str, params: Value) -> Result<Value, String> {
-    let sock = socket().ok_or("XDG_RUNTIME_DIR")?;
+    call_at(&socket().ok_or("XDG_RUNTIME_DIR")?, method, params)
+}
+
+/// [`call`] on a given socket.
+pub fn call_at(sock: &std::path::Path, method: &str, params: Value) -> Result<Value, String> {
     let mut s = UnixStream::connect(sock).map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(2))).ok();
     s.set_write_timeout(Some(Duration::from_secs(2))).ok();
@@ -140,40 +144,39 @@ pub fn island(centro: &gtk::Stack) {
     b.set_popover(Some(&pop));
     centro.add_named(&b, Some("cast"));
 
-    // the service's state, read once a second off the GTK thread while its socket exists
-    let (tx, rx) = async_channel::bounded::<Option<CastState>>(1);
-    std::thread::Builder::new()
-        .name("kalango-cast-ilha".into())
-        .spawn(move || loop {
-            let st = if socket().is_some_and(|s| s.exists()) { call("record.status", json!({})).ok().and_then(|v| state_of(&v)) } else { None };
-            if tx.send_blocking(st).is_err() {
-                return;
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        })
-        .ok();
+    // the service's state, read once a second off the GTK thread while its socket exists (never two reads at once)
+    let reading = std::rc::Rc::new(std::cell::Cell::new(false));
     let centro = centro.downgrade();
-    glib::spawn_future_local(async move {
-        while let Ok(st) = rx.recv().await {
-            let Some(c) = centro.upgrade() else { return };
-            let was = STATE.with(|s| s.replace(st.clone()));
-            match &st {
-                Some(s) => {
-                    tempo.set_label(&clock(s.seconds));
-                    estado.set_label(if s.paused { tr("Kalango Cast · paused") } else { tr("Kalango Cast · recording") });
-                    pause.set_visible(!s.paused);
-                    resume.set_visible(s.paused);
-                    replay.set_visible(s.replay);
-                    // an approval waiting, or the shell's own recording, keep the island
-                    let busy = matches!(c.visible_child_name().as_deref(), Some("pedido" | "gravando"));
-                    if !busy {
-                        c.set_visible_child_name("cast");
-                    }
-                }
-                None if was.is_some() && c.visible_child_name().as_deref() == Some("cast") => crate::focus_session::idle_island(&c),
-                None => {}
-            }
+    glib::timeout_add_local(Duration::from_secs(1), move || {
+        let Some(c) = centro.upgrade() else { return glib::ControlFlow::Break };
+        if reading.replace(true) {
+            return glib::ControlFlow::Continue;
         }
+        let (reading, tempo, estado, pause, resume, replay) = (reading.clone(), tempo.clone(), estado.clone(), pause.clone(), resume.clone(), replay.clone());
+        crate::lateral::em_segundo_plano(
+            || if socket().is_some_and(|s| s.exists()) { call("record.status", json!({})).ok().and_then(|v| state_of(&v)) } else { None },
+            move |st: Option<CastState>| {
+                reading.set(false);
+                let was = STATE.with(|s| s.replace(st.clone()));
+                match &st {
+                    Some(s) => {
+                        tempo.set_label(&clock(s.seconds));
+                        estado.set_label(if s.paused { tr("Kalango Cast · paused") } else { tr("Kalango Cast · recording") });
+                        pause.set_visible(!s.paused);
+                        resume.set_visible(s.paused);
+                        replay.set_visible(s.replay);
+                        // an approval waiting, or the shell's own recording, keep the island
+                        let busy = matches!(c.visible_child_name().as_deref(), Some("pedido" | "gravando"));
+                        if !busy {
+                            c.set_visible_child_name("cast");
+                        }
+                    }
+                    None if was.is_some() && c.visible_child_name().as_deref() == Some("cast") => crate::focus_session::idle_island(&c),
+                    None => {}
+                }
+            },
+        );
+        glib::ControlFlow::Continue
     });
 }
 
@@ -192,20 +195,30 @@ mod tests {
 
     #[test]
     fn no_service_is_an_error_not_a_hang() {
-        // a runtime folder with no socket: the call fails at once
-        let dir = std::env::temp_dir().join(format!("kalango-cast-ilha-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // SAFETY: tests of this module do not read the variable concurrently.
-        let old = std::env::var_os("XDG_RUNTIME_DIR");
-        unsafe { std::env::set_var("XDG_RUNTIME_DIR", &dir) };
-        let r = call("record.status", json!({}));
-        match old {
-            // SAFETY: as above.
-            Some(v) => unsafe { std::env::set_var("XDG_RUNTIME_DIR", v) },
-            // SAFETY: as above.
-            None => unsafe { std::env::remove_var("XDG_RUNTIME_DIR") },
-        }
-        assert!(r.is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
+        let missing = std::env::temp_dir().join(format!("kalango-cast-ilha-{}.sock", std::process::id()));
+        let t = std::time::Instant::now();
+        assert!(call_at(&missing, "record.status", json!({})).is_err());
+        assert!(t.elapsed() < Duration::from_secs(1));
+    }
+
+    /// A service that answers: the island's request and the reply's shape (a socket of the test's own).
+    #[test]
+    fn the_status_is_asked_and_read() {
+        let path = std::env::temp_dir().join(format!("kalango-cast-ilha-ok-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let h = std::thread::spawn(move || {
+            let (c, _) = l.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(c.try_clone().unwrap()).read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(req["method"], "record.status");
+            let mut c = c;
+            writeln!(c, "{}", json!({"jsonrpc": "2.0", "id": 1, "result": {"recording": true, "duration_s": 75.0, "paused": false}})).unwrap();
+        });
+        let v = call_at(&path, "record.status", json!({})).unwrap();
+        h.join().unwrap();
+        assert_eq!(state_of(&v), Some(CastState { seconds: 75, paused: false, replay: false }));
+        let _ = std::fs::remove_file(&path);
     }
 }

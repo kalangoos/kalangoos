@@ -2210,6 +2210,13 @@ button.captura-esc { background: none; border: 1px solid @k_divider; box-shadow:
 .captura-flash { background: #FFFFFF; }
 .gravando-ponto { background: @k_red; border-radius: 99px; min-width: 8px; min-height: 8px; }
 .gravando-parar { background: @k_text; border-radius: 2px; min-width: 10px; min-height: 10px; }
+/* Kalango Cast's island menu (design "Kalango Cast · Integração com o sistema") */
+popover.cast-popover > contents { padding: 6px; border-radius: 8px; background: @k_surface; border: 1px solid @k_border; box-shadow: none; }
+button.cast-menu-item { min-height: 32px; padding: 0 10px; border-radius: 4px; background: transparent; border: none; box-shadow: none; color: @k_text; }
+button.cast-menu-item:hover { background: @k_control2; }
+button.cast-menu-item.perigo { color: @k_red; }
+.cast-menu-linha { min-width: 240px; }
+.cast-menu-tecla { color: @k_muted; font-size: 11px; }
 
 /* Folha de atalhos (Super+/) */
 .atalhos-cartao { background: alpha(@k_sunken, 0.97); border: 1px solid @k_divider; border-radius: 6px; padding: 22px 24px 20px 24px; }

@@ -413,6 +413,8 @@ pub fn barra(app: &gtk::Application, shell: &Rc<Shell>) -> gtk::ApplicationWindo
     // a focus session: the island is its timer; a screen recording: its time and stop
     crate::focus_session::island(&centro);
     crate::screenshot_tool::island(&centro);
+    // Kalango Cast recording: its time, pause, mark, replay, stop
+    crate::cast_island::island(&centro);
     centro.set_visible_child_name("ilha");
     cb.set_center_widget(Some(&centro));
     // the time as the person chose (Settings › System › Date: 12 or 24 hours, seconds), read again every 10 s
