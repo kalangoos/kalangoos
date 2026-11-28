@@ -9,6 +9,7 @@ mod composed;
 mod conectores;
 mod context;
 mod defesa;
+mod diretor;
 mod disposicao;
 mod kalangod;
 mod memoria;
@@ -596,6 +597,19 @@ fn main() {
             _ => "English",
         };
         println!("{}", resumo::summary(&mut k, model.as_ref(), &label, language));
+        return;
+    }
+
+    // the Kalango Cast's AI Director, on stdin: {"antes": [{"at_s", "texto"}], "agora": [...]} (does "agora" start a
+    // new subject? a chapter with its title) or {"falas": [...]} (a summary); the answer on stdout
+    if rest.first() == Some(&"diretor") {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+        let model = modelo::Model::ensure(&|s| eprintln!("· {s}")).ok();
+        let out = if v.get("agora").is_some() { diretor::mudou(model.as_ref(), &list("antes"), &list("agora")) } else { diretor::resumo(model.as_ref(), &list("falas")) };
+        println!("{out}");
         return;
     }
 

@@ -514,9 +514,14 @@ impl Model {
 
     /// One completion constrained to a JSON schema (llama.cpp grammar), parsed.
     pub fn complete_json(&self, prompt: &str, schema: &Value) -> Result<Value, String> {
+        self.complete_json_at(prompt, schema, 0.2)
+    }
+
+    /// [`Model::complete_json`] at this temperature (0: the same answer every time, for judgements).
+    pub fn complete_json_at(&self, prompt: &str, schema: &Value, temperature: f32) -> Result<Value, String> {
         let body = json!({
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.2,
+            "temperature": temperature,
             "response_format": {"type": "json_schema", "json_schema": {"name": "resposta", "schema": schema}},
             // a short constrained answer: no reasoning (10× faster)
             "chat_template_kwargs": {"enable_thinking": false},
