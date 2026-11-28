@@ -44,6 +44,9 @@ text > placeholder { opacity: 1; }
 .ind.aberto { background: @k_teal; border-radius: 99px; min-width: 4px; min-height: 3px; }
 .ind.focado { background: @k_accent; border-radius: 2px; min-width: 12px; min-height: 3px; }
 .ind.aberto.minimizado { background: alpha(@k_teal, 0.4); }
+/* the Kalango Cast recording: a red mark on its icon (dim while paused) */
+.ind.gravando { background: @k_red; border-radius: 99px; min-width: 6px; min-height: 6px; }
+.ind.gravando.pausado { background: alpha(@k_red, 0.45); }
 .separador { background: @k_divider; min-width: 1px; min-height: 24px; margin: 0 3px; }
 .todos-apps { border-radius: 4px; min-width: 40px; min-height: 40px; }
 .todos-apps:hover { background: alpha(@k_realce, 0.06); }

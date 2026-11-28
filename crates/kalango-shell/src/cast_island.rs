@@ -77,14 +77,50 @@ pub fn recording() -> bool {
     STATE.with(|s| s.borrow().is_some())
 }
 
-fn open_cast() {
+/// The seconds recorded so far (None when no recording runs).
+pub fn seconds() -> Option<u64> {
+    STATE.with(|s| s.borrow().as_ref().map(|s| s.seconds))
+}
+
+/// Whether the recording is paused (false when none runs).
+pub fn paused() -> bool {
+    STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.paused))
+}
+
+thread_local! {
+    /// Who follows the recording starting, pausing and ending (the dock's mark on the Kalango Cast).
+    static LISTENERS: RefCell<Vec<Box<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `f` runs whenever a recording starts, pauses, resumes or ends.
+pub fn on_change(f: impl Fn() + 'static) {
+    LISTENERS.with(|l| l.borrow_mut().push(Box::new(f)));
+}
+
+/// Whether the change from `was` to `now` is one the listeners hear (not the seconds going by).
+pub fn changed(was: &Option<CastState>, now: &Option<CastState>) -> bool {
+    match (was, now) {
+        (None, None) => false,
+        (Some(a), Some(b)) => a.paused != b.paused,
+        _ => true,
+    }
+}
+
+/// Whether `app_id` (a dock item's) is the Kalango Cast.
+pub fn is_cast(app_id: &str) -> bool {
+    let id = app_id.to_lowercase();
+    let id = id.strip_suffix(".desktop").unwrap_or(&id);
+    id == "os.kalango.cast" || id.ends_with("_os.kalango.cast")
+}
+
+pub(crate) fn open_cast() {
     if let Some(app) = gtk::gio::DesktopAppInfo::new("os.kalango.Cast.desktop") {
         let _ = app.launch(&[], gtk::gio::AppLaunchContext::NONE);
     }
 }
 
 /// Runs a request off the GTK thread.
-fn act(method: &'static str) {
+pub(crate) fn act(method: &'static str) {
     std::thread::spawn(move || {
         if let Err(e) = call(method, json!({})) {
             eprintln!("kalango-cast {method}: {e}");
@@ -158,6 +194,13 @@ pub fn island(centro: &gtk::Stack) {
             move |st: Option<CastState>| {
                 reading.set(false);
                 let was = STATE.with(|s| s.replace(st.clone()));
+                if changed(&was, &st) {
+                    LISTENERS.with(|l| {
+                        for f in l.borrow().iter() {
+                            f();
+                        }
+                    });
+                }
                 match &st {
                     Some(s) => {
                         tempo.set_label(&clock(s.seconds));
@@ -182,6 +225,25 @@ pub fn island(centro: &gtk::Stack) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_starting_pausing_and_ending_are_heard() {
+        let st = |seconds, paused| Some(CastState { seconds, paused, replay: false });
+        assert!(!changed(&None, &None));
+        assert!(changed(&None, &st(0, false)), "a recording starts");
+        assert!(!changed(&st(1, false), &st(2, false)), "the seconds go by");
+        assert!(changed(&st(2, false), &st(2, true)), "paused");
+        assert!(changed(&st(2, true), &None), "ended");
+    }
+
+    #[test]
+    fn the_cast_is_known_by_its_app_id() {
+        assert!(is_cast("os.kalango.Cast"));
+        assert!(is_cast("os.kalango.Cast.desktop"));
+        assert!(is_cast("flatpak_os.kalango.cast"));
+        assert!(!is_cast("os.kalango.Castanha"));
+        assert!(!is_cast("org.gnome.Nautilus"));
+    }
+
     use super::*;
 
     #[test]
