@@ -126,6 +126,40 @@ impl Kind {
     }
 }
 
+/// How sure the audio model was of a transcription, from the probabilities of the tokens it wrote: the mean
+/// probability (0..1), the mean log-probability and the smallest probability. Captions can hide or mark a line the
+/// model was unsure of (noise, music, a garbled stretch).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Confidence {
+    pub mean_prob: f64,
+    pub mean_logprob: f64,
+    pub min_prob: f64,
+    /// how many tokens it wrote (a one-word answer on noise can look sure: few tokens say little)
+    pub tokens: usize,
+}
+
+impl Confidence {
+    /// From the chat API's `choices[0].logprobs` ({"content": [{"token", "logprob"}, …]}); None without tokens.
+    pub fn from_logprobs(logprobs: &Value) -> Option<Confidence> {
+        let lps: Vec<f64> = logprobs["content"].as_array()?.iter().filter_map(|t| t["logprob"].as_f64()).filter(|l| l.is_finite()).map(|l| l.min(0.0)).collect();
+        if lps.is_empty() {
+            return None;
+        }
+        let n = lps.len() as f64;
+        let mean_prob = lps.iter().map(|l| l.exp()).sum::<f64>() / n;
+        let mean_logprob = lps.iter().sum::<f64>() / n;
+        let min_prob = lps.iter().copied().fold(0.0_f64, f64::min).exp();
+        Some(Confidence { mean_prob, mean_logprob, min_prob, tokens: lps.len() })
+    }
+
+    /// The fields added to the transcription's JSON line: "confianca", "logprob_medio", "prob_minima" (4 decimals)
+    /// and "tokens".
+    pub fn to_json(self) -> Value {
+        let r = |x: f64| (x * 10_000.0).round() / 10_000.0;
+        json!({"confianca": r(self.mean_prob), "logprob_medio": r(self.mean_logprob), "prob_minima": r(self.min_prob), "tokens": self.tokens})
+    }
+}
+
 /// One assistant turn: text and/or tool calls.
 #[derive(Debug, Default)]
 pub struct Reply {
@@ -514,8 +548,9 @@ impl Model {
         }
     }
 
-    /// Speech to text with the audio model: a WAV recording, the language the person speaks.
-    pub fn transcribe(&self, wav: &[u8], language: &str) -> Result<String, String> {
+    /// Speech to text with the audio model: a WAV recording, the language the person speaks. Also how sure the model
+    /// was of what it wrote (from its token probabilities; None when it wrote nothing or the server gave none).
+    pub fn transcribe(&self, wav: &[u8], language: &str) -> Result<(String, Option<Confidence>), String> {
         use base64::Engine;
         let data = base64::engine::general_purpose::STANDARD.encode(wav);
         let body = json!({
@@ -525,10 +560,13 @@ impl Model {
                 {"role": "user", "content": [{"type": "input_audio", "input_audio": {"data": data, "format": "wav"}}]},
             ],
             "temperature": 0,
+            // the probability of each token written (one alternative: the smallest answer that carries it)
+            "logprobs": true, "top_logprobs": 1,
         });
         let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(300))?;
         registrar_uso(&self.name, &v);
-        Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string())
+        let text = v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+        Ok((text, Confidence::from_logprobs(&v["choices"][0]["logprobs"])))
     }
 
     /// Starts this model's server again if it is not running (the idle sweep of another engine run ended it while a
@@ -1008,6 +1046,11 @@ mod idle_tests {
             let sock = dir.path().join(name);
             let c = std::process::Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
             std::fs::write(sock.with_extension("pid"), c.id().to_string()).unwrap();
+            // (the stand-in counts once its command line is there)
+            let t0 = std::time::Instant::now();
+            while !super::alive(c.id() as i32, &sock) && t0.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             let mark = std::fs::File::create(sock.with_extension("usado")).unwrap();
             mark.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
             (sock, c)
@@ -1078,5 +1121,35 @@ mod start_tests {
         let t0 = Instant::now();
         assert!(matches!(super::wait_ready(&ep, Duration::from_millis(500), || true), super::Ready::Late));
         assert!(t0.elapsed() < Duration::from_secs(3));
+    }
+}
+
+#[cfg(test)]
+mod confidence_tests {
+    use super::Confidence;
+    use serde_json::json;
+
+    #[test]
+    fn confidence_from_token_probabilities() {
+        let v = json!({"content": [{"token": "B", "logprob": 0.0}, {"token": "om", "logprob": (0.5_f64).ln()}]});
+        let c = Confidence::from_logprobs(&v).unwrap();
+        assert!((c.mean_prob - 0.75).abs() < 1e-9);
+        assert!((c.mean_logprob - (0.5_f64).ln() / 2.0).abs() < 1e-9);
+        assert!((c.min_prob - 0.5).abs() < 1e-9);
+        let j = c.to_json();
+        assert_eq!(j["confianca"], 0.75);
+        assert_eq!(j["prob_minima"], 0.5);
+        assert_eq!(j["logprob_medio"], -0.3466);
+        assert_eq!(j["tokens"], 2);
+    }
+
+    #[test]
+    fn no_tokens_no_confidence() {
+        assert_eq!(Confidence::from_logprobs(&json!({"content": []})), None);
+        assert_eq!(Confidence::from_logprobs(&json!(null)), None);
+        // (a server without probabilities, or odd values: nothing is made up)
+        assert_eq!(Confidence::from_logprobs(&json!({"content": [{"token": "a"}]})), None);
+        let c = Confidence::from_logprobs(&json!({"content": [{"logprob": "x"}, {"logprob": -1.0}]})).unwrap();
+        assert!((c.mean_prob - (-1.0_f64).exp()).abs() < 1e-9);
     }
 }

@@ -387,8 +387,15 @@ fn main() {
         };
         let model = modelo::Model::ensure_audio(&|s| eprintln!("· {s}")).unwrap_or_else(|e| fail(e));
         match model.transcribe(&wav, language) {
-            Ok(text) if json => println!("{}", serde_json::json!({"tipo": "transcricao", "texto": text})),
-            Ok(text) => println!("{text}"),
+            Ok((text, confidence)) if json => {
+                let mut line = serde_json::json!({"tipo": "transcricao", "texto": text});
+                // (optional: how sure the model was — the Kalango Cast's captions use it to drop noise)
+                if let (Some(c), Some(o)) = (confidence, line.as_object_mut()) {
+                    o.extend(c.to_json().as_object().cloned().unwrap_or_default());
+                }
+                println!("{line}");
+            }
+            Ok((text, _)) => println!("{text}"),
             Err(e) => fail(e),
         }
         return;

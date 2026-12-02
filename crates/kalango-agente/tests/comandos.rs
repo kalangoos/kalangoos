@@ -35,6 +35,13 @@ fn idle_server(dir: &Path, name: &str) -> Child {
     std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
     let child = Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("60").spawn().unwrap();
     std::fs::write(sock.with_extension("pid"), child.id().to_string()).unwrap();
+    // (the stand-in counts once its command line is there)
+    let t0 = Instant::now();
+    while !std::fs::read(format!("/proc/{}/cmdline", child.id())).unwrap_or_default().starts_with(b"llama-server")
+        && t0.elapsed() < Duration::from_secs(5)
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let mark = std::fs::File::create(sock.with_extension("usado")).unwrap();
     mark.set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
     child

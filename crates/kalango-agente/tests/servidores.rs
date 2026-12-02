@@ -90,9 +90,7 @@ fn the_sweep_spares_a_busy_server() {
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("kalango/modelo-audio.sock");
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
-    let models = std::env::var_os("KALANGO_MODELOS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/share/kalango/modelos"));
+    let models = std::env::var_os("KALANGO_MODELOS").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".local/share/kalango/modelos"));
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_kalango-agente"))
             .args(args)
@@ -138,4 +136,69 @@ fn the_sweep_spares_a_busy_server() {
     assert_eq!(during, servers, "the sweep ended a server answering a request");
     assert!(answer.starts_with("HTTP/1.1 200"), "{}", answer.chars().take(300).collect::<String>());
     assert!(after.is_empty(), "the idle server was left running");
+}
+
+/// A 16 kHz mono 16-bit WAV of `secs` seconds of a 440 Hz tone (no speech in it).
+fn tone_wav(path: &Path, secs: f32) {
+    let n = (16_000.0 * secs) as u32;
+    let mut b = Vec::with_capacity(44 + 2 * n as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + 2 * n).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&16_000u32.to_le_bytes());
+    b.extend_from_slice(&32_000u32.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&(2 * n).to_le_bytes());
+    for i in 0..n {
+        let x = (i as f32 * 440.0 * std::f32::consts::TAU / 16_000.0).sin() * 12_000.0;
+        b.extend_from_slice(&(x as i16).to_le_bytes());
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+/// `--json transcrever` keeps its fields and adds how sure the model was ("confianca", "logprob_medio",
+/// "prob_minima", "tokens"), from the real LFM3-Audio's token probabilities. With KALANGO_FALA_WAV (a clip of clear
+/// speech), the speech must score above the tone.
+#[test]
+fn a_transcription_says_how_sure_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("kalango/modelo-audio.sock");
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let models = std::env::var_os("KALANGO_MODELOS").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".local/share/kalango/modelos"));
+    let tone = dir.path().join("tom.wav");
+    tone_wav(&tone, 4.0);
+    let transcribe = |wav: &Path| -> serde_json::Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_kalango-agente"))
+            .args(["--json", "transcrever"])
+            .arg(wav)
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("XDG_STATE_HOME", dir.path().join("state"))
+            .env("XDG_DATA_HOME", dir.path().join("data"))
+            .env("KALANGO_MODELOS", &models)
+            .env("LANGUAGE", "pt_BR")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        eprintln!("{wav:?}: {}", String::from_utf8_lossy(&out.stdout));
+        serde_json::from_slice(&out.stdout).unwrap_or_default()
+    };
+    let t = transcribe(&tone);
+    let speech = std::env::var_os("KALANGO_FALA_WAV").map(|p| transcribe(Path::new(&p)));
+    end(&servers_of(&sock));
+    assert_eq!(t["tipo"], "transcricao", "{t}");
+    assert!(t["texto"].is_string());
+    if !t["texto"].as_str().unwrap().is_empty() {
+        let c = t["confianca"].as_f64().unwrap();
+        assert!((0.0..=1.0).contains(&c), "{t}");
+        assert!(t["prob_minima"].as_f64().unwrap() <= c && t["logprob_medio"].as_f64().unwrap() <= 0.0, "{t}");
+        assert!(t["tokens"].as_u64().unwrap() > 0);
+    }
+    if let Some(s) = speech {
+        assert!(s["confianca"].as_f64().unwrap() > t["confianca"].as_f64().unwrap_or(0.0), "speech {s} vs tone {t}");
+    }
 }
