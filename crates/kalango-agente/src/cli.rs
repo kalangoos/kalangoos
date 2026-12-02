@@ -3,11 +3,15 @@
 //! An unknown first word used to fall through to a full agent turn with tools (the general agent, through
 //! kalangod): a client written for a newer engine (the Kalango Cast's `diretor`, every 4 s) ran the general agent on
 //! an older build. Now free text needs the explicit `perguntar` (or `ask`), and an unknown command is an error before
-//! the idle servers, the model or kalangod are touched.
+//! the idle servers, the model or kalangod are touched. `capacidades` says what this build understands, with no side
+//! effect at all.
+
+use serde_json::{json, Value};
 
 /// The commands this build understands, with the version of each one's protocol (raised when its input or output
 /// changes in a way a client may want to know about).
 pub const COMMANDS: &[(&str, u32)] = &[
+    ("capacidades", 1),
     ("perguntar", 1),
     ("ask", 1),
     ("ver", 1),
@@ -54,9 +58,14 @@ pub const COMMANDS: &[(&str, u32)] = &[
     ("modelo", 1),
 ];
 
+/// The version of the `capacidades` answer itself.
+pub const CAPABILITIES_PROTOCOL: u32 = 1;
+
 /// What one run is.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Cmd<'a> {
+    /// `capacidades`: the list, nothing else
+    Capabilities,
     /// no command: a conversation, one request per line on stdin
     Conversation,
     /// `perguntar <text…>` / `ask <text…>`: one request to the general agent
@@ -69,6 +78,7 @@ pub enum Cmd<'a> {
 pub fn classify<'a>(rest: &[&'a str]) -> Result<Cmd<'a>, String> {
     let Some(&first) = rest.first() else { return Ok(Cmd::Conversation) };
     match first {
+        "capacidades" => Ok(Cmd::Capabilities),
         "perguntar" | "ask" => {
             let text = rest[1..].join(" ");
             if text.trim().is_empty() {
@@ -78,7 +88,7 @@ pub fn classify<'a>(rest: &[&'a str]) -> Result<Cmd<'a>, String> {
             }
         }
         c if COMMANDS.iter().any(|(n, _)| *n == c) => Ok(Cmd::Named(c)),
-        c => Err(format!("unknown command '{}' (free text needs `perguntar`)", short(c))),
+        c => Err(format!("unknown command '{}' (free text needs `perguntar`; `capacidades` lists the commands)", short(c))),
     }
 }
 
@@ -90,6 +100,19 @@ fn short(s: &str) -> String {
     } else {
         one
     }
+}
+
+/// The answer of `capacidades` (always JSON: it is for programs).
+pub fn capabilities() -> Value {
+    let protocolos: serde_json::Map<String, Value> = COMMANDS.iter().map(|(n, v)| (n.to_string(), json!(v))).collect();
+    json!({
+        "tipo": "capacidades",
+        "programa": "kalango-agente",
+        "versao": env!("CARGO_PKG_VERSION"),
+        "protocolo": CAPABILITIES_PROTOCOL,
+        "comandos": COMMANDS.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        "protocolos": protocolos,
+    })
 }
 
 #[cfg(test)]
@@ -113,6 +136,7 @@ mod tests {
     #[test]
     fn known_commands_and_the_conversation() {
         assert_eq!(classify(&[]), Ok(Cmd::Conversation));
+        assert_eq!(classify(&["capacidades"]), Ok(Cmd::Capabilities));
         assert_eq!(classify(&["diretor"]), Ok(Cmd::Named("diretor")));
         assert_eq!(classify(&["transcrever", "a.wav"]), Ok(Cmd::Named("transcrever")));
     }
@@ -123,6 +147,17 @@ mod tests {
         assert!(e.chars().count() < 160, "{e}");
         let e = classify(&["a\nb"]).unwrap_err();
         assert!(!e.contains('\n'));
+    }
+
+    #[test]
+    fn capabilities_list_every_command() {
+        let v = capabilities();
+        assert_eq!(v["tipo"], "capacidades");
+        assert_eq!(v["protocolo"], CAPABILITIES_PROTOCOL);
+        let cmds: Vec<&str> = v["comandos"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
+        assert_eq!(cmds.len(), COMMANDS.len());
+        assert!(cmds.contains(&"diretor") && cmds.contains(&"transcrever") && cmds.contains(&"perguntar"));
+        assert_eq!(v["protocolos"]["diretor"], 1);
     }
 
     /// The table and main.rs agree: every command main.rs handles by name is in the table (else `classify` would
@@ -150,7 +185,7 @@ mod tests {
             assert!(COMMANDS.iter().any(|(c, _)| c == n), "main.rs handles {n}, missing from COMMANDS");
         }
         for (c, _) in COMMANDS {
-            if !matches!(*c, "perguntar" | "ask") {
+            if !matches!(*c, "capacidades" | "perguntar" | "ask") {
                 assert!(handled.iter().any(|n| n == c), "{c} is in COMMANDS but main.rs does not handle it");
             }
         }

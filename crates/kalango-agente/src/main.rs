@@ -4,6 +4,7 @@
 //!   kalango-agente                                         conversation (one request per line)
 //!   kalango-agente --json perguntar "…"                    events as JSON lines (used by the shell)
 //!   kalango-agente modelo                        starts the local model, if needed, and says which one
+//!   kalango-agente --json capacidades            the commands and protocol versions (no side effect)
 
 mod cli;
 mod composed;
@@ -351,6 +352,11 @@ fn main() {
         }
         std::process::exit(2)
     });
+    // what this build understands (for clients such as the Kalango Cast): no model, no sweep, no kalangod
+    if cmd == cli::Cmd::Capabilities {
+        println!("{}", cli::capabilities());
+        return;
+    }
     // voice and vision servers idle for a while give their GPU memory back
     modelo::encerrar_ociosos();
 

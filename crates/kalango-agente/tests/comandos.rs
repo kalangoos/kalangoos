@@ -83,6 +83,24 @@ fn a_request_needs_its_text() {
     stop(server);
 }
 
+/// `capacidades` answers what this build understands and changes nothing: the idle server is still there.
+#[test]
+fn capabilities_are_a_pure_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = idle_audio_server(dir.path());
+    for args in [&["--json", "capacidades"][..], &["capacidades"]] {
+        let out = engine(dir.path(), args);
+        assert!(out.status.success(), "{out:?}");
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["tipo"], "capacidades");
+        assert!(v["comandos"].as_array().unwrap().iter().any(|c| c == "diretor"), "{v}");
+        assert_eq!(v["protocolos"]["capacidades"], 1);
+    }
+    assert!(!ended(&mut server), "capacidades ended the idle server");
+    assert!(!dir.path().join("data").exists() && !dir.path().join("state").exists(), "capacidades wrote files");
+    stop(server);
+}
+
 /// (the control: a real command does end the idle server — so the tests above see a real difference)
 #[test]
 fn a_real_command_ends_idle_servers() {
