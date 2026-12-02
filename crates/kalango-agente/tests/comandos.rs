@@ -110,6 +110,59 @@ fn the_binary_carries_its_markers() {
     }
 }
 
+/// Model files and a llama-server for the start tests: empty files (no model runs here) and a script that only
+/// notes that it was started, then fails.
+fn fake_install(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let models = dir.join("modelos");
+    std::fs::create_dir_all(&models).unwrap();
+    for f in ["LFM3-Omni-2B-Q4_K_M.gguf", "mmproj-LFM3-Omni-2B-Q8_0.gguf"] {
+        std::fs::write(models.join(f), b"").unwrap();
+    }
+    let started = dir.join("iniciou");
+    let bin = dir.join("llama-server");
+    std::fs::write(&bin, format!("#!/bin/sh\necho $$ >> {}\nexit 1\n", started.display())).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (models, bin)
+}
+
+fn start_omni(dir: &Path, models: &Path, bin: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kalango-agente"))
+        .args(["modelo", "omni"])
+        .env("XDG_RUNTIME_DIR", dir)
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .env("KALANGO_MODELOS", models)
+        .env("KALANGO_LLAMA_SERVER", bin)
+        .env("LANGUAGE", "en").env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// A server an earlier run left loading (its pid file, its process still there) is waited for, never doubled by a
+/// second one; when it ends, the run says so.
+#[test]
+fn a_server_still_loading_is_not_started_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let (models, bin) = fake_install(dir.path());
+    let sock = dir.path().join("kalango/modelo-omni.sock");
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    // (a "server" still loading: it never answers, and is gone after 3 s)
+    let mut loading = Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("3").spawn().unwrap();
+    std::fs::write(sock.with_extension("pid"), loading.id().to_string()).unwrap();
+    let out = start_omni(dir.path(), &models, &bin);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(err.contains("still starting") && err.contains("stopped while starting"), "{err}");
+    assert!(!dir.path().join("iniciou").exists(), "a second server was started");
+    let _ = loading.wait();
+    // (the control: with nothing under way, the run starts one, and its pid file is written before the wait)
+    let out = start_omni(dir.path(), &models, &bin);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.path().join("iniciou")).unwrap().lines().count(), 1);
+}
+
 /// (the control: a real command does end the idle server — so the tests above see a real difference)
 #[test]
 fn a_real_command_ends_idle_servers() {

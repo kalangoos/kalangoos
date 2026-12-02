@@ -431,6 +431,31 @@ impl Model {
             make_room(kind, on_status);
         }
         let bin = server_binary().ok_or_else(|| tr("llama-server not found").to_string())?;
+        // One start at a time, across engine runs: a start already under way is seen by its lock (and by its pid
+        // file), not only by the socket answering — a second run used to start a second server beside a slow one.
+        let _lock = match StartLock::acquire(&sock, START_WAIT, &|| healthy(&endpoint)) {
+            Ok(Some(lock)) => lock,
+            // (the other run's server answered while this one waited)
+            Ok(None) => {
+                usado(&sock);
+                return Ok(Model { endpoint, name });
+            }
+            Err(e) => return Err(e),
+        };
+        if healthy(&endpoint) {
+            usado(&sock);
+            return Ok(Model { endpoint, name });
+        }
+        let log_name = log_name(kind);
+        // A server of an earlier run still loading (that run gave up waiting): wait for it instead of starting another.
+        if let Some(pid) = server_pid(&sock) {
+            on_status(tr("the local model is still starting…"));
+            return match wait_ready(&endpoint, START_WAIT, || alive(pid, &sock)) {
+                Ready::Yes => Ok(Model { endpoint, name }),
+                Ready::Stopped => Err(stopped_why(log_name)),
+                Ready::Late => Err(tr("the local model did not start within 120 s (it is still loading; the next request uses it)").to_string()),
+            };
+        }
         on_status(match kind {
             Kind::Text => tr("starting the local model…"),
             Kind::Audio => tr("starting the voice model…"),
@@ -438,35 +463,29 @@ impl Model {
             Kind::Omni => tr("starting the omni model…"),
             Kind::Decision | Kind::DecisionOmni => tr("starting the decision model…"),
         });
-        let (log_name, ctx) = match kind {
-            Kind::Text => ("modelo.log", text_context(mem_total_kib())),
-            Kind::Audio => ("modelo-audio.log", AUDIO_CONTEXT),
-            Kind::Vision => ("modelo-visao.log", VISION_CONTEXT),
-            Kind::Omni => ("modelo-omni.log", OMNI_CONTEXT),
-            Kind::Decision => ("modelo-decisao.log", DECISION_CONTEXT),
-            Kind::DecisionOmni => ("modelo-decisao-omni.log", DECISION_CONTEXT),
+        let ctx = match kind {
+            Kind::Text => text_context(mem_total_kib()),
+            Kind::Audio => AUDIO_CONTEXT,
+            Kind::Vision => VISION_CONTEXT,
+            Kind::Omni => OMNI_CONTEXT,
+            Kind::Decision | Kind::DecisionOmni => DECISION_CONTEXT,
         };
         let decision = matches!(kind, Kind::Decision | Kind::DecisionOmni);
         let mut child = start_server(&bin, &model, projector.as_deref(), &sock, ctx, log_name, decision)?;
-        if kind != Kind::Text {
-            let _ = std::fs::write(sock.with_extension("pid"), child.id().to_string());
-            // (a mark left by a server of an earlier run would make this new one look idle: the next engine run
-            // ended it 0.8 s into its first task — 19/11/2026)
-            usado(&sock);
-        }
-        let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_secs(120) {
-            if healthy(&endpoint) {
-                return Ok(Model { endpoint, name });
+        // The pid file is written before waiting, for every kind: a run that gives up waiting leaves a server that
+        // the next run finds (and waits for) and that the idle sweep can end — it used to be an orphan nobody reaped.
+        let _ = std::fs::write(sock.with_extension("pid"), child.id().to_string());
+        // (a mark left by a server of an earlier run would make this new one look idle: the next engine run
+        // ended it 0.8 s into its first task — 19/11/2026)
+        usado(&sock);
+        match wait_ready(&endpoint, START_WAIT, || child.try_wait().map(|s| s.is_none()).unwrap_or(false)) {
+            Ready::Yes => Ok(Model { endpoint, name }),
+            Ready::Stopped => {
+                let _ = std::fs::remove_file(sock.with_extension("pid"));
+                Err(stopped_why(log_name))
             }
-            if let Ok(Some(_)) = child.try_wait() {
-                let log = std::fs::read_to_string(data_dir().join(log_name)).unwrap_or_default();
-                let why = log.lines().rfind(|l| l.contains(" E ")).unwrap_or("").trim().to_string();
-                return Err(trf("the local model stopped while starting: {reason}", &[("reason", why)]));
-            }
-            std::thread::sleep(Duration::from_millis(300));
+            Ready::Late => Err(tr("the local model did not start within 120 s (it is still loading; the next request uses it)").to_string()),
         }
-        Err(tr("the local model did not start within 120 s").to_string())
     }
 
     /// Speech to text with the audio model: a WAV recording, the language the person speaks.
@@ -628,6 +647,99 @@ pub fn list_items(text: &str) -> Vec<String> {
     let Some(k) = text.rfind("\",") else { return Vec::new() };
     serde_json::from_str::<Value>(&format!("{}\"]}}", &text[..k])).ok().and_then(|v| v["fatos"].as_array().cloned())
         .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+/// How long a run waits for a server to answer (its own start, or one under way).
+const START_WAIT: Duration = Duration::from_secs(120);
+
+/// The log of each kind's server.
+fn log_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => "modelo.log",
+        Kind::Audio => "modelo-audio.log",
+        Kind::Vision => "modelo-visao.log",
+        Kind::Omni => "modelo-omni.log",
+        Kind::Decision => "modelo-decisao.log",
+        Kind::DecisionOmni => "modelo-decisao-omni.log",
+    }
+}
+
+/// Why a server stopped while starting: the last error line of its log.
+fn stopped_why(log_name: &str) -> String {
+    let log = std::fs::read_to_string(data_dir().join(log_name)).unwrap_or_default();
+    let why = log.lines().rfind(|l| l.contains(" E ")).unwrap_or("").trim().to_string();
+    trf("the local model stopped while starting: {reason}", &[("reason", why)])
+}
+
+enum Ready {
+    Yes,
+    /// the process ended
+    Stopped,
+    /// still not answering after the wait
+    Late,
+}
+
+/// Waits (at most `limit`) for the server to answer, while `running` says its process is still there.
+fn wait_ready(endpoint: &Endpoint, limit: Duration, mut running: impl FnMut() -> bool) -> Ready {
+    let t0 = Instant::now();
+    while t0.elapsed() < limit {
+        if healthy(endpoint) {
+            return Ready::Yes;
+        }
+        if !running() {
+            return if healthy(endpoint) { Ready::Yes } else { Ready::Stopped };
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    Ready::Late
+}
+
+/// The pid of the llama-server this engine started on `sock` (its pid file), if that process is still it: the
+/// process must be llama-server with that socket on its command line (a pid reused by anything else is not it).
+fn server_pid(sock: &Path) -> Option<i32> {
+    let pid = std::fs::read_to_string(sock.with_extension("pid")).ok()?.trim().parse::<i32>().ok()?;
+    alive(pid, sock).then_some(pid)
+}
+
+/// Whether `pid` is llama-server serving `sock`.
+fn alive(pid: i32, sock: &Path) -> bool {
+    let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default();
+    // (a zombie has an empty command line)
+    cmd.contains("llama-server") && cmd.contains(&sock.display().to_string())
+}
+
+/// The lock held while one engine run starts the server of a socket (flock on a file beside it: released when the
+/// run ends, even if it crashes).
+struct StartLock(
+    // (held, never read: closing the file releases the lock)
+    #[allow(dead_code)] std::fs::File,
+);
+
+impl StartLock {
+    /// Takes the lock, waiting at most `limit` for a start under way in another run. `Ok(None)`: `ready` became true
+    /// while waiting (the other run's server answers).
+    fn acquire(sock: &Path, limit: Duration, ready: &dyn Fn() -> bool) -> Result<Option<StartLock>, String> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        if let Some(dir) = sock.parent() {
+            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+        }
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600)
+            .open(sock.with_extension("iniciando")).map_err(|e| e.to_string())?;
+        let t0 = Instant::now();
+        loop {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Ok(Some(StartLock(file)));
+            }
+            if ready() {
+                return Ok(None);
+            }
+            if t0.elapsed() >= limit {
+                return Err(tr("another start of the local model is still under way").to_string());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
 }
 
 /// The voice and vision models are used now and then; their servers end after this long without use (each engine
@@ -849,5 +961,58 @@ mod idle_tests {
         std::env::remove_var("KALANGO_MODELO_AUDIO_SOCKET");
         std::env::remove_var("KALANGO_MODELO_VISAO_SOCKET");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use std::os::unix::process::CommandExt;
+    use std::time::{Duration, Instant};
+
+    /// One start at a time: a second run waits for the lock, and gets it once the first is done.
+    #[test]
+    fn a_start_under_way_holds_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("kalango/modelo.sock");
+        let first = super::StartLock::acquire(&sock, Duration::from_secs(1), &|| false).unwrap().unwrap();
+        let t0 = Instant::now();
+        let second = super::StartLock::acquire(&sock, Duration::from_millis(600), &|| false);
+        assert!(second.is_err(), "two starts at once");
+        assert!(t0.elapsed() >= Duration::from_millis(600));
+        // (the server of the first run answering ends the wait at once)
+        assert!(matches!(super::StartLock::acquire(&sock, Duration::from_secs(5), &|| true), Ok(None)));
+        drop(first);
+        assert!(super::StartLock::acquire(&sock, Duration::from_millis(100), &|| false).unwrap().is_some());
+    }
+
+    /// The pid file names a server of this socket only while that llama-server runs.
+    #[test]
+    fn a_pid_file_is_trusted_only_for_its_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("modelo-omni.sock");
+        let mut server = std::process::Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
+        let mut other = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        std::fs::write(sock.with_extension("pid"), server.id().to_string()).unwrap();
+        assert_eq!(super::server_pid(&sock), Some(server.id() as i32));
+        assert!(!super::alive(other.id() as i32, &sock));
+        assert!(!super::alive(server.id() as i32, &dir.path().join("outro.sock")));
+        std::fs::write(sock.with_extension("pid"), other.id().to_string()).unwrap();
+        assert_eq!(super::server_pid(&sock), None);
+        for c in [&mut server, &mut other] {
+            c.kill().unwrap();
+            c.wait().unwrap();
+        }
+        std::fs::write(sock.with_extension("pid"), server.id().to_string()).unwrap();
+        assert_eq!(super::server_pid(&sock), None, "a server that ended");
+    }
+
+    /// Waiting ends when the process ends, or after the limit while it still runs.
+    #[test]
+    fn waiting_ends_on_stop_or_limit() {
+        let ep = super::Endpoint::Unix(std::path::PathBuf::from("/nonexistent/kalango-teste.sock"));
+        assert!(matches!(super::wait_ready(&ep, Duration::from_secs(5), || false), super::Ready::Stopped));
+        let t0 = Instant::now();
+        assert!(matches!(super::wait_ready(&ep, Duration::from_millis(500), || true), super::Ready::Late));
+        assert!(t0.elapsed() < Duration::from_secs(3));
     }
 }
