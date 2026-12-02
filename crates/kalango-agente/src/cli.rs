@@ -61,6 +61,11 @@ pub const COMMANDS: &[(&str, u32)] = &[
 /// The version of the `capacidades` answer itself.
 pub const CAPABILITIES_PROTOCOL: u32 = 1;
 
+/// Fixed strings kept in the binary, so a client can tell what a build supports by reading the file, without running
+/// it (an older build has no `capacidades` and refuses — or, before that, misread — an unknown command). Each is one
+/// contiguous literal, used by `capacidades` so it is never left out of the binary.
+pub const MARKERS: &[&str] = &["kalango-agente:comando:diretor", "kalango-agente:comando:capacidades", "kalango-agente:comando:perguntar"];
+
 /// What one run is.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Cmd<'a> {
@@ -112,6 +117,7 @@ pub fn capabilities() -> Value {
         "protocolo": CAPABILITIES_PROTOCOL,
         "comandos": COMMANDS.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
         "protocolos": protocolos,
+        "marcas": MARKERS,
     })
 }
 
@@ -158,6 +164,17 @@ mod tests {
         assert_eq!(cmds.len(), COMMANDS.len());
         assert!(cmds.contains(&"diretor") && cmds.contains(&"transcrever") && cmds.contains(&"perguntar"));
         assert_eq!(v["protocolos"]["diretor"], 1);
+        assert!(v["marcas"].as_array().unwrap().iter().any(|m| m == "kalango-agente:comando:diretor"));
+    }
+
+    /// Every marker names a command of the table (a marker of a command this build lacks would mislead clients).
+    #[test]
+    fn markers_name_real_commands() {
+        for m in MARKERS {
+            if let Some(c) = m.strip_prefix("kalango-agente:comando:") {
+                assert!(COMMANDS.iter().any(|(n, _)| *n == c), "{m}");
+            }
+        }
     }
 
     /// The table and main.rs agree: every command main.rs handles by name is in the table (else `classify` would

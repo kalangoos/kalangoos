@@ -101,6 +101,15 @@ fn capabilities_are_a_pure_query() {
     stop(server);
 }
 
+/// A client can tell this build has `diretor` by reading the file, without running it.
+#[test]
+fn the_binary_carries_its_markers() {
+    let bin = std::fs::read(env!("CARGO_BIN_EXE_kalango-agente")).unwrap();
+    for m in ["kalango-agente:comando:diretor", "kalango-agente:comando:capacidades"] {
+        assert!(bin.windows(m.len()).any(|w| w == m.as_bytes()), "{m} is not in the binary");
+    }
+}
+
 /// (the control: a real command does end the idle server — so the tests above see a real difference)
 #[test]
 fn a_real_command_ends_idle_servers() {
