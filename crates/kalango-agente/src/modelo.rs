@@ -126,6 +126,35 @@ impl Kind {
     }
 }
 
+/// How long a WAV recording lasts, from its header (the "fmt " byte rate and the "data" size).
+pub fn wav_seconds(wav: &[u8]) -> Option<f64> {
+    if wav.len() < 12 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return None;
+    }
+    let (mut at, mut byte_rate, mut data) = (12usize, None, None);
+    while at + 8 <= wav.len() {
+        let id = &wav[at..at + 4];
+        let size = u32::from_le_bytes(wav[at + 4..at + 8].try_into().ok()?) as usize;
+        if id == b"fmt " && at + 20 <= wav.len() {
+            byte_rate = Some(u32::from_le_bytes(wav[at + 16..at + 20].try_into().ok()?));
+        } else if id == b"data" {
+            // (a stream written live may say 0 or too much: what is there counts)
+            data = Some(size.min(wav.len() - at - 8));
+            break;
+        }
+        at += 8 + size + (size & 1);
+    }
+    match (byte_rate, data) {
+        (Some(r), Some(d)) if r > 0 => Some(d as f64 / r as f64),
+        _ => None,
+    }
+}
+
+/// The most tokens a transcription may write: ten a second of audio (speech is three to six) plus a margin.
+fn transcription_budget(wav: &[u8]) -> u32 {
+    wav_seconds(wav).map_or(1024, |s| ((s * 10.0).ceil() as u32).saturating_add(32).clamp(48, 4096))
+}
+
 /// How sure the audio model was of a transcription, from the probabilities of the tokens it wrote: the mean
 /// probability (0..1), the mean log-probability and the smallest probability. Captions can hide or mark a line the
 /// model was unsure of (noise, music, a garbled stretch).
@@ -136,6 +165,9 @@ pub struct Confidence {
     pub min_prob: f64,
     /// how many tokens it wrote (a one-word answer on noise can look sure: few tokens say little)
     pub tokens: usize,
+    /// the answer hit the token budget: a model repeating itself on a tone or a hum (its probabilities then look
+    /// high, so this says more than they do)
+    pub cut: bool,
 }
 
 impl Confidence {
@@ -149,14 +181,14 @@ impl Confidence {
         let mean_prob = lps.iter().map(|l| l.exp()).sum::<f64>() / n;
         let mean_logprob = lps.iter().sum::<f64>() / n;
         let min_prob = lps.iter().copied().fold(0.0_f64, f64::min).exp();
-        Some(Confidence { mean_prob, mean_logprob, min_prob, tokens: lps.len() })
+        Some(Confidence { mean_prob, mean_logprob, min_prob, tokens: lps.len(), cut: false })
     }
 
     /// The fields added to the transcription's JSON line: "confianca", "logprob_medio", "prob_minima" (4 decimals)
-    /// and "tokens".
+    /// "tokens" and "cortada".
     pub fn to_json(self) -> Value {
         let r = |x: f64| (x * 10_000.0).round() / 10_000.0;
-        json!({"confianca": r(self.mean_prob), "logprob_medio": r(self.mean_logprob), "prob_minima": r(self.min_prob), "tokens": self.tokens})
+        json!({"confianca": r(self.mean_prob), "logprob_medio": r(self.mean_logprob), "prob_minima": r(self.min_prob), "tokens": self.tokens, "cortada": self.cut})
     }
 }
 
@@ -560,13 +592,17 @@ impl Model {
                 {"role": "user", "content": [{"type": "input_audio", "input_audio": {"data": data, "format": "wav"}}]},
             ],
             "temperature": 0,
+            // Speech is a few tokens a second: a tone or a hum used to make the model repeat "uh, uh," until the
+            // context was full (32 000 tokens, minutes per clip of the live captions).
+            "max_tokens": transcription_budget(wav),
             // the probability of each token written (one alternative: the smallest answer that carries it)
             "logprobs": true, "top_logprobs": 1,
         });
         let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(300))?;
         registrar_uso(&self.name, &v);
         let text = v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
-        Ok((text, Confidence::from_logprobs(&v["choices"][0]["logprobs"])))
+        let cut = v["choices"][0]["finish_reason"] == "length";
+        Ok((text, Confidence::from_logprobs(&v["choices"][0]["logprobs"]).map(|c| Confidence { cut, ..c })))
     }
 
     /// Starts this model's server again if it is not running (the idle sweep of another engine run ended it while a
@@ -1141,6 +1177,35 @@ mod confidence_tests {
         assert_eq!(j["prob_minima"], 0.5);
         assert_eq!(j["logprob_medio"], -0.3466);
         assert_eq!(j["tokens"], 2);
+        assert_eq!(j["cortada"], false);
+    }
+
+    #[test]
+    fn a_transcription_has_a_budget_from_the_audio_length() {
+        let wav = |secs: u32| {
+            let n = 16_000 * secs * 2;
+            let mut b = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+            b.extend_from_slice(&16u32.to_le_bytes());
+            b.extend_from_slice(&[1, 0, 1, 0]);
+            b.extend_from_slice(&16_000u32.to_le_bytes());
+            b.extend_from_slice(&32_000u32.to_le_bytes());
+            b.extend_from_slice(&[2, 0, 16, 0]);
+            b.extend_from_slice(b"data");
+            b.extend_from_slice(&n.to_le_bytes());
+            b.resize(b.len() + n as usize, 0);
+            b
+        };
+        assert_eq!(super::wav_seconds(&wav(4)), Some(4.0));
+        assert_eq!(super::transcription_budget(&wav(4)), 72);
+        assert_eq!(super::transcription_budget(&wav(1)), 48);
+        assert_eq!(super::transcription_budget(&wav(600)), 4096);
+        // (not a WAV: a fixed budget)
+        assert_eq!(super::wav_seconds(b"ID3 not a wav"), None);
+        assert_eq!(super::transcription_budget(b"x"), 1024);
+        // a header that claims more data than there is counts what is there
+        let mut cut = wav(4);
+        cut.truncate(44 + 32_000);
+        assert_eq!(super::wav_seconds(&cut), Some(1.0));
     }
 
     #[test]

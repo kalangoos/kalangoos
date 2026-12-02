@@ -16,7 +16,7 @@ pub const COMMANDS: &[(&str, u32)] = &[
     ("perguntar", 1),
     ("ask", 1),
     ("ver", 1),
-    // 2: the JSON line may carry "confianca", "logprob_medio" and "prob_minima"
+    // 2: the JSON line may carry "confianca", "logprob_medio", "prob_minima", "tokens" and "cortada"
     ("transcrever", 2),
     ("permissoes", 1),
     ("permissao", 1),
