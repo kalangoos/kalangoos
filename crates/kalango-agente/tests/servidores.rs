@@ -60,3 +60,82 @@ fn two_cold_starts_make_one_server() {
         assert_eq!(v["tipo"], "pronto");
     }
 }
+
+/// One HTTP exchange over the server's Unix socket.
+fn http(sock: &Path, method: &str, target: &str, body: &str) -> String {
+    use std::io::{Read, Write};
+    let mut s = std::os::unix::net::UnixStream::connect(sock).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(300))).unwrap();
+    let head = format!(
+        "{method} {target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    s.write_all(head.as_bytes()).unwrap();
+    s.write_all(body.as_bytes()).unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    out
+}
+
+fn age_mark(sock: &Path) {
+    let f = std::fs::File::options().create(true).truncate(false).write(true).open(sock.with_extension("usado")).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+}
+
+/// The idle sweep never ends a server answering a request, even when its "used" mark is old; once the request is
+/// over, the idle server is ended.
+#[test]
+fn the_sweep_spares_a_busy_server() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("kalango/modelo-audio.sock");
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let models = std::env::var_os("KALANGO_MODELOS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share/kalango/modelos"));
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kalango-agente"))
+            .args(args)
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("XDG_STATE_HOME", dir.path().join("state"))
+            .env("XDG_DATA_HOME", dir.path().join("data"))
+            .env("KALANGO_MODELOS", &models)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let out = run(&["--json", "modelo", "audio"]);
+    let servers = servers_of(&sock);
+    assert!(out.status.success() && servers.len() == 1, "{out:?} {servers:?}");
+    // a long answer (the end of text ignored), in the background
+    let sock2 = sock.clone();
+    let body = serde_json::json!({
+        "messages": [{"role": "user", "content": "Conte de 1 a 3000, separando por vírgulas."}],
+        "max_tokens": 1500, "ignore_eos": true, "temperature": 0,
+    })
+    .to_string();
+    let long = std::thread::spawn(move || http(&sock2, "POST", "/v1/chat/completions", &body));
+    let t0 = Instant::now();
+    while !http(&sock, "GET", "/slots", "").contains("\"is_processing\":true") && t0.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    age_mark(&sock);
+    // `modelo nada`: a run that sweeps every server (it fails afterwards, on the unknown kind)
+    let _ = run(&["modelo", "nada"]);
+    let during = servers_of(&sock);
+    let answer = long.join().unwrap();
+    age_mark(&sock);
+    let _ = run(&["modelo", "nada"]);
+    let t1 = Instant::now();
+    while !servers_of(&sock).is_empty() && t1.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let after = servers_of(&sock);
+    end(&after);
+    if during.is_empty() {
+        end(&servers);
+    }
+    assert_eq!(during, servers, "the sweep ended a server answering a request");
+    assert!(answer.starts_with("HTTP/1.1 200"), "{}", answer.chars().take(300).collect::<String>());
+    assert!(after.is_empty(), "the idle server was left running");
+}

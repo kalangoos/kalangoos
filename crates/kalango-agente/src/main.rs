@@ -357,8 +357,10 @@ fn main() {
         println!("{}", cli::capabilities());
         return;
     }
-    // voice and vision servers idle for a while give their GPU memory back
-    modelo::encerrar_ociosos();
+    // model servers idle for a while give their memory back (not on a probe, and not the one this run uses)
+    if cli::ends_idle_servers(&cmd, &rest) {
+        modelo::encerrar_ociosos(cli::model_in_use(&cmd, &rest));
+    }
 
     // speech to text for the composer's microphone: prints the text
     // what is in a picture (the shell's "Resumir esta tela"): the vision model describes it; nothing else happens

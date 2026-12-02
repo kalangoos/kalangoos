@@ -277,6 +277,7 @@ impl Cancel {
 
 /// `post` that `cancel` can stop, with a hard `timeout` on the wait for the answer.
 fn post_cancellable(endpoint: &Endpoint, target: &str, body: &Value, timeout: Duration, cancel: &Cancel) -> Result<Value, String> {
+    let _in_use = InUse::mark(endpoint);
     let (conn, host) = match endpoint {
         Endpoint::Unix(p) => (Conn::Unix(std::os::unix::net::UnixStream::connect(p).map_err(|e| e.to_string())?), "localhost".to_string()),
         Endpoint::Http(u) => {
@@ -346,6 +347,7 @@ fn server_binary() -> Option<PathBuf> {
 }
 
 fn post(endpoint: &Endpoint, target: &str, body: &Value, timeout: Duration) -> Result<Value, String> {
+    let _in_use = InUse::mark(endpoint);
     let (status, text) = match endpoint {
         Endpoint::Unix(p) => unix_request(p, "POST", target, &body.to_string(), timeout)?,
         Endpoint::Http(u) => match ureq::post(&format!("{u}{target}")).timeout(timeout).send_json(body.clone()) {
@@ -358,6 +360,30 @@ fn post(endpoint: &Endpoint, target: &str, body: &Value, timeout: Duration) -> R
         return Err(format!("{status}: {text}"));
     }
     serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// A server in use is not idle: marked when a request starts and again when it ends (a request may take minutes).
+struct InUse<'a>(Option<&'a Path>);
+
+impl<'a> InUse<'a> {
+    fn mark(endpoint: &'a Endpoint) -> InUse<'a> {
+        let sock = match endpoint {
+            Endpoint::Unix(p) => Some(p.as_path()),
+            Endpoint::Http(_) => None,
+        };
+        if let Some(p) = sock {
+            usado(p);
+        }
+        InUse(sock)
+    }
+}
+
+impl Drop for InUse<'_> {
+    fn drop(&mut self) {
+        if let Some(p) = self.0 {
+            usado(p);
+        }
+    }
 }
 
 fn healthy(endpoint: &Endpoint) -> bool {
@@ -500,17 +526,20 @@ impl Model {
             ],
             "temperature": 0,
         });
-        self.mark_used();
         let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(300))?;
         registrar_uso(&self.name, &v);
         Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string())
     }
 
-    /// (a voice or vision server in use is not idle: marked before each request, which may take minutes)
-    fn mark_used(&self) {
-        if let Endpoint::Unix(sock) = &self.endpoint {
-            usado(sock);
+    /// Starts this model's server again if it is not running (the idle sweep of another engine run ended it while a
+    /// conversation stood still); the same socket, so this handle and its copies keep working.
+    pub fn wake(&self, on_status: &dyn Fn(&str)) -> Result<(), String> {
+        let Endpoint::Unix(sock) = &self.endpoint else { return Ok(()) };
+        if healthy(&self.endpoint) {
+            return Ok(());
         }
+        let kind = Kind::ALL.into_iter().find(|k| k.socket() == *sock).unwrap_or(Kind::Text);
+        Self::ensure_kind(kind, on_status).map(|_| ())
     }
 
     /// What is in a picture (PNG or JPEG), answering `question` in the person's language. The answer is for the
@@ -525,7 +554,6 @@ impl Model {
             ]}],
             "temperature": 0.2,
         });
-        self.mark_used();
         let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(300))?;
         registrar_uso(&self.name, &v);
         Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string())
@@ -742,8 +770,9 @@ impl StartLock {
     }
 }
 
-/// The voice and vision models are used now and then; their servers end after this long without use (each engine
-/// run checks), so their memory goes back to the GPU. The text model, used all the time, stays.
+/// The model servers this engine started end after this long without use (each engine run checks, except probes),
+/// so their memory goes back to the GPU — the text model too: one started for the Kalango Cast's Director used to
+/// live forever.
 const OCIOSO: Duration = Duration::from_secs(10 * 60);
 
 /// Marks a server as just used (next to its socket).
@@ -758,26 +787,36 @@ fn idle(sock: &Path, limit: Duration) -> bool {
     ultimo.and_then(|t| t.elapsed().ok()).is_some_and(|e| e > limit)
 }
 
-/// Ends the voice and vision servers that have been idle for `OCIOSO` (only those this engine started: their pid
-/// file, and the process must be llama-server with that socket).
-pub fn encerrar_ociosos() {
-    extern "C" {
-        fn kill(pid: i32, sig: i32) -> i32;
-    }
-    for sock in Kind::ALL.into_iter().filter(|k| *k != Kind::Text).map(Kind::socket) {
+/// Ends the servers that have been idle for `OCIOSO` — only those this engine started (their pid file, and the
+/// process must be llama-server with that socket), never one answering a request, and never `keep` (the one this run
+/// is about to use: ending it would only mean starting it again).
+pub fn encerrar_ociosos(keep: Option<Kind>) {
+    sweep(Kind::ALL.into_iter().filter(|k| Some(*k) != keep).map(Kind::socket));
+}
+
+/// [`encerrar_ociosos`] over these sockets.
+fn sweep(socks: impl Iterator<Item = PathBuf>) {
+    for sock in socks {
         let pidf = sock.with_extension("pid");
-        let Some(pid) = std::fs::read_to_string(&pidf).ok().and_then(|s| s.trim().parse::<i32>().ok()) else { continue };
-        let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default();
-        if !cmd.contains("llama-server") || !cmd.contains(&sock.display().to_string()) {
-            let _ = std::fs::remove_file(&pidf);
+        if !pidf.exists() {
             continue;
         }
-        if idle(&sock, OCIOSO) {
-            unsafe { kill(pid, 15) };
+        let Some(pid) = server_pid(&sock) else {
+            let _ = std::fs::remove_file(&pidf);
+            continue;
+        };
+        if idle(&sock, OCIOSO) && !busy(&sock) {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
             let _ = std::fs::remove_file(&pidf);
             let _ = std::fs::remove_file(sock.with_extension("usado"));
         }
     }
+}
+
+/// Whether the server on `sock` is working on a request now (llama-server's /slots); unknown counts as not busy.
+fn busy(sock: &Path) -> bool {
+    let Ok((200, text)) = unix_request(sock, "GET", "/slots", "", Duration::from_secs(2)) else { return false };
+    serde_json::from_str::<Value>(&text).ok().and_then(|v| v.as_array().cloned()).is_some_and(|slots| slots.iter().any(|s| s["is_processing"] == true))
 }
 
 /// Whether the server of `kind` answers now (without starting it).
@@ -949,18 +988,43 @@ mod idle_tests {
         let dir = std::env::temp_dir().join(format!("kalango-ocioso-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("modelo-audio.sock");
-        std::env::set_var("KALANGO_MODELO_AUDIO_SOCKET", &sock);
-        std::env::set_var("KALANGO_MODELO_VISAO_SOCKET", dir.join("modelo-visao.sock"));
         let mut outro = std::process::Command::new("sleep").arg("30").spawn().unwrap();
         std::fs::write(sock.with_extension("pid"), outro.id().to_string()).unwrap();
-        super::encerrar_ociosos();
+        super::sweep([sock.clone()].into_iter());
         assert!(outro.try_wait().unwrap().is_none(), "another process was ended");
         assert!(!sock.with_extension("pid").exists());
         outro.kill().unwrap();
         let _ = outro.wait();
-        std::env::remove_var("KALANGO_MODELO_AUDIO_SOCKET");
-        std::env::remove_var("KALANGO_MODELO_VISAO_SOCKET");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The text server this engine started ends when idle like the others (it used to live forever); one used a
+    /// moment ago stays.
+    #[test]
+    fn an_idle_text_server_ends_too() {
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let start = |name: &str, age: u64| {
+            let sock = dir.path().join(name);
+            let c = std::process::Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
+            std::fs::write(sock.with_extension("pid"), c.id().to_string()).unwrap();
+            let mark = std::fs::File::create(sock.with_extension("usado")).unwrap();
+            mark.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+            (sock, c)
+        };
+        let (idle_sock, mut idle) = start("modelo.sock", 3600);
+        let (fresh_sock, mut fresh) = start("modelo-visao.sock", 5);
+        super::sweep([idle_sock.clone(), fresh_sock.clone()].into_iter());
+        let t0 = std::time::Instant::now();
+        while idle.try_wait().unwrap().is_none() && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(idle.try_wait().unwrap().is_some(), "the idle text server is still running");
+        assert!(!idle_sock.with_extension("pid").exists());
+        assert!(fresh.try_wait().unwrap().is_none(), "a server used a moment ago was ended");
+        assert!(fresh_sock.with_extension("pid").exists());
+        fresh.kill().unwrap();
+        let _ = fresh.wait();
     }
 }
 

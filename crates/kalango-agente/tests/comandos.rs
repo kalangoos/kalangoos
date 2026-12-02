@@ -26,7 +26,12 @@ fn engine(dir: &Path, args: &[&str]) -> Output {
 
 /// An idle stand-in for the voice server this engine started: its pid file, and a "used" mark an hour old.
 fn idle_audio_server(dir: &Path) -> Child {
-    let sock = dir.join("kalango/modelo-audio.sock");
+    idle_server(dir, "modelo-audio.sock")
+}
+
+/// An idle stand-in for a server this engine started on the socket `name`.
+fn idle_server(dir: &Path, name: &str) -> Child {
+    let sock = dir.join("kalango").join(name);
     std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
     let child = Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("60").spawn().unwrap();
     std::fs::write(sock.with_extension("pid"), child.id().to_string()).unwrap();
@@ -134,7 +139,8 @@ fn start_omni(dir: &Path, models: &Path, bin: &Path) -> Output {
         .env("XDG_STATE_HOME", dir.join("state"))
         .env("KALANGO_MODELOS", models)
         .env("KALANGO_LLAMA_SERVER", bin)
-        .env("LANGUAGE", "en").env("LC_ALL", "C")
+        .env("LANGUAGE", "en")
+        .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
         .unwrap()
@@ -161,6 +167,24 @@ fn a_server_still_loading_is_not_started_twice() {
     let out = start_omni(dir.path(), &models, &bin);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(std::fs::read_to_string(dir.path().join("iniciou")).unwrap().lines().count(), 1);
+}
+
+/// The idle text server ends too (it used to live forever); the server the run is about to use is left alone, and a
+/// probe (`modelo lista`) ends nothing.
+#[test]
+fn the_idle_sweep_covers_the_text_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut text = idle_server(dir.path(), "modelo.sock");
+    let mut audio = idle_audio_server(dir.path());
+    let out = engine(dir.path(), &["--json", "modelo", "lista"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!ended(&mut text) && !ended(&mut audio), "a probe ended a server");
+    // a transcription (of a file that is not there: it fails after the sweep) keeps the voice server
+    let out = engine(dir.path(), &["--json", "transcrever", "/nao/existe.wav"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(ended(&mut text), "the idle text server was left running");
+    assert!(!ended(&mut audio), "the server about to be used was ended");
+    stop(audio);
 }
 
 /// (the control: a real command does end the idle server — so the tests above see a real difference)

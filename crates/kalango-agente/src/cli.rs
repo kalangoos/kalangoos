@@ -6,6 +6,7 @@
 //! the idle servers, the model or kalangod are touched. `capacidades` says what this build understands, with no side
 //! effect at all.
 
+use crate::modelo::Kind;
 use serde_json::{json, Value};
 
 /// The commands this build understands, with the version of each one's protocol (raised when its input or output
@@ -107,6 +108,27 @@ fn short(s: &str) -> String {
     }
 }
 
+/// Whether this run may end idle model servers. A probe never does: asking what a build supports, or which models
+/// run, must not change what runs.
+pub fn ends_idle_servers(cmd: &Cmd, rest: &[&str]) -> bool {
+    match cmd {
+        Cmd::Capabilities => false,
+        Cmd::Named("modelo") => rest.get(1) != Some(&"lista"),
+        _ => true,
+    }
+}
+
+/// The model server this run is about to use: the idle sweep leaves it alone (ending it only to start it again).
+pub fn model_in_use(cmd: &Cmd, rest: &[&str]) -> Option<Kind> {
+    match cmd {
+        Cmd::Capabilities => None,
+        Cmd::Named("transcrever") => Some(Kind::Audio),
+        Cmd::Named("ver") => Some(Kind::Vision),
+        Cmd::Named("modelo") => rest.get(1).map_or(Some(Kind::Text), |id| Kind::from_id(id)),
+        _ => Some(Kind::Text),
+    }
+}
+
 /// The answer of `capacidades` (always JSON: it is for programs).
 pub fn capabilities() -> Value {
     let protocolos: serde_json::Map<String, Value> = COMMANDS.iter().map(|(n, v)| (n.to_string(), json!(v))).collect();
@@ -153,6 +175,25 @@ mod tests {
         assert!(e.chars().count() < 160, "{e}");
         let e = classify(&["a\nb"]).unwrap_err();
         assert!(!e.contains('\n'));
+    }
+
+    #[test]
+    fn probes_do_not_end_servers() {
+        assert!(!ends_idle_servers(&Cmd::Capabilities, &["capacidades"]));
+        assert!(!ends_idle_servers(&Cmd::Named("modelo"), &["modelo", "lista"]));
+        assert!(ends_idle_servers(&Cmd::Named("modelo"), &["modelo", "audio"]));
+        assert!(ends_idle_servers(&Cmd::Named("diretor"), &["diretor"]));
+        assert!(ends_idle_servers(&Cmd::Conversation, &[]));
+    }
+
+    #[test]
+    fn the_server_about_to_be_used_is_kept() {
+        assert_eq!(model_in_use(&Cmd::Named("transcrever"), &["transcrever", "a.wav"]), Some(Kind::Audio));
+        assert_eq!(model_in_use(&Cmd::Named("ver"), &["ver", "a.png"]), Some(Kind::Vision));
+        assert_eq!(model_in_use(&Cmd::Named("diretor"), &["diretor"]), Some(Kind::Text));
+        assert_eq!(model_in_use(&Cmd::Named("modelo"), &["modelo", "omni"]), Some(Kind::Omni));
+        assert_eq!(model_in_use(&Cmd::Named("modelo"), &["modelo", "nada"]), None);
+        assert_eq!(model_in_use(&Cmd::Ask("x".into()), &["perguntar", "x"]), Some(Kind::Text));
     }
 
     #[test]
