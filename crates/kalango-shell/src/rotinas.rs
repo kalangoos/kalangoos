@@ -420,7 +420,7 @@ impl Agendador {
                         cmd.env("KALANGO_MODELO", &a.modelo);
                     }
                 }
-                let child = cmd.arg(&pedido).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+                let child = cmd.arg("perguntar").arg(&pedido).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
                 let mut child = match child {
                     Ok(c) => c,
                     Err(e) => return self.terminou(&r, inicio, "falhou", &e.to_string(), 0, vec![]),

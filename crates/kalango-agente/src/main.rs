@@ -1,10 +1,11 @@
 //! kalango-agente: the KalangoOS agent engine.
 //!
-//!   kalango-agente "free up space on the disk"   one request, steps and answer in the terminal
-//!   kalango-agente                               conversation (one request per line)
-//!   kalango-agente --json "…"                    events as JSON lines (used by the shell)
+//!   kalango-agente perguntar "free up space on the disk"   one request, steps and answer in the terminal
+//!   kalango-agente                                         conversation (one request per line)
+//!   kalango-agente --json perguntar "…"                    events as JSON lines (used by the shell)
 //!   kalango-agente modelo                        starts the local model, if needed, and says which one
 
+mod cli;
 mod composed;
 mod conectores;
 mod context;
@@ -287,8 +288,6 @@ fn main() {
         }
     }
     let _flush_traces = FlushTraces;
-    // voice and vision servers idle for a while give their GPU memory back
-    modelo::encerrar_ociosos();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let json = args.first().is_some_and(|a| a == "--json");
     let mut rest: Vec<&str> = args.iter().skip(json as usize).map(String::as_str).collect();
@@ -342,6 +341,18 @@ fn main() {
         }
         std::process::exit(1)
     };
+    // what was asked, decided before anything is touched: an unknown command is an error here, before the idle
+    // servers, the model or kalangod (it used to become a turn of the general agent, with tools)
+    let cmd = cli::classify(&rest).unwrap_or_else(|e| {
+        if json {
+            println!("{}", serde_json::json!({"tipo": "erro", "texto": e, "codigo": "comando-desconhecido"}));
+        } else {
+            eprintln!("kalango-agente: {e}");
+        }
+        std::process::exit(2)
+    });
+    // voice and vision servers idle for a while give their GPU memory back
+    modelo::encerrar_ociosos();
 
     // speech to text for the composer's microphone: prints the text
     // what is in a picture (the shell's "Resumir esta tela"): the vision model describes it; nothing else happens
@@ -1323,6 +1334,10 @@ fn main() {
         return;
     }
 
+    // (only a request or a conversation reaches the general agent: a named command that got here is a mistake)
+    if let cli::Cmd::Named(c) = cmd {
+        fail(format!("command {c} was not handled"));
+    }
     let mut agent = Agent::new(&emit).unwrap_or_else(|e| fail(e));
     agent.desligadas = desligadas_arg;
     agent.autonomia = autonomia_arg;
@@ -1396,8 +1411,8 @@ fn main() {
             let _ = std::io::stdout().flush();
         }
     };
-    if !rest.is_empty() {
-        if let Err(e) = agent.ask(&rest.join(" "), &emit, &mut confirm) {
+    if let cli::Cmd::Ask(request) = &cmd {
+        if let Err(e) = agent.ask(request, &emit, &mut confirm) {
             fail(e);
         }
         done();

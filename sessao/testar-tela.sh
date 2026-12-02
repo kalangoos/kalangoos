@@ -89,7 +89,7 @@ AMOSTRA=$!
 agente() { # the real engine, its events stamped with the time since it started
     env KALANGO_MODELO="$MODELOS/LFM3-1.7B-Q4_K_M.gguf" KALANGO_MODELOS="$MODELOS" KALANGO_MODELO_SOCKET="$MS/m.sock" \
         KALANGO_MODELO_VISAO_SOCKET="$MS/v.sock" KALANGO_MODELO_AUDIO_SOCKET="$MS/a.sock" \
-        "$ROOT/target/release/kalango-agente" --json "$1" 2>&1 | python3 -u -c '
+        "$ROOT/target/release/kalango-agente" --json perguntar "$1" 2>&1 | python3 -u -c '
 import json, sys, time
 t0 = time.time()
 for line in sys.stdin:

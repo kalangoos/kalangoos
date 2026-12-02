@@ -1,0 +1,158 @@
+//! What the command line asks for, decided before anything is touched.
+//!
+//! An unknown first word used to fall through to a full agent turn with tools (the general agent, through
+//! kalangod): a client written for a newer engine (the Kalango Cast's `diretor`, every 4 s) ran the general agent on
+//! an older build. Now free text needs the explicit `perguntar` (or `ask`), and an unknown command is an error before
+//! the idle servers, the model or kalangod are touched.
+
+/// The commands this build understands, with the version of each one's protocol (raised when its input or output
+/// changes in a way a client may want to know about).
+pub const COMMANDS: &[(&str, u32)] = &[
+    ("perguntar", 1),
+    ("ask", 1),
+    ("ver", 1),
+    ("transcrever", 1),
+    ("permissoes", 1),
+    ("permissao", 1),
+    ("memoria", 1),
+    ("perfil", 1),
+    ("coluna", 1),
+    ("revogar", 1),
+    ("pasta", 1),
+    ("limite", 1),
+    ("bloquear-site", 1),
+    ("inicio", 1),
+    ("pausar", 1),
+    ("resumo", 1),
+    ("diretor", 1),
+    ("widgets", 1),
+    ("agora", 1),
+    ("emoji-palavras", 1),
+    ("musica-mix", 1),
+    ("ajuda", 1),
+    ("calendario-pedido", 1),
+    ("calendario-pauta", 1),
+    ("discos-pedido", 1),
+    ("commit-mensagem", 1),
+    ("agente-de-descricao", 1),
+    ("documento-resumo", 1),
+    ("documento-pergunta", 1),
+    ("video-pedido", 1),
+    ("video-resumo", 1),
+    ("apps-pedido", 1),
+    ("atalho", 1),
+    ("sugestoes-texto", 1),
+    ("conta", 1),
+    ("comando", 1),
+    ("erro-terminal", 1),
+    ("monitor", 1),
+    ("travado", 1),
+    ("espaco", 1),
+    ("intencoes", 1),
+    ("colar-como", 1),
+    ("avisos", 1),
+    ("modelo", 1),
+];
+
+/// What one run is.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Cmd<'a> {
+    /// no command: a conversation, one request per line on stdin
+    Conversation,
+    /// `perguntar <text…>` / `ask <text…>`: one request to the general agent
+    Ask(String),
+    /// one of [`COMMANDS`], handled by name
+    Named(&'a str),
+}
+
+/// The run that `rest` (the arguments after `--json`, `--conversa` and the routine's options) asks for, or why not.
+pub fn classify<'a>(rest: &[&'a str]) -> Result<Cmd<'a>, String> {
+    let Some(&first) = rest.first() else { return Ok(Cmd::Conversation) };
+    match first {
+        "perguntar" | "ask" => {
+            let text = rest[1..].join(" ");
+            if text.trim().is_empty() {
+                Err(format!("usage: kalango-agente {first} <request>"))
+            } else {
+                Ok(Cmd::Ask(text))
+            }
+        }
+        c if COMMANDS.iter().any(|(n, _)| *n == c) => Ok(Cmd::Named(c)),
+        c => Err(format!("unknown command '{}' (free text needs `perguntar`)", short(c))),
+    }
+}
+
+/// (an unknown word is echoed back bounded and on one line)
+fn short(s: &str) -> String {
+    let one: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(40).collect();
+    if s.chars().count() > 40 {
+        format!("{one}…")
+    } else {
+        one
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_text_needs_the_explicit_command() {
+        assert_eq!(classify(&["perguntar", "libere", "espaço"]), Ok(Cmd::Ask("libere espaço".into())));
+        assert_eq!(classify(&["ask", "free up space"]), Ok(Cmd::Ask("free up space".into())));
+        assert!(classify(&["perguntar"]).is_err());
+        assert!(classify(&["perguntar", "  "]).is_err());
+        // the old form is an error now, not a turn of the general agent with tools
+        let e = classify(&["libere", "espaço", "no", "disco"]).unwrap_err();
+        assert!(e.contains("unknown command 'libere'"), "{e}");
+        // a command of a newer build is an error too, never the general agent
+        assert!(classify(&["diretor-v2"]).is_err());
+        assert!(classify(&["--nao-existe"]).is_err());
+    }
+
+    #[test]
+    fn known_commands_and_the_conversation() {
+        assert_eq!(classify(&[]), Ok(Cmd::Conversation));
+        assert_eq!(classify(&["diretor"]), Ok(Cmd::Named("diretor")));
+        assert_eq!(classify(&["transcrever", "a.wav"]), Ok(Cmd::Named("transcrever")));
+    }
+
+    #[test]
+    fn an_unknown_word_is_echoed_short() {
+        let e = classify(&[&"x".repeat(500)]).unwrap_err();
+        assert!(e.chars().count() < 160, "{e}");
+        let e = classify(&["a\nb"]).unwrap_err();
+        assert!(!e.contains('\n'));
+    }
+
+    /// The table and main.rs agree: every command main.rs handles by name is in the table (else `classify` would
+    /// refuse it), and every command of the table is handled.
+    #[test]
+    fn the_table_matches_main() {
+        let main = include_str!("main.rs");
+        let mut handled: Vec<String> = Vec::new();
+        for pat in ["rest.first() == Some(&\"", "Some(&\""] {
+            let mut s = main;
+            while let Some(i) = s.find(pat) {
+                s = &s[i + pat.len()..];
+                let name: String = s.chars().take_while(|c| *c != '"').collect();
+                if pat.starts_with("rest")
+                    || main.contains(&format!("matches!(rest.first(), Some(&\"{name}\")"))
+                    || main.contains(&format!("| Some(&\"{name}\"))"))
+                {
+                    handled.push(name);
+                }
+            }
+        }
+        handled.retain(|n| n != "--conversa");
+        assert!(handled.len() > 30, "{handled:?}");
+        for n in &handled {
+            assert!(COMMANDS.iter().any(|(c, _)| c == n), "main.rs handles {n}, missing from COMMANDS");
+        }
+        for (c, _) in COMMANDS {
+            if !matches!(*c, "perguntar" | "ask") {
+                assert!(handled.iter().any(|n| n == c), "{c} is in COMMANDS but main.rs does not handle it");
+            }
+        }
+    }
+}

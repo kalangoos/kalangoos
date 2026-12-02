@@ -143,7 +143,7 @@ fn turn_with(env: &Env, bin: &Path, id: &str, request: &str, web: bool) -> Turn 
     if !web {
         cmd.arg("--desligadas=dominio:web.");
     }
-    let out = cmd.arg(request)
+    let out = cmd.arg("perguntar").arg(request)
         .env("KALANGOD_SOCKET", &env.sock).env("LANGUAGE", "pt_BR").env("XDG_CONFIG_HOME", env.dir.path().join("config"))
         // (each test its own data: conversations and the agent's memory do not pass from one test to the next)
         .env("XDG_DATA_HOME", env.dir.path().join("data"))
