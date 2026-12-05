@@ -17,7 +17,9 @@ pub const COMMANDS: &[(&str, u32)] = &[
     ("ask", 1),
     ("ver", 1),
     // 2: the JSON line may carry "confianca", "logprob_medio", "prob_minima", "tokens" and "cortada"
-    ("transcrever", 2),
+    // 3: the language asked for is the caller's locale (LANGUAGE, LC_ALL, LC_MESSAGES, LANG) for every language of
+    //    TRANSCRIPTION_LANGUAGES, not only the ones this build has a catalog for
+    ("transcrever", 3),
     ("permissoes", 1),
     ("permissao", 1),
     ("memoria", 1),
@@ -67,6 +69,21 @@ pub const CAPABILITIES_PROTOCOL: u32 = 1;
 /// it (an older build has no `capacidades` and refuses — or, before that, misread — an unknown command). Each is one
 /// contiguous literal, used by `capacidades` so it is never left out of the binary.
 pub const MARKERS: &[&str] = &["kalango-agente:comando:diretor", "kalango-agente:comando:capacidades", "kalango-agente:comando:perguntar"];
+
+/// The languages `transcrever` asks the voice model for, by the prefix of the caller's locale: (prefix, the name the
+/// model's prompt uses). `capacidades` lists them, so a client offers only these.
+pub const TRANSCRIPTION_LANGUAGES: &[(&str, &str)] = &[("pt", "Portuguese"), ("en", "English"), ("es", "Spanish")];
+
+/// The language `transcrever` asks for: the first of `LANGUAGE` (its first entry), `LC_ALL`, `LC_MESSAGES` and `LANG`
+/// (the order gettext reads them in) that is set, by its prefix; English when it is none of
+/// [`TRANSCRIPTION_LANGUAGES`]. Not the interface's catalog: this build has only pt_BR, so "es_ES" used to become
+/// English and a Spanish piece was transcribed as English (the Kalango Cast's "Español" captions).
+pub fn transcription_language(var: impl Fn(&str) -> Option<String>) -> &'static str {
+    let set = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| var(v).filter(|x| !x.trim().is_empty()));
+    let first = set.as_deref().and_then(|l| l.split(':').next()).unwrap_or("");
+    let prefix = first.split(['_', '.', '@', '-']).next().unwrap_or("").to_ascii_lowercase();
+    TRANSCRIPTION_LANGUAGES.iter().find(|(p, _)| *p == prefix).map_or("English", |(_, name)| name)
+}
 
 /// What one run is.
 #[derive(Debug, PartialEq, Eq)]
@@ -141,6 +158,7 @@ pub fn capabilities() -> Value {
         "comandos": COMMANDS.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
         "protocolos": protocolos,
         "marcas": MARKERS,
+        "transcrever_idiomas": TRANSCRIPTION_LANGUAGES.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
     })
 }
 
@@ -207,6 +225,25 @@ mod tests {
         assert!(cmds.contains(&"diretor") && cmds.contains(&"transcrever") && cmds.contains(&"perguntar"));
         assert_eq!(v["protocolos"]["diretor"], 1);
         assert!(v["marcas"].as_array().unwrap().iter().any(|m| m == "kalango-agente:comando:diretor"));
+    }
+
+    /// The language asked for is the caller's: Spanish too (no catalog), in gettext's order (LANGUAGE first), and
+    /// English for a locale it does not know.
+    #[test]
+    fn the_transcription_language_is_the_callers() {
+        let with = |pairs: &'static [(&'static str, &'static str)]| {
+            move |v: &str| pairs.iter().find(|(k, _)| *k == v).map(|(_, x)| x.to_string())
+        };
+        assert_eq!(transcription_language(with(&[("LC_ALL", "es_ES.UTF-8")])), "Spanish");
+        assert_eq!(transcription_language(with(&[("LC_ALL", "pt_BR.UTF-8")])), "Portuguese");
+        assert_eq!(transcription_language(with(&[("LANG", "en_US.UTF-8")])), "English");
+        assert_eq!(transcription_language(with(&[("LANGUAGE", "es:pt_BR"), ("LC_ALL", "pt_BR.UTF-8")])), "Spanish");
+        assert_eq!(transcription_language(with(&[("LANGUAGE", ""), ("LC_ALL", "es_MX.UTF-8")])), "Spanish");
+        assert_eq!(transcription_language(with(&[("LC_ALL", "fr_FR.UTF-8")])), "English");
+        assert_eq!(transcription_language(with(&[])), "English");
+        let v = capabilities();
+        assert_eq!(v["transcrever_idiomas"], json!(["pt", "en", "es"]));
+        assert_eq!(v["protocolos"]["transcrever"], 3);
     }
 
     /// Every marker names a command of the table (a marker of a command this build lacks would mislead clients).

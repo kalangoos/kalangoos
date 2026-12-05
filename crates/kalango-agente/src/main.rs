@@ -380,11 +380,8 @@ fn main() {
     if rest.first() == Some(&"transcrever") {
         let Some(path) = rest.get(1) else { fail(tr("usage: kalango-agente transcrever <file.wav>").to_string()) };
         let wav = std::fs::read(path).unwrap_or_else(|e| fail(format!("{path}: {e}")));
-        let language = match kalango_i18n::system_locale() {
-            Some(l) if l.starts_with("pt") => "Portuguese",
-            Some(l) if l.starts_with("es") => "Spanish",
-            _ => "English",
-        };
+        // the caller's language (the Kalango Cast sets it per piece), not the interface's catalog
+        let language = cli::transcription_language(|v| std::env::var(v).ok());
         let model = modelo::Model::ensure_audio(&|s| eprintln!("· {s}")).unwrap_or_else(|e| fail(e));
         match model.transcribe(&wav, language) {
             Ok((text, confidence)) if json => {
