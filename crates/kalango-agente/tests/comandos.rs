@@ -117,7 +117,7 @@ fn capabilities_are_a_pure_query() {
 #[test]
 fn the_binary_carries_its_markers() {
     let bin = std::fs::read(env!("CARGO_BIN_EXE_kalango-agente")).unwrap();
-    for m in ["kalango-agente:comando:diretor", "kalango-agente:comando:capacidades"] {
+    for m in ["kalango-agente:comando:diretor", "kalango-agente:comando:capacidades", "kalango-agente:comando:traduzir"] {
         assert!(bin.windows(m.len()).any(|w| w == m.as_bytes()), "{m} is not in the binary");
     }
 }

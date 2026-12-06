@@ -36,6 +36,7 @@ mod intl_words;
 mod permissoes;
 mod recomendacao;
 mod resumo;
+mod traducao;
 
 use kalango_i18n::{tr, trf};
 use motor::{Agent, Event};
@@ -633,6 +634,17 @@ fn main() {
         let model = modelo::Model::ensure(&|s| eprintln!("· {s}")).ok();
         let out = if v.get("agora").is_some() { diretor::mudou(model.as_ref(), &list("antes"), &list("agora")) } else { diretor::resumo(model.as_ref(), &list("falas")) };
         println!("{out}");
+        return;
+    }
+
+    // the Kalango Cast's live captions in other languages, on stdin: {"texto", "de", "para": [codes]}; the
+    // translations on stdout ({"tipo": "traducao", "gerado", "traducoes": {code: text}})
+    if rest.first() == Some(&"traduzir") {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 64 << 10), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let model = modelo::Model::ensure(&|s| eprintln!("· {s}")).ok();
+        println!("{}", traducao::traduzir(model.as_ref(), &v));
         return;
     }
 

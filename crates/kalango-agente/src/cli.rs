@@ -33,6 +33,7 @@ pub const COMMANDS: &[(&str, u32)] = &[
     ("pausar", 1),
     ("resumo", 1),
     ("diretor", 1),
+    ("traduzir", 1),
     ("widgets", 1),
     ("agora", 1),
     ("emoji-palavras", 1),
@@ -68,7 +69,12 @@ pub const CAPABILITIES_PROTOCOL: u32 = 1;
 /// Fixed strings kept in the binary, so a client can tell what a build supports by reading the file, without running
 /// it (an older build has no `capacidades` and refuses — or, before that, misread — an unknown command). Each is one
 /// contiguous literal, used by `capacidades` so it is never left out of the binary.
-pub const MARKERS: &[&str] = &["kalango-agente:comando:diretor", "kalango-agente:comando:capacidades", "kalango-agente:comando:perguntar"];
+pub const MARKERS: &[&str] = &[
+    "kalango-agente:comando:diretor",
+    "kalango-agente:comando:capacidades",
+    "kalango-agente:comando:perguntar",
+    "kalango-agente:comando:traduzir",
+];
 
 /// The languages `transcrever` asks the voice model for, by the prefix of the caller's locale: (prefix, the name the
 /// model's prompt uses). `capacidades` lists them, so a client offers only these.
@@ -159,6 +165,7 @@ pub fn capabilities() -> Value {
         "protocolos": protocolos,
         "marcas": MARKERS,
         "transcrever_idiomas": TRANSCRIPTION_LANGUAGES.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+        "traduzir_idiomas": crate::traducao::LANGUAGES.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
     })
 }
 
@@ -244,6 +251,8 @@ mod tests {
         let v = capabilities();
         assert_eq!(v["transcrever_idiomas"], json!(["pt", "en", "es"]));
         assert_eq!(v["protocolos"]["transcrever"], 3);
+        assert_eq!(v["traduzir_idiomas"], json!(["pt", "en", "es", "fr", "de", "it"]));
+        assert_eq!(v["protocolos"]["traduzir"], 1);
     }
 
     /// Every marker names a command of the table (a marker of a command this build lacks would mislead clients).
