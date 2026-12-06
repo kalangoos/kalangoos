@@ -60,11 +60,21 @@ fn max_len(text: &str) -> usize {
     3 * text.chars().count() + 20
 }
 
+/// What one language's text may be, for the answer's grammar: at most `max` characters and never a `*` — a small model
+/// writes "F*ing" for a swear word, and the captions never mask one: the grammar makes it write the word. (Nor a quote, a
+/// backslash or a line break: the answer's JSON must hold.) A caption that has a `*` itself may be translated with one.
+fn field(text: &str, max: usize) -> Value {
+    if text.contains('*') {
+        return json!({"type": "string", "maxLength": max});
+    }
+    json!({"type": "string", "pattern": format!(r#"^[^*"\\\n\r\t]{{0,{max}}}$"#)})
+}
+
 /// The prompt and the schema of one answer for every language in `to`.
 pub fn prompt(text: &str, from: &str, to: &[&str]) -> (String, Value) {
     let names: Vec<&str> = to.iter().filter_map(|t| name_of(t)).collect();
     let max = max_len(text);
-    let props: Map<String, Value> = names.iter().map(|n| (n.to_string(), json!({"type": "string", "maxLength": max}))).collect();
+    let props: Map<String, Value> = names.iter().map(|n| (n.to_string(), field(text, max))).collect();
     let schema = json!({"type": "object", "properties": props, "required": names});
     let prompt = format!(
         "Translate this live caption, spoken in {}, into {}. Keep every word's meaning, swearing included; never add, \
@@ -119,7 +129,9 @@ mod tests {
         let (p, s) = prompt("Que porra é essa?", "pt", &["en", "fr"]);
         assert!(p.contains("spoken in Brazilian Portuguese, into English, French") && p.ends_with("Caption: Que porra é essa?"), "{p}");
         assert_eq!(s["required"], json!(["English", "French"]));
-        assert_eq!(s["properties"]["French"]["maxLength"], 3 * 17 + 20);
+        assert_eq!(s["properties"]["French"]["pattern"], "^[^*\"\\\\\\n\\r\\t]{0,71}$", "one line, bounded, never a masked word");
+        let (_, s) = prompt("f***", "en", &["pt"]);
+        assert_eq!(s["properties"]["Brazilian Portuguese"], json!({"type": "string", "maxLength": 32}), "a caption with an asterisk keeps it");
     }
 
     #[test]
