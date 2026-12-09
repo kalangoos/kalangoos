@@ -55,7 +55,7 @@ pub fn lines(falas: &[Value]) -> Vec<(f64, String)> {
     all
 }
 
-fn passage(lines: &[(f64, String)]) -> String {
+pub fn passage(lines: &[(f64, String)]) -> String {
     lines.iter().map(|(at, t)| format!("[{}] {t}", clock(*at))).collect::<Vec<_>>().join("\n")
 }
 

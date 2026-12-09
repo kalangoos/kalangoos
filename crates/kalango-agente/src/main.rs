@@ -12,6 +12,7 @@ mod conectores;
 mod context;
 mod defesa;
 mod diretor;
+mod gravacao;
 mod disposicao;
 mod kalangod;
 mod memoria;
@@ -634,6 +635,17 @@ fn main() {
         let model = modelo::Model::ensure(&|s| eprintln!("· {s}")).ok();
         let out = if v.get("agora").is_some() { diretor::mudou(model.as_ref(), &list("antes"), &list("agora")) } else { diretor::resumo(model.as_ref(), &list("falas")) };
         println!("{out}");
+        return;
+    }
+
+    // the Kalango Cast's Director after a recording and in its search box, on stdin: {"tarefa": "resumo" | "titulos" |
+    // "destaque" | "acao", …}; one JSON object on stdout
+    if rest.first() == Some(&"diretor-gravacao") {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 256 << 10), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let model = modelo::Model::ensure(&|s| eprintln!("· {s}")).ok();
+        println!("{}", gravacao::tarefa(model.as_ref(), &v));
         return;
     }
 

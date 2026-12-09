@@ -33,6 +33,7 @@ pub const COMMANDS: &[(&str, u32)] = &[
     ("pausar", 1),
     ("resumo", 1),
     ("diretor", 1),
+    ("diretor-gravacao", 1),
     ("traduzir", 1),
     ("widgets", 1),
     ("agora", 1),
@@ -74,6 +75,7 @@ pub const MARKERS: &[&str] = &[
     "kalango-agente:comando:capacidades",
     "kalango-agente:comando:perguntar",
     "kalango-agente:comando:traduzir",
+    "kalango-agente:comando:diretor-gravacao",
 ];
 
 /// The languages `transcrever` asks the voice model for, by the prefix of the caller's locale: (prefix, the name the
