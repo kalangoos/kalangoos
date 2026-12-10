@@ -30,6 +30,8 @@ pub const COMMANDS: &[(&str, u32)] = &[
     ("limite", 1),
     ("bloquear-site", 1),
     ("inicio", 1),
+    ("aprovacao-d1", 1),
+    ("recomendar", 1),
     ("pausar", 1),
     ("resumo", 1),
     ("diretor", 1),
@@ -150,6 +152,8 @@ pub fn model_in_use(cmd: &Cmd, rest: &[&str]) -> Option<Kind> {
         Cmd::Capabilities => None,
         Cmd::Named("transcrever") => Some(Kind::Audio),
         Cmd::Named("ver") => Some(Kind::Vision),
+        // (the d1 that the approval screen asks for a recommendation)
+        Cmd::Named("recomendar") => Some(Kind::Decision),
         Cmd::Named("modelo") => rest.get(1).map_or(Some(Kind::Text), |id| Kind::from_id(id)),
         _ => Some(Kind::Text),
     }
@@ -218,6 +222,7 @@ mod tests {
     fn the_server_about_to_be_used_is_kept() {
         assert_eq!(model_in_use(&Cmd::Named("transcrever"), &["transcrever", "a.wav"]), Some(Kind::Audio));
         assert_eq!(model_in_use(&Cmd::Named("ver"), &["ver", "a.png"]), Some(Kind::Vision));
+        assert_eq!(model_in_use(&Cmd::Named("recomendar"), &["recomendar"]), Some(Kind::Decision));
         assert_eq!(model_in_use(&Cmd::Named("diretor"), &["diretor"]), Some(Kind::Text));
         assert_eq!(model_in_use(&Cmd::Named("modelo"), &["modelo", "omni"]), Some(Kind::Omni));
         assert_eq!(model_in_use(&Cmd::Named("modelo"), &["modelo", "nada"]), None);

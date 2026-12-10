@@ -673,7 +673,7 @@ impl Model {
 
     /// One pass of a decision model (d1): typed questions in, probabilities out, no text generated.
     pub fn systemone(&self, body: &Value, timeout: Duration) -> Result<Value, String> {
-        self.mark_used();
+        // (`post` marks the server in use, with `InUse`, when the request starts and when it ends)
         let v = post(&self.endpoint, "/v1/systemone", body, timeout)?;
         registrar_uso(&self.name, &v);
         Ok(v)

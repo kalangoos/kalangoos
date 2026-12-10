@@ -224,7 +224,7 @@ fn attr<'a>(span: &'a Value, key: &str) -> Option<&'a Value> {
 /// One request with the engine as a child process (it exits at the end, which flushes the capture).
 fn ask(env: &Env, config_home: &Path, daemon: &Path, request: &str) -> Vec<Value> {
     let out = Command::new(env!("CARGO_BIN_EXE_kalango-agente"))
-        .arg("--json")
+        .args(["--json", "perguntar"])
         .arg(request)
         .env("KALANGOD_SOCKET", &env.sock)
         .env("LANGUAGE", "pt_BR")

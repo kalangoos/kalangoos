@@ -104,7 +104,7 @@ fn ask_remote(env: &Env, plans: &std::path::Path, decision: &str, request: &str)
     // (KALANGO_PAINEL_REAL: the real app, whose plan panel a script clicks: sessao/testar-agente-remoto.sh)
     let stand_in = std::env::var_os("KALANGO_PAINEL_REAL").map(PathBuf::from).unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sessao/ferramentas/kalango-remote-teste.sh"));
     let out = Command::new(env!("CARGO_BIN_EXE_kalango-agente"))
-        .arg("--json").arg(request)
+        .args(["--json", "perguntar"]).arg(request)
         .env("KALANGOD_SOCKET", &env.sock).env("LANGUAGE", "pt_BR")
         .env("KALANGO_REMOTE_APP", stand_in.canonicalize().unwrap()).env("KALANGO_PLANO_DIR", plans)
         .output().unwrap();
