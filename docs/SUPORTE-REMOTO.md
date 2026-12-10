@@ -95,7 +95,8 @@ Até lá, o agente só olha.
   `~/.local/bin` nem `/usr/local/bin`: um agente grava ali. `KALANGO_REMOTE` só vale no ambiente do próprio serviço e o
   arquivo precisa ser de quem roda o serviço e sem escrita de outros (usado pelos testes).
 * Quando o `kalangod` é root, o programa roda como a pessoa, com o ambiente limpo (`HOME`, `USER`, `PATH`, `LANG`,
-  `XDG_RUNTIME_DIR`).
+  `XDG_RUNTIME_DIR`). O `PATH` é só `/usr/bin:/bin`: o Remote acha o `ssh` e os outros auxiliares pelo nome, e um
+  programa posto em `/usr/local/bin` ou numa pasta da pessoa nunca roda no lugar deles.
 * **Pendência:** `kalango-remote ssh-run` pode ser chamado por qualquer processo seu; o Remote deveria repetir as
   verificações do perfil e da lista (a lista de leitura é copiada byte a byte para lá; as mudanças desta entrega na lista
   precisam ser replicadas no repositório do Remote, o que não fiz aqui).

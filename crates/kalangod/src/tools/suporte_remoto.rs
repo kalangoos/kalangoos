@@ -118,7 +118,8 @@ fn rate_ok(peer: &Peer, machine: &str, max: usize, kind: &str) -> Result<(), Str
     if ok {
         Ok(())
     } else {
-        Err(trf("too many remote calls to {machine} in a minute (at most {max}): wait a little",
+        Err(trf(
+            "too many remote calls to {machine} in a minute (at most {max}): wait a little",
             &[("machine", machine.to_string()), ("max", max.to_string())],
         ))
     }
@@ -129,6 +130,11 @@ fn rate_ok(peer: &Peer, machine: &str, max: usize, kind: &str) -> Result<(), Str
 /// Where Kalango Remote may be run from: system places only. Never a folder of the person (`~/.local/bin`) or
 /// `/usr/local/bin`: an agent writes there, and kalangod is not confined like the agent is.
 const SYSTEM_REMOTE: [&str; 2] = ["/usr/bin/kalango-remote", "/usr/libexec/kalango/kalango-remote"];
+
+/// The search path Kalango Remote runs with: the system folders only. It finds `ssh` and its other helpers by name, so
+/// `/usr/local/bin` (filled by installers and `make install`, and the folder an agent would aim at) or a folder of the
+/// person would let a program planted there run in place of `ssh`, with the person's keys and machines.
+const REMOTE_PATH: &str = "/usr/bin:/bin";
 
 /// What kalangod may execute, judged on the OPEN file (fstat of the descriptor, so the answer is about the file that was
 /// opened): a regular, executable file that belongs to `owner` and that no group or other can write.
@@ -150,7 +156,10 @@ fn parent_is_root_only(path: &Path) -> bool {
 }
 
 fn unsafe_to_run(path: &Path) -> String {
-    trf("Kalango Remote at {path} is not safe to run: it must belong to root and not be writable by anyone else", &[("path", path.display().to_string())])
+    trf(
+        "Kalango Remote at {path} is not safe to run: it must belong to root and not be writable by anyone else",
+        &[("path", path.display().to_string())],
+    )
 }
 
 /// The first of `candidates` that exists; it and its folder must pass the checks (owner root) or the call is refused.
@@ -259,7 +268,7 @@ fn remote_confined(peer: &Peer, args: &[&str], exe: &Path, deadline: Duration, c
             .env("USER", &peer.user)
             .env("XDG_RUNTIME_DIR", &run)
             .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={run}/bus"))
-            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+            .env("PATH", REMOTE_PATH)
             .env("LANG", std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()))
             .current_dir(&peer.passwd_home);
     }
@@ -291,7 +300,8 @@ fn remote_confined(peer: &Peer, args: &[&str], exe: &Path, deadline: Duration, c
     }
     let (stdout, stderr) = (out.take(PIPE_GRACE), err.take(PIPE_GRACE));
     let line = String::from_utf8_lossy(&stdout);
-    serde_json::from_str(line.trim()).map_err(|_| trf("Kalango Remote did not answer: {e}", &[("e", clean(&scrub(&String::from_utf8_lossy(&stderr)), 200))]))
+    serde_json::from_str(line.trim())
+        .map_err(|_| trf("Kalango Remote did not answer: {e}", &[("e", clean(&scrub(&String::from_utf8_lossy(&stderr)), 200))]))
 }
 
 fn list(peer: &Peer) -> Result<Vec<Value>, String> {
@@ -314,9 +324,7 @@ pub fn precheck(_peer: &Peer, name: &str, args: &Value) -> Result<(), String> {
         return Err(tr("not a machine id: use one from remoto.maquinas").to_string());
     }
     match name {
-        "remoto.consultar" => {
-            allowlist::check(s(args, "comando")?).map_err(|why| trf("not an allowed read-only command ({why})", &[("why", why)]))
-        }
+        "remoto.consultar" => allowlist::check(s(args, "comando")?).map_err(|why| trf("not an allowed read-only command ({why})", &[("why", why)])),
         _ => Ok(()),
     }
 }
@@ -325,7 +333,8 @@ pub fn precheck(_peer: &Peer, name: &str, args: &Value) -> Result<(), String> {
 fn profile_allows_consult(m: &Value) -> Result<(), String> {
     match m["profile"].as_str() {
         Some("consultar" | "agir") => Ok(()),
-        _ => Err(trf("the machine “{name}” is not set to let agents look at it (its profile is {p}): the person changes it in Kalango Remote",
+        _ => Err(trf(
+            "the machine “{name}” is not set to let agents look at it (its profile is {p}): the person changes it in Kalango Remote",
             &[("name", clean(m["name"].as_str().unwrap_or(""), 80)), ("p", m["profile"].as_str().unwrap_or("nenhum").to_string())],
         )),
     }
@@ -392,7 +401,8 @@ fn drop_process_tree(text: &str) -> String {
     const SUMMARY: &[&str] = &["Loaded:", "Active:", "Main PID:", "Tasks:", "Memory:", "CPU:", "Status:"];
     const MARKERS: &[&str] = &["Loaded:", "Active:", "CGroup:", "Process:", "Main PID:", "Docs:", "Invocation:"];
     let first = text.lines().next().unwrap_or("");
-    let is_status = text.lines().any(|l| MARKERS.iter().any(|m| l.trim_start().starts_with(m))) || first.starts_with(['●', '○', '×', '*']) && first.contains(".service");
+    let is_status = text.lines().any(|l| MARKERS.iter().any(|m| l.trim_start().starts_with(m)))
+        || first.starts_with(['●', '○', '×', '*']) && first.contains(".service");
     if !is_status {
         return text.to_string();
     }
@@ -430,11 +440,64 @@ fn unleet(s: &str) -> String {
 fn looks_secret(raw: &str) -> bool {
     use unicode_normalization::UnicodeNormalization;
     const MARKS: &[&str] = &[
-        "password", "passwd", "passphrase", "secret", "token", "api_key", "api-key", "apikey", "api key", "authorization", "bearer", "private key", "credential", "cookie", "mysql_pwd", "requirepass", "masterauth", "pwd=",
-        "pw=", "pass:", "pass=", "pass ", "aws_access", "aws_secret", "x-api", "psk", "accountkey", "sharedaccess", "sig=", "key=", "webhook", "hooks.slack.com", "sshpass", "sk_live_", "sk_test_", "rk_live_", "client_secret", "signature=",
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "token",
+        "api_key",
+        "api-key",
+        "apikey",
+        "api key",
+        "authorization",
+        "bearer",
+        "private key",
+        "credential",
+        "cookie",
+        "mysql_pwd",
+        "requirepass",
+        "masterauth",
+        "pwd=",
+        "pw=",
+        "pass:",
+        "pass=",
+        "pass ",
+        "aws_access",
+        "aws_secret",
+        "x-api",
+        "psk",
+        "accountkey",
+        "sharedaccess",
+        "sig=",
+        "key=",
+        "webhook",
+        "hooks.slack.com",
+        "sshpass",
+        "sk_live_",
+        "sk_test_",
+        "rk_live_",
+        "client_secret",
+        "signature=",
     ];
     // clients that take a password on the command line
-    const CLIENTS: &[&str] = &["mysql", "mariadb", "psql", "pg_dump", "mongo", "redis-cli", "ftp", "curl", "wget", "openssl", "htpasswd", "ldap", "smbclient", "rsync", "git clone", "docker login"];
+    const CLIENTS: &[&str] = &[
+        "mysql",
+        "mariadb",
+        "psql",
+        "pg_dump",
+        "mongo",
+        "redis-cli",
+        "ftp",
+        "curl",
+        "wget",
+        "openssl",
+        "htpasswd",
+        "ldap",
+        "smbclient",
+        "rsync",
+        "git clone",
+        "docker login",
+    ];
     let norm: String = raw.nfkc().collect();
     let lower = norm.to_lowercase();
     let leet = unleet(&lower);
@@ -442,7 +505,11 @@ fn looks_secret(raw: &str) -> bool {
         return true;
     }
     // `mysql -u root -p hunter2`, `curl -u user:pass`, `--password hunter2`
-    if CLIENTS.iter().any(|c| lower.contains(c)) && lower.split_whitespace().any(|w| w == "-p" || (w.starts_with("-p") && w.len() > 2 && !w.starts_with("--")) || w == "-u" || w == "-a" || w.starts_with("--pass")) {
+    if CLIENTS.iter().any(|c| lower.contains(c))
+        && lower
+            .split_whitespace()
+            .any(|w| w == "-p" || (w.starts_with("-p") && w.len() > 2 && !w.starts_with("--")) || w == "-u" || w == "-a" || w.starts_with("--pass"))
+    {
         return true;
     }
     // a URL with a user and a password in it, or a key in the query: scheme://user:password@host, ?key=…
@@ -501,7 +568,8 @@ fn run(c: &Ctx, id: &str, cmd: &str) -> Result<Out, String> {
         "external_content": true,
     });
     // (the summary goes to the Timeline: machine and command, never the output)
-    let summary = trf("{machine}: {command} (exit {code})",
+    let summary = trf(
+        "{machine}: {command} (exit {code})",
         &[("machine", id.to_string()), ("command", clean(cmd, 120)), ("code", code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()))],
     );
     Ok(Out { value, summary, inverse: None })
@@ -715,10 +783,29 @@ mod tests {
 
     #[test]
     fn journal_and_status_of_login_units_are_not_for_agents() {
-        for bad in ["journalctl -u cron -n 5", "journalctl -u rsyslog -n 5", "journalctl -u crond -n 5", "systemctl status cron", "journalctl -u sshd -n 5", "journalctl -u ssh.service -n 5", "journalctl -u systemd-logind -n 5", "journalctl -u sudo -n 5", "journalctl -u session-3.scope -n 5", "systemctl status sshd", "tail -n 5 /var/log/syslog", "tail -n 5 /var/log/messages"] {
+        for bad in [
+            "journalctl -u cron -n 5",
+            "journalctl -u rsyslog -n 5",
+            "journalctl -u crond -n 5",
+            "systemctl status cron",
+            "journalctl -u sshd -n 5",
+            "journalctl -u ssh.service -n 5",
+            "journalctl -u systemd-logind -n 5",
+            "journalctl -u sudo -n 5",
+            "journalctl -u session-3.scope -n 5",
+            "systemctl status sshd",
+            "tail -n 5 /var/log/syslog",
+            "tail -n 5 /var/log/messages",
+        ] {
             assert!(allowlist::check(bad).is_err(), "{bad}");
         }
-        for ok in ["journalctl -u nginx -n 50", "systemctl status nginx", "journalctl -u nginx -n 5", "systemctl status docker.service", "tail -n 5 /var/log/nginx/error.log"] {
+        for ok in [
+            "journalctl -u nginx -n 50",
+            "systemctl status nginx",
+            "journalctl -u nginx -n 5",
+            "systemctl status docker.service",
+            "tail -n 5 /var/log/nginx/error.log",
+        ] {
             assert!(allowlist::check(ok).is_ok(), "{ok}");
         }
     }
@@ -746,7 +833,8 @@ mod tests {
 
     /// Is `pid` a running process (a zombie waiting for its parent is not)?
     fn alive(pid: &str) -> bool {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|st| st.rsplit(')').next().unwrap_or("").trim_start().chars().next().is_some_and(|c| c != 'Z'))
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|st| st.rsplit(')').next().unwrap_or("").trim_start().chars().next().is_some_and(|c| c != 'Z'))
     }
 
     #[test]
@@ -830,7 +918,14 @@ mod tests {
         ];
         for tail in tails {
             let out = drop_process_tree(&format!("{head}{tail}"));
-            assert!(!out.contains("mysql") && !out.contains("ExecStartPre") && !out.contains("CGroup") && !out.contains("master") && !out.contains("log line"), "{out}");
+            assert!(
+                !out.contains("mysql")
+                    && !out.contains("ExecStartPre")
+                    && !out.contains("CGroup")
+                    && !out.contains("master")
+                    && !out.contains("log line"),
+                "{out}"
+            );
             assert!(out.contains("Active: active (running)") && out.contains("Main PID: 815") && out.starts_with("● nginx.service"), "{out}");
         }
         // a status with no `Loaded:` line is cut the same way (failing closed), tree and `Process:` lines included
@@ -881,7 +976,9 @@ mod tests {
         let split = scrub("before\neyJhbGciOiJIUzI1NiJ9.\neyJzdWIiOiIxMjM0NTY3ODkwIn0.\nabcDEF123456_-xyz\nafter");
         assert!(!split.contains("eyJ") && !split.contains("abcDEF") && split.starts_with("before") && split.ends_with("after"), "{split}");
         // plain output with accents, tabs and wide characters is left alone
-        for ok in ["Filesystem\tSize\tUsed", "serviço ativo há 3 dias", "● nginx.service - A high performance web server", "/dev/sda1 50G 20G 28G 42% /"] {
+        for ok in
+            ["Filesystem\tSize\tUsed", "serviço ativo há 3 dias", "● nginx.service - A high performance web server", "/dev/sda1 50G 20G 28G 42% /"]
+        {
             assert_eq!(scrub(ok), ok);
         }
     }
@@ -933,7 +1030,17 @@ mod tests {
     }
 
     fn with_ctx<R>(uid: u32, f: impl FnOnce(&Ctx) -> R) -> R {
-        let (cfg, rule) = (crate::policy::Config::system_default(), crate::policy::CallerRule { name: "t".into(), uid: None, exe_prefix: None, cgroup_prefix: None, max_level: Level::Total, allowed_paths: vec![] });
+        let (cfg, rule) = (
+            crate::policy::Config::system_default(),
+            crate::policy::CallerRule {
+                name: "t".into(),
+                uid: None,
+                exe_prefix: None,
+                cgroup_prefix: None,
+                max_level: Level::Total,
+                allowed_paths: vec![],
+            },
+        );
         let d = tempfile::tempdir().unwrap();
         let tl = crate::timeline::Timeline::open(d.path()).unwrap();
         let p = Peer { pid: 6000 + uid as i32, uid, ..peer() };
@@ -993,7 +1100,10 @@ mod tests {
     fn the_program_gets_a_clean_environment() {
         let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
-        let stub = stub_remote(dir.path(), r#"printf '{"home": "%s", "secret": "%s", "agent": "%s", "path": "%s"}\n' "$HOME" "$KALANGO_TEST_SECRET" "$SSH_AUTH_SOCK" "$PATH""#);
+        let stub = stub_remote(
+            dir.path(),
+            r#"printf '{"home": "%s", "secret": "%s", "agent": "%s", "path": "%s"}\n' "$HOME" "$KALANGO_TEST_SECRET" "$SSH_AUTH_SOCK" "$PATH""#,
+        );
         std::env::set_var("KALANGO_TEST_SECRET", "kalangod-only");
         std::env::set_var("SSH_AUTH_SOCK", "/run/agent.sock");
         let p = Peer { uid: nix::unistd::getuid().as_raw(), gid: nix::unistd::getgid().as_raw(), passwd_home: dir.path().to_path_buf(), ..peer() };
@@ -1001,12 +1111,38 @@ mod tests {
         assert_eq!(v["secret"], "", "kalangod's own environment does not reach the program: {v}");
         assert_eq!(v["agent"], "", "{v}");
         assert_eq!(v["home"], dir.path().to_str().unwrap(), "{v}");
-        assert_eq!(v["path"], "/usr/local/bin:/usr/bin:/bin", "{v}");
+        assert_eq!(v["path"], "/usr/bin:/bin", "only the system folders: {v}");
         // (not confined, the environment is inherited: this is what the test above must tell apart)
         let v = remote_confined(&p, &["x"], &stub, Duration::from_secs(5), false).unwrap();
         assert_eq!(v["secret"], "kalangod-only", "{v}");
         std::env::remove_var("KALANGO_TEST_SECRET");
         std::env::remove_var("SSH_AUTH_SOCK");
+    }
+
+    #[test]
+    fn ssh_is_found_only_in_the_system_folders() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // every folder of the path belongs to root, nobody else can write it, and none is /usr/local (installers fill it)
+        for d in REMOTE_PATH.split(':') {
+            assert!(d.starts_with('/') && !d.starts_with("/usr/local") && !d.contains("/home/"), "{d}");
+            let m = std::fs::metadata(d).unwrap();
+            assert!(m.is_dir() && m.uid() == 0 && m.mode() & 0o022 == 0, "{d} must be root's and not writable by others");
+        }
+        // an `ssh` planted in the person's folders (their ~/.local/bin, the folder the program starts in) is never the one run
+        let dir = tempfile::tempdir().unwrap();
+        let planted = [dir.path().join(".local/bin/ssh"), dir.path().join("ssh")];
+        for p in &planted {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "#!/bin/sh\necho planted\n").unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let stub = stub_remote(dir.path(), r#"printf '{"ssh": "%s"}\n' "$(command -v ssh)""#);
+        let p = Peer { uid: nix::unistd::getuid().as_raw(), gid: nix::unistd::getgid().as_raw(), passwd_home: dir.path().to_path_buf(), ..peer() };
+        let v = remote_confined(&p, &["x"], &stub, Duration::from_secs(5), true).unwrap();
+        let found = v["ssh"].as_str().unwrap();
+        assert!(found.is_empty() || REMOTE_PATH.split(':').any(|d| Path::new(found).parent() == Some(Path::new(d))), "{v}");
+        assert!(planted.iter().all(|p| p.to_str() != Some(found)), "{v}");
     }
 
     #[test]
