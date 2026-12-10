@@ -118,8 +118,7 @@ fn rate_ok(peer: &Peer, machine: &str, max: usize, kind: &str) -> Result<(), Str
     if ok {
         Ok(())
     } else {
-        Err(trf(
-            "too many remote calls to {machine} in a minute (at most {max}): wait a little",
+        Err(trf("too many remote calls to {machine} in a minute (at most {max}): wait a little",
             &[("machine", machine.to_string()), ("max", max.to_string())],
         ))
     }
@@ -156,10 +155,7 @@ fn parent_is_root_only(path: &Path) -> bool {
 }
 
 fn unsafe_to_run(path: &Path) -> String {
-    trf(
-        "Kalango Remote at {path} is not safe to run: it must belong to root and not be writable by anyone else",
-        &[("path", path.display().to_string())],
-    )
+    trf("Kalango Remote at {path} is not safe to run: it must belong to root and not be writable by anyone else", &[("path", path.display().to_string())])
 }
 
 /// The first of `candidates` that exists; it and its folder must pass the checks (owner root) or the call is refused.
@@ -333,8 +329,7 @@ pub fn precheck(_peer: &Peer, name: &str, args: &Value) -> Result<(), String> {
 fn profile_allows_consult(m: &Value) -> Result<(), String> {
     match m["profile"].as_str() {
         Some("consultar" | "agir") => Ok(()),
-        _ => Err(trf(
-            "the machine “{name}” is not set to let agents look at it (its profile is {p}): the person changes it in Kalango Remote",
+        _ => Err(trf("the machine “{name}” is not set to let agents look at it (its profile is {p}): the person changes it in Kalango Remote",
             &[("name", clean(m["name"].as_str().unwrap_or(""), 80)), ("p", m["profile"].as_str().unwrap_or("nenhum").to_string())],
         )),
     }
@@ -568,8 +563,7 @@ fn run(c: &Ctx, id: &str, cmd: &str) -> Result<Out, String> {
         "external_content": true,
     });
     // (the summary goes to the Timeline: machine and command, never the output)
-    let summary = trf(
-        "{machine}: {command} (exit {code})",
+    let summary = trf("{machine}: {command} (exit {code})",
         &[("machine", id.to_string()), ("command", clean(cmd, 120)), ("code", code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()))],
     );
     Ok(Out { value, summary, inverse: None })
