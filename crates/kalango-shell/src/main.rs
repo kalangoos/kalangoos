@@ -112,6 +112,7 @@ mod screen_share;
 mod screenshot_tool;
 mod shelf;
 mod shortcuts_sheet;
+mod cast_island;
 mod island_card;
 mod layout_habits;
 mod spaces;

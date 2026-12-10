@@ -6382,5 +6382,12 @@
  "Text and tools for the agents: understands requests, plans and uses apps.": "エージェント用のテキストとツール：依頼を理解し、計画を立て、アプリを使います。",
  "runs on this machine": "このコンピューターで動作",
  "Other sources and models": "その他の入手先とモデル",
- "guard covers only {n} of {m} agent cgroups": "ガードが対象にしているのはエージェントの cgroup {m} 件中 {n} 件だけです"
+ "guard covers only {n} of {m} agent cgroups": "ガードが対象にしているのはエージェントの cgroup {m} 件中 {n} 件だけです",
+ "Kalango Cast · paused": "Kalango Cast · 一時停止中",
+ "Kalango Cast · recording": "Kalango Cast · 録画中",
+ "Kalango Cast: the recording's menu": "Kalango Cast：録画のメニュー",
+ "Mark this moment": "この瞬間をマーク",
+ "Open Kalango Cast": "Kalango Castを開く",
+ "Resume in Kalango Cast": "Kalango Castで再開",
+ "Save the replay": "リプレイを保存"
 }

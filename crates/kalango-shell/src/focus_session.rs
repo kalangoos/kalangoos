@@ -135,9 +135,15 @@ fn rounded(cr: &gtk::cairo::Context, x: f64, w: f64, h: f64) {
     cr.close_path();
 }
 
-/// What the island shows when nothing else needs it: the session, or the clock.
+/// What the island shows when nothing else needs it: Kalango Cast recording, the session, or the clock.
 pub fn idle_island(c: &gtk::Stack) {
-    c.set_visible_child_name(if session().active.get() { "foco" } else { "ilha" });
+    c.set_visible_child_name(if crate::cast_island::recording() {
+        "cast"
+    } else if session().active.get() {
+        "foco"
+    } else {
+        "ilha"
+    });
 }
 
 fn mmss(s: u32) -> String {

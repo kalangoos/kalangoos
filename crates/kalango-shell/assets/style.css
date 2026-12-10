@@ -44,6 +44,9 @@ text > placeholder { opacity: 1; }
 .ind.aberto { background: @k_teal; border-radius: 99px; min-width: 4px; min-height: 3px; }
 .ind.focado { background: @k_accent; border-radius: 2px; min-width: 12px; min-height: 3px; }
 .ind.aberto.minimizado { background: alpha(@k_teal, 0.4); }
+/* the Kalango Cast recording: a red mark on its icon (dim while paused) */
+.ind.gravando { background: @k_red; border-radius: 99px; min-width: 6px; min-height: 6px; }
+.ind.gravando.pausado { background: alpha(@k_red, 0.45); }
 .separador { background: @k_divider; min-width: 1px; min-height: 24px; margin: 0 3px; }
 .todos-apps { border-radius: 4px; min-width: 40px; min-height: 40px; }
 .todos-apps:hover { background: alpha(@k_realce, 0.06); }
@@ -2210,6 +2213,13 @@ button.captura-esc { background: none; border: 1px solid @k_divider; box-shadow:
 .captura-flash { background: #FFFFFF; }
 .gravando-ponto { background: @k_red; border-radius: 99px; min-width: 8px; min-height: 8px; }
 .gravando-parar { background: @k_text; border-radius: 2px; min-width: 10px; min-height: 10px; }
+/* Kalango Cast's island menu (design "Kalango Cast · Integração com o sistema") */
+popover.cast-popover > contents { padding: 6px; border-radius: 8px; background: @k_surface; border: 1px solid @k_border; box-shadow: none; }
+button.cast-menu-item { min-height: 32px; padding: 0 10px; border-radius: 4px; background: transparent; border: none; box-shadow: none; color: @k_text; }
+button.cast-menu-item:hover { background: @k_control2; }
+button.cast-menu-item.perigo { color: @k_red; }
+.cast-menu-linha { min-width: 240px; }
+.cast-menu-tecla { color: @k_muted; font-size: 11px; }
 
 /* Folha de atalhos (Super+/) */
 .atalhos-cartao { background: alpha(@k_sunken, 0.97); border: 1px solid @k_divider; border-radius: 6px; padding: 22px 24px 20px 24px; }

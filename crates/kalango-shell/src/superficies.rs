@@ -413,6 +413,8 @@ pub fn barra(app: &gtk::Application, shell: &Rc<Shell>) -> gtk::ApplicationWindo
     // a focus session: the island is its timer; a screen recording: its time and stop
     crate::focus_session::island(&centro);
     crate::screenshot_tool::island(&centro);
+    // Kalango Cast recording: its time, pause, mark, replay, stop
+    crate::cast_island::island(&centro);
     centro.set_visible_child_name("ilha");
     cb.set_center_widget(Some(&centro));
     // the time as the person chose (Settings › System › Date: 12 or 24 hours, seconds), read again every 10 s
@@ -1360,7 +1362,15 @@ pub fn dock(app: &gtk::Application, shell: &Rc<Shell>) -> gtk::ApplicationWindow
                 it.ind.remove_css_class("focado");
                 it.ind.remove_css_class("aberto");
                 it.ind.remove_css_class("minimizado");
-                if focado {
+                it.ind.remove_css_class("gravando");
+                it.ind.remove_css_class("pausado");
+                // the Kalango Cast recording: its mark says so (red; dim while paused), whatever its windows
+                if crate::cast_island::is_cast(id) && crate::cast_island::recording() {
+                    it.ind.add_css_class("gravando");
+                    if crate::cast_island::paused() {
+                        it.ind.add_css_class("pausado");
+                    }
+                } else if focado {
                     it.ind.add_css_class("focado");
                 } else if !janelas.is_empty() {
                     it.ind.add_css_class("aberto");
@@ -1374,6 +1384,10 @@ pub fn dock(app: &gtk::Application, shell: &Rc<Shell>) -> gtk::ApplicationWindow
     };
     let render: Rc<dyn Fn()> = Rc::new(render);
     render();
+    {
+        let r = render.clone();
+        crate::cast_island::on_change(move || r());
+    }
     {
         let r = render.clone();
         shell.estado.ouvir(move || r());

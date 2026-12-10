@@ -411,6 +411,17 @@ impl Direita {
     }
 
     pub fn ligar(self: &Rc<Self>, shell: &Rc<Shell>) {
+        // a Kalango Cast recording starting, pausing or ending changes the controls side while it is open
+        {
+            let w = Rc::downgrade(self);
+            crate::cast_island::on_change(move || {
+                if let Some(d) = w.upgrade() {
+                    if d.painel.aberta.get() && matches!(d.modo.get(), Modo::Controles) {
+                        d.render_controles(false);
+                    }
+                }
+            });
+        }
         *self.shell.borrow_mut() = Rc::downgrade(shell);
         // the agent picker's other choices go to the agents center: run a flow, create or manage agents
         let s = Rc::downgrade(shell);
@@ -1329,6 +1340,10 @@ impl Direita {
         if let Some(m) = shell.midia.atual() {
             blocos.push(cartao_midia(&shell, &m).upcast());
         }
+        // the Kalango Cast recording: its time and what can be done from here
+        if crate::cast_island::recording() {
+            blocos.push(cartao_cast().upcast());
+        }
 
         // dispositivos: Bluetooth conectados e monitores (pelo niri)
         let disp = cartao("lista");
@@ -1749,6 +1764,59 @@ pub fn cartao_midia(shell: &Rc<Shell>, m: &Midia) -> gtk::Box {
         l.append(&b);
     }
     c.append(&l);
+    c
+}
+
+/// The Kalango Cast recording on the controls side (design "Kalango Cast · integração"): the time going by, pause (or,
+/// paused, open the app: resuming captures again, which only the app the person uses may ask), mark and stop.
+fn cartao_cast() -> gtk::Box {
+    const COR: &str = "#8E8F99";
+    let c = cartao("cast");
+    let l = caixa(Orientation::Horizontal, 12, "");
+    let ponto = caixa(Orientation::Horizontal, 0, "gravando-ponto");
+    ponto.set_valign(Align::Center);
+    let paused = crate::cast_island::paused();
+    if paused {
+        ponto.set_opacity(0.45);
+    }
+    l.append(&ponto);
+    let col = caixa(Orientation::Vertical, 0, "");
+    col.set_hexpand(true);
+    col.set_valign(Align::Center);
+    let t = rotulo(if paused { tr("Kalango Cast · paused") } else { tr("Kalango Cast · recording") }, "bloco-titulo");
+    t.set_halign(Align::Start);
+    let tempo = rotulo(&crate::cast_island::clock(crate::cast_island::seconds().unwrap_or(0)), "bloco-sub");
+    tempo.set_halign(Align::Start);
+    col.append(&t);
+    col.append(&tempo);
+    l.append(&col);
+    let botao = |glifo: &str, dica: &str, on: Box<dyn Fn()>| {
+        let b = gtk::Button::new();
+        b.set_child(Some(&crate::conversa::ui_icon(glifo, COR, 14)));
+        b.add_css_class("botao-icone");
+        b.add_css_class("fantasma");
+        b.set_tooltip_text(Some(dica));
+        b.connect_clicked(move |_| on());
+        b
+    };
+    if paused {
+        l.append(&botao("play", tr("Resume in Kalango Cast"), Box::new(crate::cast_island::open_cast)));
+    } else {
+        l.append(&botao("pausa", tr("Pause"), Box::new(|| crate::cast_island::act("record.pause"))));
+    }
+    l.append(&botao("estrela-n", tr("Mark this moment"), Box::new(|| crate::cast_island::act("record.mark"))));
+    l.append(&botao("parar", tr("Stop recording"), Box::new(|| crate::cast_island::act("record.stop"))));
+    c.append(&l);
+    // the time goes by while the card is shown
+    glib::timeout_add_seconds_local(1, move || {
+        if tempo.root().is_none() && tempo.parent().is_none() {
+            return glib::ControlFlow::Break;
+        }
+        if let Some(s) = crate::cast_island::seconds() {
+            tempo.set_label(&crate::cast_island::clock(s));
+        }
+        glib::ControlFlow::Continue
+    });
     c
 }
 
