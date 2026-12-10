@@ -283,6 +283,10 @@ if [ "${KALANGO_IMAGEM_SEM_APPS:-0}" != 1 ]; then
   # não precisa dele, e o script tira esse e o LD_AUDIT do ambiente)
   printf '#!/bin/sh\nexec env -u LD_PRELOAD -u LD_AUDIT LD_LIBRARY_PATH=/usr/lib/kalango/remote /usr/lib/kalango/remote/kalango-remote "$@"\n' > "$C/usr/bin/kalango-remote"
   chmod 755 "$C/usr/bin/kalango-remote"
+  # (a ação do polkit que `kalango-remote machine-profile` pede: a senha da própria pessoa a cada troca do que os agentes
+  # podem fazer numa máquina SSH; sem ela instalada o perfil não muda)
+  d usr/share/polkit-1/actions
+  install -m 644 "$REMOTO/kalangoos/polkit/os.kalango.remote.policy" "$C/usr/share/polkit-1/actions/os.kalango.remote.policy"
   d usr/share/applications
   cat > "$C/usr/share/applications/os.kalango.Remote.desktop" <<'DESK'
 [Desktop Entry]

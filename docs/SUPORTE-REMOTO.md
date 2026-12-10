@@ -42,9 +42,12 @@ alcance dos agentes até você decidir.
 | `consultar` | lista de leitura | não existe ferramenta |
 | `agir` | lista de leitura | (sem efeito nesta entrega: nenhuma ferramenta executa) |
 
-Hoje o perfil muda pelo terminal, por uma pessoa: `kalango-remote machine-profile ID consultar` (do Remote; segundo ele, pede que você
-digite `sim` num terminal de verdade; não verificado aqui). O controle
-na página SSH do Remote precisa de desenho primeiro (veja "Telas a desenhar").
+Hoje o perfil muda pelo terminal: `kalango-remote machine-profile ID consultar`. O Remote só grava depois do sim do polkit,
+pela ação `os.kalango.remote.agent-profile`, que pede a senha da própria pessoa toda vez (`auth_self`, sem guardar) no diálogo
+do shell. Um terminal não prova que há uma pessoa: um agente abre um pseudo-terminal e digita. A imagem instala a ação em
+`/usr/share/polkit-1/actions/os.kalango.remote.policy` (do repositório do Remote), e o perfil fica no `hosts.json` de
+`~/.config/kalango/remote`, pasta que os agentes não alcançam. O controle na página SSH do Remote precisa de desenho primeiro
+(veja "Telas a desenhar").
 
 ## A lista de leitura (`remoto.consultar`)
 
@@ -67,10 +70,11 @@ Regras de todas as formas: só ASCII imprimível; palavras separadas por um espa
 unidades `[A-Za-z0-9_.@-]` sem começar por `-` nem `.`; caminhos absolutos já normalizados (sem `..`, `.`, `//`,
 componente começando por `-`); nunca `.ssh`, `.gnupg`, `.aws`, `.kube`, `.config`, `id_*`, `*.pem`, `*.key`, `.env*`,
 `shadow`, `sudoers`, `keyrings`, `gnome-keyring`, `/etc/NetworkManager/system-connections`, `/var/lib/{mysql,mariadb,postgresql,redis,mongodb}`, `/var/spool/cron`, `ssh_host_*`, `/root`, `/proc`, `/boot`, `/etc/ssh`, `/etc/ssl`; `tail` só nestes arquivos de log de serviço, que registram os erros do próprio serviço e nada sobre pessoas:
-`nginx/error.log`, `apache2/error.log`, `httpd/error_log`, `mysql/error.log`, `mariadb/error.log`, `redis/redis-server.log`,
+`nginx/error.log`, `apache2/error.log`, `httpd/error_log`, `redis/redis-server.log`,
 `unattended-upgrades/unattended-upgrades.log`, `apt/term.log` (e a cópia girada `.1`) e `/var/log/dpkg.log`. Ficam de fora,
 de propósito, `nginx/access.log` (endereços de clientes e URLs com tokens), `samba/` (usuários e logins que falharam),
-`apt/history.log` (a linha de comando de quem instalou), `postgresql/` (comandos que falharam, com senhas), os arquivos do
+`apt/history.log` (a linha de comando de quem instalou), `postgresql/`, `mysql/` e `mariadb/` (comandos que falharam, com
+senhas, como no diário desses serviços), os arquivos do
 diário (`*.journal`, que têm todos os logs) e `syslog`/`auth.log`;
 sem `-f`, sem `--`, sem opção que não esteja na forma. `--help`, `-o ProxyCommand=…`, `ls -la -- -rf`,
 `systemctl status 'x; reboot'` e `journalctl … --vacuum-size` não casam com nenhuma forma de leitura.
@@ -97,9 +101,9 @@ Até lá, o agente só olha.
 * Quando o `kalangod` é root, o programa roda como a pessoa, com o ambiente limpo (`HOME`, `USER`, `PATH`, `LANG`,
   `XDG_RUNTIME_DIR`). O `PATH` é só `/usr/bin:/bin`: o Remote acha o `ssh` e os outros auxiliares pelo nome, e um
   programa posto em `/usr/local/bin` ou numa pasta da pessoa nunca roda no lugar deles.
-* **Pendência:** `kalango-remote ssh-run` pode ser chamado por qualquer processo seu; o Remote deveria repetir as
-  verificações do perfil e da lista (a lista de leitura é copiada byte a byte para lá; as mudanças desta entrega na lista
-  precisam ser replicadas no repositório do Remote, o que não fiz aqui).
+* `kalango-remote ssh-run` pode ser chamado por qualquer processo seu, por isso o Remote repete as verificações: o perfil
+  da máquina, a lista de leitura (a mesma, byte a byte) e nada de `--profile act` (recusado em toda máquina até a tela de
+  aprovação existir). O `ssh` roda lá com `PATH` só `/usr/bin:/bin`.
 
 ## Limites e o que fica registrado
 

@@ -342,9 +342,11 @@ def main():
         good &= dns_works(c, "instalado")
         # (os apps nativos de repositório próprio: o atalho no menu e nenhuma biblioteca faltando)
         apps, _ = c.run("ls /usr/share/applications/os.kalango.Remote.desktop /usr/share/applications/os.kalango.Audio.desktop; "
+                        "pkaction --verbose --action-id os.kalango.remote.agent-profile | grep -c 'implicit active: *auth_self$'; "
                         "LD_LIBRARY_PATH=/usr/lib/kalango/remote ldd /usr/lib/kalango/remote/kalango-remote /usr/lib/kalango/remote/kalango-remote-core /usr/bin/kalango-audio | grep -c 'not found'")
-        good &= check("os.kalango.Remote.desktop" in apps and "os.kalango.Audio.desktop" in apps and apps.strip().endswith("0"),
-                      "o Kalango Remote e o Kalango Audio estão no sistema, sem biblioteca faltando", apps)
+        good &= check("os.kalango.Remote.desktop" in apps and "os.kalango.Audio.desktop" in apps and apps.strip().endswith("0")
+                      and apps.split()[-2:-1] == ["1"],
+                      "o Kalango Remote e o Kalango Audio estão no sistema, sem biblioteca faltando, com a ação do polkit do perfil dos agentes", apps)
         # (a / do root e 755: senão o systemd-tmpfiles recusa caminhos e qualquer conta mexe na raiz)
         good &= system_modes(c)
         good &= optional_apps(c, user)

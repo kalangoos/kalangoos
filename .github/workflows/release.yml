@@ -60,7 +60,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # the native apps that live in their own repositories, at fixed commits (bump them here, in their own pull request)
-  REMOTE_REF: e1795114c4c5cb4959731e0461e7adaf7daaad5a
+  REMOTE_REF: 6d28d4b16b467be40ec9c22659cfd3413effa0f2
   AUDIO_REF: 3e68e3437356086e2e108d3dded0ed9ddfc688c2
 
 jobs:
