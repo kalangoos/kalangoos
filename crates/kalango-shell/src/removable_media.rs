@@ -6,6 +6,7 @@
 //!   copy progress;
 //! - "Pedir ao agente para organizar": the same import, then the agent (the local model) sorts them into folders by
 //!   date.
+//!
 //! "Sempre fazer isto" remembers the choice for this drive (its UUID) and does it next time without the card.
 //! "Ejetar" unmounts and powers the drive off, and says it can be removed only once that is safe; a drive in use
 //! says so.

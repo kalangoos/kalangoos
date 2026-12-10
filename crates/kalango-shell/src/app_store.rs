@@ -7,6 +7,7 @@
 //!   how fast it ran here.
 //! - Apps, Agentes, Modelos: the same section with all of its cards; the search reaches the whole Flatpak catalog.
 //! - Atualizações: the Flatpak apps with a new version, updated one by one or all at once.
+//!
 //! Installing an app is Flatpak's own (`flatpak install`, the progress in its button); an agent installs through
 //! "Instalar agente" (its permissions first); a model downloads into ~/.local/share/kalango/modelos.
 //!
@@ -876,7 +877,7 @@ impl AppStore {
                 anims.push(a);
             }
             counts.1 = items.len();
-            self.apps.title.set_text(if !q.is_empty() { tr("Apps") } else if page == "apps" { tr("Essential apps") } else { tr("Essential apps") });
+            self.apps.title.set_text(if !q.is_empty() { tr("Apps") } else { tr("Essential apps") });
             self.apps.more.set_visible(discover && q.is_empty());
         }
         self.apps.root.set_visible(show_apps && counts.1 > 0);

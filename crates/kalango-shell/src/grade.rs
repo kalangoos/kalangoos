@@ -7,6 +7,7 @@
 //! - AGENTE, at the right: what the field asks ("algo para editar fotos"), answered by the local model with what this
 //!   computer has, what the Central de Apps' catalog (AppStream) offers to install (the agent installs it, with its
 //!   approval), and a recent file to open with it.
+//!
 //! The scrim follows the theme (the wallpaper frosted light in the light theme, dark in the dark one).
 //!
 //! Motion: opens from the dock button with 0.96 → 1 and a fade; the side zones come in from 16 px out, the cards in

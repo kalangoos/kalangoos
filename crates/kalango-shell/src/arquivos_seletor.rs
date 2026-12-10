@@ -1153,20 +1153,6 @@ fn lugar_botao(n: &str, glifo: &str) -> gtk::Button {
     b
 }
 
-#[cfg(test)]
-mod tests_seletor {
-    use super::glob;
-
-    #[test]
-    fn globs_as_apps_send_them() {
-        assert!(glob("*.pdf", "fatura.pdf"));
-        assert!(!glob("*.pdf", "fatura.pdf.txt"));
-        assert!(glob("*.tar.*", "a.tar.gz"));
-        assert!(glob("notas?.md", "notas1.md"));
-        assert!(glob("*", "qualquer"));
-    }
-}
-
 /// The files used last (the system's recently-used list), newest first: (path, its type, when, in Unix time).
 pub(crate) fn recentes_com_tipo(n: usize) -> Vec<(PathBuf, String, i64)> {
     let Ok(t) = std::fs::read_to_string(glib::user_data_dir().join("recently-used.xbel")) else { return vec![] };
@@ -1183,4 +1169,18 @@ pub(crate) fn recentes_com_tipo(n: usize) -> Vec<(PathBuf, String, i64)> {
     }
     v.sort_by_key(|x| std::cmp::Reverse(x.0));
     v.into_iter().take(n).map(|(q, p, m)| (p, m, q)).collect()
+}
+
+#[cfg(test)]
+mod tests_seletor {
+    use super::glob;
+
+    #[test]
+    fn globs_as_apps_send_them() {
+        assert!(glob("*.pdf", "fatura.pdf"));
+        assert!(!glob("*.pdf", "fatura.pdf.txt"));
+        assert!(glob("*.tar.*", "a.tar.gz"));
+        assert!(glob("notas?.md", "notas1.md"));
+        assert!(glob("*", "qualquer"));
+    }
 }

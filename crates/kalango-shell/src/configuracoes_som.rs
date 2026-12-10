@@ -335,7 +335,7 @@ fn spatial_processes() -> Vec<i32> {
         let pid = e.file_name().to_str()?.parse::<i32>().ok()?;
         let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
         let args: Vec<String> = cmd.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
-        (args.iter().any(|a| a == "-c") && args.iter().any(|a| *a == conf)).then_some(pid)
+        (args.iter().any(|a| a == "-c") && args.contains(&conf)).then_some(pid)
     }).collect()).unwrap_or_default()
 }
 
@@ -892,7 +892,7 @@ impl Som {
                 if n == 0 {
                     break;
                 }
-                let pico = buf[..n - n % 2].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs()).max().unwrap_or(0);
+                let pico = buf[..n - n % 2].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b).unsigned_abs()).max().unwrap_or(0);
                 // a quick rise, a slower fall
                 let novo = (u32::from(pico) * 1000 / 32768).min(1000);
                 let antes = medida.load(Ordering::Relaxed);

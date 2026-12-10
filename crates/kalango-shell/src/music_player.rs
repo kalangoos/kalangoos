@@ -55,6 +55,9 @@ const MPRIS_XML: &str = r#"<node>
   </interface>
 </node>"#;
 
+/// What a row's menu item does to the player.
+type PlayerAction = Rc<dyn Fn(&Rc<MusicPlayer>)>;
+
 pub struct MusicPlayer {
     window: gtk::ApplicationWindow,
     pages: gtk::Stack,
@@ -746,7 +749,7 @@ impl MusicPlayer {
 
     /// A song's row: a click plays it (`on_click`); its ⋮ menu plays it now or next, takes it out of what comes next
     /// (`queued`: its place there) or shows it in its folder.
-    fn row(self: &Rc<Self>, i: usize, on_click: Rc<dyn Fn(&Rc<MusicPlayer>)>, current: bool, queued: Option<usize>) -> gtk::Box {
+    fn row(self: &Rc<Self>, i: usize, on_click: PlayerAction, current: bool, queued: Option<usize>) -> gtk::Box {
         let t = self.library.borrow()[i].clone();
         let outer = caixa(Orientation::Horizontal, 0, "mus-linha-caixa");
         if current {
@@ -797,7 +800,7 @@ impl MusicPlayer {
         let pop = gtk::Popover::new();
         pop.add_css_class("menu");
         let items = caixa(Orientation::Vertical, 2, "menu-lista");
-        let mut acts: Vec<(&str, &str, Rc<dyn Fn(&Rc<MusicPlayer>)>)> = vec![("agora", tr("Play now"), on_click)];
+        let mut acts: Vec<(&str, &str, PlayerAction)> = vec![("agora", tr("Play now"), on_click)];
         acts.push(("depois", tr("Play next"), Rc::new(move |p: &Rc<MusicPlayer>| p.queue_next(i, queued))));
         if let Some(k) = queued {
             acts.push(("tirar", tr("Take out of up next"), Rc::new(move |p: &Rc<MusicPlayer>| p.unqueue(k))));

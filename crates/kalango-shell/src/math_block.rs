@@ -221,9 +221,8 @@ impl Parser<'_> {
             match self.scripted() {
                 Some(a) => items.push(a),
                 None => {
-                    if self.peek() == Some('}') && until.is_none() {
-                        self.i += 1;
-                    } else if self.peek().is_some() && self.peek() != until {
+                    // (a stray '}' at the top, or a character no atom takes: skipped)
+                    if self.peek().is_some() && self.peek() != until {
                         self.i += 1;
                     }
                 }

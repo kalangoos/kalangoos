@@ -37,18 +37,6 @@ fn hora_valida(t: &str) -> Option<(u8, u8)> {
     (h < 24 && m < 60).then_some((h, m))
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn times_as_people_write_them() {
-        for (t, h) in [("18:00", (18, 0)), ("18h", (18, 0)), ("18h30", (18, 30)), ("7.05", (7, 5)), ("1830", (18, 30)), ("9", (9, 0))] {
-            assert_eq!(super::hora_valida(t), Some(h), "{t}");
-        }
-        assert_eq!(super::hora_valida("25:00"), None);
-        assert_eq!(super::hora_valida("amanhã"), None);
-    }
-}
-
 pub struct PaginaRotinas {
     pub raiz: gtk::Box,
     shell: Weak<Shell>,
@@ -726,4 +714,16 @@ fn quando_curto(p: &glib::DateTime) -> String {
         _ => p.format("%a").map(|s| s.trim_end_matches('.').to_lowercase()).unwrap_or_default(),
     };
     format!("{dia}, {h}")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn times_as_people_write_them() {
+        for (t, h) in [("18:00", (18, 0)), ("18h", (18, 0)), ("18h30", (18, 30)), ("7.05", (7, 5)), ("1830", (18, 30)), ("9", (9, 0))] {
+            assert_eq!(super::hora_valida(t), Some(h), "{t}");
+        }
+        assert_eq!(super::hora_valida("25:00"), None);
+        assert_eq!(super::hora_valida("amanhã"), None);
+    }
 }

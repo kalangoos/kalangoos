@@ -198,13 +198,11 @@ pub(crate) fn sockets(pids: &[i32]) -> (usize, Vec<u16>, Vec<String>) {
             let tcp = table.contains("tcp");
             if tcp && *st == "0A" {
                 listening.push(port(local));
-            } else if !tcp || *st == "01" {
-                if port(remote) != 0 {
-                    connected += 1;
-                    if let Some(ip) = remote.split(':').next().and_then(|h| hex_ip(h, v6)) {
-                        if !remotes.contains(&ip) {
-                            remotes.push(ip);
-                        }
+            } else if (!tcp || *st == "01") && port(remote) != 0 {
+                connected += 1;
+                if let Some(ip) = remote.split(':').next().and_then(|h| hex_ip(h, v6)) {
+                    if !remotes.contains(&ip) {
+                        remotes.push(ip);
                     }
                 }
             }

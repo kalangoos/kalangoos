@@ -413,7 +413,7 @@ impl AgentsAiPage {
                     if yes { sl.add_css_class(c); dot.add_css_class(c) } else { sl.remove_css_class(c); dot.remove_css_class(c) }
                 }
             };
-            let installed_local = text_models().is_empty().then(|| tr("no model installed")).unwrap_or(tr("local · private"));
+            let installed_local = if text_models().is_empty() { tr("no model installed") } else { tr("local · private") };
             set(0, local, if local { tr("Loaded") } else { tr("Not loaded") }, installed_local);
             let other = |n: Option<usize>| n.map(|n| trf("local · {n} models", &[("n", n.to_string())])).unwrap_or_else(|| tr("local · —").to_string());
             set(1, ollama.is_some(), if ollama.is_some() { tr("Connected") } else { tr("Disconnected") }, &other(ollama));

@@ -85,6 +85,9 @@ fn quote_tries(q: &str) -> Vec<String> {
     v
 }
 
+/// What a page menu item does to the reader and the open document.
+type PageAction = Box<dyn Fn(&Rc<DocReader>, &Rc<DocView>)>;
+
 /// An open document: its pages on the desk, their thumbnails, and the agent's panel for it.
 struct DocView {
     path: PathBuf,
@@ -579,13 +582,12 @@ impl DocReader {
         desk.set_vexpand(true);
         desk.add_css_class("doc-mesa");
         let mut pages = Vec::new();
-        for i in 0..n {
+        for (i, &(w, h)) in sizes.iter().enumerate() {
             let da = gtk::DrawingArea::new();
             pages_box.append(&da);
             pages.push(da);
             let item = caixa(Orientation::Vertical, 6, "doc-miniatura-item");
             let t = gtk::DrawingArea::new();
-            let (w, h) = sizes[i];
             t.set_content_width(THUMB as i32);
             t.set_content_height((THUMB * h / w.max(1.0)) as i32);
             t.add_css_class("doc-miniatura");
@@ -744,7 +746,7 @@ impl DocReader {
         let sp = gtk::Popover::new();
         sp.add_css_class("menu");
         let items = caixa(Orientation::Vertical, 2, "menu-lista");
-        let entries: Vec<(&str, Box<dyn Fn(&Rc<DocReader>, &Rc<DocView>)>)> = vec![
+        let entries: Vec<(&str, PageAction)> = vec![
             (tr("Copy this page's text"), Box::new(|r, v| {
                 let t = v.texts.get(v.current.get()).cloned().unwrap_or_default();
                 r.window.clipboard().set_text(&t);

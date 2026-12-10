@@ -620,7 +620,7 @@ impl Pages {
         let free = gio::File::for_path(&mp).query_filesystem_info("filesystem::free", gio::Cancellable::NONE).ok().map(|i| i.attribute_uint64("filesystem::free") as f64);
         d.lines[1].1.set_text(&free.map(bytes).unwrap_or_else(|| "—".into()));
         // restore points (kalangod, once a minute) and health (udisks, once per disk)
-        let stale = self.points.borrow().as_ref().map_or(true, |(t, _)| now() - t > 60);
+        let stale = self.points.borrow().as_ref().is_none_or(|(t, _)| now() - t > 60);
         if stale {
             // (the value read first: a borrow inside the assignment would still be held while writing)
             let shown = self.points.borrow().as_ref().map(|p| p.1.clone()).unwrap_or_else(|| "…".into());
@@ -657,7 +657,7 @@ impl Pages {
         if self.dk_fine.get() {
             return;
         }
-        let stale = self.biggest.borrow().as_ref().map_or(true, |(t, _)| now() - t > 600);
+        let stale = self.biggest.borrow().as_ref().is_none_or(|(t, _)| now() - t > 600);
         if stale {
             let shown = self.biggest.borrow().as_ref().map(|b| b.1.clone()).unwrap_or_default();
             *self.biggest.borrow_mut() = Some((now(), shown));
@@ -1006,7 +1006,7 @@ fn biggest_folders() -> Vec<(PathBuf, u64)> {
             out.push((p, size));
         }
     }
-    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.sort_by_key(|a| std::cmp::Reverse(a.1));
     out.truncate(3);
     out
 }

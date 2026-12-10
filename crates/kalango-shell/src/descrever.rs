@@ -86,7 +86,7 @@ pub fn descrever_tela() {
         let o = std::process::Command::new(&bin).args(["--json", "ver"]).arg(&png).arg(&pergunta).stdin(std::process::Stdio::null()).output();
         let _ = std::fs::remove_file(&png);
         let o = o.map_err(|e| e.to_string())?;
-        let v: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).last().unwrap_or_default();
+        let v: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).next_back().unwrap_or_default();
         match v["texto"].as_str() {
             Some(t) if v["tipo"] == "visao" => Ok(t.trim().to_string()),
             _ => Err(v["texto"].as_str().map(str::to_string).unwrap_or_else(|| String::from_utf8_lossy(&o.stderr).trim().to_string())),

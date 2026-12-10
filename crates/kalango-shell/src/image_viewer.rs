@@ -127,6 +127,9 @@ struct Pending {
     surface: Option<cairo::ImageSurface>,
 }
 
+/// What a menu item does to the viewer.
+type ViewerAction = Box<dyn Fn(&Rc<ImageViewer>)>;
+
 pub struct ImageViewer {
     window: gtk::ApplicationWindow,
     title: gtk::Label,
@@ -914,7 +917,7 @@ impl ImageViewer {
     /// The fit's zoom for this canvas (never above 100 % for a small picture).
     fn fit_zoom(&self, w: f64, h: f64) -> f64 {
         let Some(img) = self.image.borrow().as_ref().map(|i| (i.width as f64, i.height as f64)) else { return 1.0 };
-        ((w - 80.0) / img.0).min((h - 80.0) / img.1).min(1.0).max(0.01)
+        ((w - 80.0) / img.0).min((h - 80.0) / img.1).clamp(0.01, 1.0)
     }
 
     fn current_zoom(&self) -> f64 {
@@ -1274,7 +1277,7 @@ impl ImageViewer {
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || {
             // (worked on a smaller copy for the thumbnails, on the whole picture for the one chosen)
-            image_ops::variations(&img).into_iter().map(|(n, r)| (n, r)).collect::<Vec<_>>()
+            image_ops::variations(&img)
         }, move |vs: Vec<(&'static str, Rgba)>| {
             let Some(v) = w.upgrade() else { return };
             v.busy.set(false);
@@ -1345,7 +1348,7 @@ impl ImageViewer {
             let o = std::process::Command::new(&bin).args(["--json", "ver"]).arg(&tmp).arg(&question).stdin(std::process::Stdio::null()).output();
             let _ = std::fs::remove_file(&tmp);
             let o = o.map_err(|e| e.to_string())?;
-            let v: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).last().unwrap_or_default();
+            let v: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).next_back().unwrap_or_default();
             match v["texto"].as_str() {
                 Some(t) if v["tipo"] == "visao" => Ok(t.trim().to_string()),
                 _ => Err(v["texto"].as_str().map(str::to_string).unwrap_or_else(|| String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("").to_string())),
@@ -1428,7 +1431,7 @@ impl ImageViewer {
         let pop = gtk::Popover::new();
         pop.add_css_class("menu");
         let col = caixa(Orientation::Vertical, 2, "menu-lista");
-        let entries: [(&str, &str, Box<dyn Fn(&Rc<ImageViewer>)>); 3] = [
+        let entries: [(&str, &str, ViewerAction); 3] = [
             ("copiar", tr("Copy the picture"), Box::new(|v: &Rc<ImageViewer>| {
                 if let Some(img) = v.image.borrow().as_ref() {
                     v.window.clipboard().set_texture(&gdk::Texture::for_pixbuf(&from_rgba(img)));
@@ -1538,7 +1541,7 @@ impl ImageViewer {
 /// A picture without transparency (a JPEG): what was transparent becomes the viewer's background.
 fn flatten(r: &Rgba) -> Pixbuf {
     let mut data = Vec::with_capacity(r.width * r.height * 3);
-    for p in r.data.chunks_exact(4) {
+    for p in r.data.as_chunks::<4>().0 {
         let a = p[3] as f64 / 255.0;
         for (c, bg) in p[..3].iter().zip([0x10u8, 0x11, 0x14]) {
             data.push((*c as f64 * a + bg as f64 * (1.0 - a)).round() as u8);

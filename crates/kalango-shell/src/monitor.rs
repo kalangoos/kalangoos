@@ -529,7 +529,6 @@ pub(crate) fn group(shell: &Shell, prev: &Snap, cur: &Snap) -> Vec<Group> {
     let before: HashMap<i32, &dados::Proc> = prev.procs.iter().map(|p| (p.pid, p)).collect();
     let by_pid: HashMap<i32, &dados::Proc> = cur.procs.iter().map(|p| (p.pid, p)).collect();
     let me = std::process::id() as i32;
-    let my_uid = cur.procs.iter().find(|p| p.pid == me).map(|p| p.uid).unwrap_or(1000);
     let boot = glib::DateTime::now_local().map(|n| n.to_unix()).unwrap_or(0) - cur.uptime as i64;
     // the windows' processes → their app (KalangoOS's own windows are the shell's: not an app's)
     let mut window_app: HashMap<i32, (String, String, Option<crate::apps::App>)> = HashMap::new();
@@ -594,9 +593,8 @@ pub(crate) fn group(shell: &Shell, prev: &Snap, cur: &Snap) -> Vec<Group> {
                         ("kalango".into(), "KalangoOS".into(), tr("bars, dock and the system's apps").to_string(), app_icon(shell, "os.kalango.Agentes"), Kind::System, true)
                     }
                 } else {
-                    let kind = if p.uid != my_uid { Kind::System } else { Kind::System };
                     let sub = short_cmd(&p.cmd, &p.name);
-                    (format!("proc:{}", p.pid), p.name.clone(), if sub == p.name { String::new() } else { sub }, RowIcon::Glyph("engrenagem"), kind, false)
+                    (format!("proc:{}", p.pid), p.name.clone(), if sub == p.name { String::new() } else { sub }, RowIcon::Glyph("engrenagem"), Kind::System, false)
                 }
             }
         };
@@ -1104,7 +1102,7 @@ impl Monitor {
         }
         let n = self.ticks.get();
         self.ticks.set(n + 1);
-        let gpu = n % 2 == 0 || self.cur.borrow().as_ref().map(|s| s.gpu.is_none()).unwrap_or(true);
+        let gpu = n.is_multiple_of(2) || self.cur.borrow().as_ref().map(|s| s.gpu.is_none()).unwrap_or(true);
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || dados::snap(gpu), move |mut s: Snap| {
             let Some(m) = w.upgrade() else { return };
@@ -1214,7 +1212,7 @@ impl Monitor {
             3 => Some(Kind::Agent),
             _ => None,
         };
-        let mut list: Vec<&Group> = groups.iter().filter(|g| want.map_or(true, |k| g.kind == k) && matches(g)).collect();
+        let mut list: Vec<&Group> = groups.iter().filter(|g| want.is_none_or(|k| g.kind == k) && matches(g)).collect();
         let vt = Self::vram_total(&cur);
         let s = self.sort.get();
         list.sort_by(|a, b| match s {
@@ -1364,7 +1362,7 @@ impl Monitor {
         let groups = self.groups.borrow().clone();
         let (mt, vt) = (cur.mem_total as f64, Self::vram_total(&cur));
         let now = glib::monotonic_time() / 1_000_000;
-        let heavy = groups.iter().filter(|g| !g.own && self.fine.borrow().get(&g.key).map_or(true, |t| now - t > 1800))
+        let heavy = groups.iter().filter(|g| !g.own && self.fine.borrow().get(&g.key).is_none_or(|t| now - t > 1800))
             .filter(|g| g.cpu >= 25.0 || 100.0 * g.gpu_mb / vt >= 40.0 || 100.0 * g.mem / mt >= 20.0)
             .max_by(|a, b| a.score(mt, vt).total_cmp(&b.score(mt, vt))).cloned();
         let Some(g) = heavy else {

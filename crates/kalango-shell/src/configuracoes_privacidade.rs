@@ -8,6 +8,7 @@
 //!   folder, the network) — these have no "ask";
 //! - the screen: always asked by the screen-sharing portal (shown, not changed);
 //! - the agent: its permissions' columns (screen, files = writing, network), as in the Agents app.
+//!
 //! Apps installed as .deb packages run without isolation: the system cannot limit them, and the page says so.
 //!
 //! The panel: the disk's encryption (LUKS under /), the firewall (kalangod, approved), the automatic lock (the idle

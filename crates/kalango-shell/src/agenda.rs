@@ -125,9 +125,8 @@ pub fn move_to(file: &Path, uid: &str, (y, m, d): (i32, i32, i32), start: u32, e
     rewrite(file, uid, |e| Some(e.into_iter().map(|l| {
         if l.starts_with("DTSTART") {
             format!("DTSTART:{}", stamp(y, m, d, start))
-        } else if l.starts_with("DTEND") {
-            format!("DTEND:{}", stamp(y, m, d, end))
-        } else if l.starts_with("DURATION") {
+        } else if l.starts_with("DTEND") || l.starts_with("DURATION") {
+            // (a DURATION becomes the new DTEND: an event has one or the other)
             format!("DTEND:{}", stamp(y, m, d, end))
         } else {
             l

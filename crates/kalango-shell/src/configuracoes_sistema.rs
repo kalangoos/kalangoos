@@ -1887,7 +1887,7 @@ impl SystemPage {
             col.set_valign(Align::Center);
             col.append(&left(&a.display_name(), "cfg-texto-13"));
             let id = a.id().map(|s| s.to_string()).unwrap_or_default();
-            let sub = left(&id.trim_end_matches(".desktop").to_string(), "cfg-sub");
+            let sub = left(id.trim_end_matches(".desktop"), "cfg-sub");
             sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
             sub.set_max_width_chars(1);
             col.append(&sub);
@@ -1974,7 +1974,7 @@ impl SystemPage {
                 l.set_max_width_chars(52);
                 self.printer_panel.append(&l);
             }
-            self.sub(&tr("no printer"));
+            self.sub(tr("no printer"));
             return;
         };
         self.printer_panel.append(&rotulo_cartao("doc", &p.name.replace('_', " ").to_uppercase()));

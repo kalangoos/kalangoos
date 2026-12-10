@@ -5,6 +5,7 @@
 //! - a phone or computer compares the code: the six digits lit, "Cancelar" and "Parear";
 //! - an old device wants a PIN typed here: the boxes are the field;
 //! - a device asks to pair or to use a service: "Recusar" and "Permitir".
+//!
 //! When BlueZ says the device is paired, the boxes become a teal ✓ and the dialog closes.
 
 use crate::conversa::ui_icon;

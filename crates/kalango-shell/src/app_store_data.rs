@@ -60,11 +60,8 @@ fn appstream_roots() -> Vec<(PathBuf, bool)> {
 
 /// Every catalog file there is: (remote, user, the "active" folder).
 fn catalog_files() -> Vec<(String, bool, PathBuf)> {
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x86_64",
-        "aarch64" => "aarch64",
-        a => a,
-    };
+    // (Flatpak names the architectures as Rust does: x86_64, aarch64)
+    let arch = std::env::consts::ARCH;
     let mut v = Vec::new();
     for (root, user) in appstream_roots() {
         let Ok(rd) = std::fs::read_dir(&root) else { continue };

@@ -1351,6 +1351,20 @@ fn resolve_day(dia: &str, data: &str, start: Option<u32>, now: &glib::DateTime) 
     }
 }
 
+/// Where a meeting's agenda is kept: ~/Documentos/Pautas/<meeting> <date>.md.
+fn agenda_file(title: &str, (y, m, d): (i32, i32, i32)) -> PathBuf {
+    crate::pastas::documentos().join(tr("Agendas")).join(format!("{} {y:04}-{m:02}-{d:02}.md", title.replace(['/', '\\'], "-")))
+}
+
+fn ask_agent(cmd: &str, input: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use std::io::Write;
+    let mut c = std::process::Command::new(crate::voz::agent_binary()).arg(cmd).stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    c.stdin.take().ok_or("stdin")?.write_all(input.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    let o = c.wait_with_output().map_err(|e| e.to_string())?;
+    serde_json::from_slice::<serde_json::Value>(&o.stdout).map_err(|_| String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("").to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1365,18 +1379,4 @@ mod tests {
         assert_eq!(resolve_day("amanha", "", None, &now), Some((2026, 11, 20)));
         assert_eq!(resolve_day("data", "2026-12-24", None, &now), Some((2026, 12, 24)));
     }
-}
-
-/// Where a meeting's agenda is kept: ~/Documentos/Pautas/<meeting> <date>.md.
-fn agenda_file(title: &str, (y, m, d): (i32, i32, i32)) -> PathBuf {
-    crate::pastas::documentos().join(tr("Agendas")).join(format!("{} {y:04}-{m:02}-{d:02}.md", title.replace(['/', '\\'], "-")))
-}
-
-fn ask_agent(cmd: &str, input: &serde_json::Value) -> Result<serde_json::Value, String> {
-    use std::io::Write;
-    let mut c = std::process::Command::new(crate::voz::agent_binary()).arg(cmd).stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
-    c.stdin.take().ok_or("stdin")?.write_all(input.to_string().as_bytes()).map_err(|e| e.to_string())?;
-    let o = c.wait_with_output().map_err(|e| e.to_string())?;
-    serde_json::from_slice::<serde_json::Value>(&o.stdout).map_err(|_| String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("").to_string())
 }
