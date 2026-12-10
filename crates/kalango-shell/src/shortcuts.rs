@@ -170,7 +170,7 @@ pub fn from_event(key: gtk::gdk::Key, mods: gtk::gdk::ModifierType) -> Option<St
     if mods.contains(M::SHIFT_MASK) {
         v.push("Shift");
     }
-    normalize(&format!("{}+{name}", v.join("+")).trim_start_matches('+').to_string())
+    normalize(format!("{}+{name}", v.join("+")).trim_start_matches('+'))
 }
 
 fn config_dir() -> PathBuf {

@@ -992,7 +992,7 @@ impl Terminal {
                 (Some("inicio"), Some(cmd), _) => {
                     x.hide_hint();
                     x.generation.set(x.generation.get() + 1);
-                    let row = x.term.cursor_position().1 as i64;
+                    let row = x.term.cursor_position().1;
                     *x.running.borrow_mut() = Some((cmd.trim().to_string(), Instant::now(), row));
                     if self.tabs.borrow().get(self.current.get()).is_some_and(|c| Rc::ptr_eq(c, x)) {
                         self.st_hint.set_text("");
@@ -1035,7 +1035,7 @@ impl Terminal {
             }
             return;
         }
-        let end = x.term.cursor_position().1 as i64;
+        let end = x.term.cursor_position().1;
         let (text, _) = x.term.text_range_format(vte4::Format::Text, row as _, 0, end as _, x.term.column_count());
         let lines: Vec<&str> = text.as_deref().unwrap_or("").lines().filter(|l| !l.trim().is_empty()).collect();
         let output = lines[lines.len().saturating_sub(40)..].join("\n");
@@ -1094,7 +1094,7 @@ impl Terminal {
         // under the prompt's row (above it when the prompt is at the bottom)
         let cell = x.term.char_height().max(1) as i32;
         let top = x.term.vadjustment().map(|a| a.value()).unwrap_or(0.0) as i64;
-        let row = x.term.cursor_position().1 as i64 - top;
+        let row = x.term.cursor_position().1 - top;
         let below = PAD + (row as i32 + 1) * cell + 16;
         let room = x.page.height();
         card.set_margin_start(PAD);

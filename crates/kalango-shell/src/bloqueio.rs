@@ -316,7 +316,7 @@ impl Bloqueio {
         // the field (as the login screen's): lock, the dots, and the arrow that confirms
         let caixa_senha = caixa(Orientation::Vertical, 8, "");
         let campo = caixa(Orientation::Horizontal, 8, "bloqueio-campo");
-        campo.set_size_request(px(320.0) as i32, px(44.0) as i32);
+        campo.set_size_request(px(320.0), px(44.0));
         let cadeado = ui_icon("cadeado", "#8E8F99", 16);
         cadeado.set_valign(Align::Center);
         campo.append(&cadeado);
@@ -334,19 +334,19 @@ impl Bloqueio {
         let erro = rotulo("", "bloqueio-erro");
         erro.set_halign(Align::Center);
         caixa_senha.append(&erro);
-        caixa_senha.set_size_request(px(320.0) as i32, -1);
+        caixa_senha.set_size_request(px(320.0), -1);
         let senha = Animavel::new(&caixa_senha);
         senha.set_visible(false);
         // the password state, as the login screens of other systems: the photo big in the middle, the name under it,
         // then the field and what it says
         let centro_box = caixa(Orientation::Vertical, 0, "");
-        let grande = crate::energia::avatar(&nome, px(160.0) as i32, "bloqueio-avatar-grande");
+        let grande = crate::energia::avatar(&nome, px(160.0), "bloqueio-avatar-grande");
         centro_box.append(&grande);
         let nome_l = rotulo(&nome, "bloqueio-nome");
         nome_l.set_halign(Align::Center);
-        nome_l.set_margin_top(px(20.0) as i32);
+        nome_l.set_margin_top(px(20.0));
         centro_box.append(&nome_l);
-        senha.set_margin_top(px(24.0) as i32);
+        senha.set_margin_top(px(24.0));
         centro_box.append(&senha);
         let centro = Animavel::new(&centro_box);
         centro.set_halign(Align::Center);
@@ -356,7 +356,7 @@ impl Bloqueio {
         let topo = Animavel::new(&topo_txt);
         topo.set_halign(Align::Center);
         topo.set_valign(Align::Start);
-        topo.set_margin_top(px(44.0) as i32);
+        topo.set_margin_top(px(44.0));
         topo.set_visible(false);
         if principal {
             raiz.add_overlay(&baixo);

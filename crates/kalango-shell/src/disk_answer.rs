@@ -106,7 +106,7 @@ pub fn measure() -> Report {
         .into_iter().filter(|p| p.starts_with(&h) || std::env::var_os("KALANGO_AREA_TESTE").is_none()).collect();
     let projs = projects(&h, 4);
     let builds: Vec<PathBuf> = projs.iter().flat_map(|p| builds_in(p)).collect();
-    let v = du(&[videos.clone()]);
+    let v = du(std::slice::from_ref(&videos));
     let m = du(&modelos);
     let p = du(&projs);
     let b = du(&builds);

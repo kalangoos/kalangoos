@@ -77,7 +77,7 @@ fn quem_pede(details: &HashMap<String, String>) -> String {
 fn usuario(ids: &[(String, HashMap<String, glib::Variant>)]) -> String {
     let meu = glib::user_name().to_string_lossy().into_owned();
     let nomes: Vec<String> = ids.iter().filter(|(k, _)| k == "unix-user").filter_map(|(_, d)| d.get("uid").and_then(|v| v.get::<u32>()))
-        .filter_map(|uid| nome_de_uid(uid)).collect();
+        .filter_map(nome_de_uid).collect();
     if nomes.contains(&meu) { meu } else { nomes.into_iter().next().unwrap_or(meu) }
 }
 
@@ -492,7 +492,8 @@ pub fn start() {
     };
     let local = std::env::var("LANG").unwrap_or_else(|_| "pt_BR.UTF-8".into());
     let caminho = glib::variant::ObjectPath::try_from(PATH).expect("agent path");
-    let watch = gio::bus_watch_name_on_connection(&c, "org.freedesktop.PolicyKit1", gio::BusNameWatcherFlags::NONE, move |c, _, _| {
+    // the id has no Drop: the watch lasts until bus_unwatch_name, which never comes (the shell's whole life)
+    gio::bus_watch_name_on_connection(&c, "org.freedesktop.PolicyKit1", gio::BusNameWatcherFlags::NONE, move |c, _, _| {
         let args = glib::Variant::tuple_from_iter([sujeito.to_variant(), local.to_variant(), caminho.as_str().to_variant()]);
         c.call(Some("org.freedesktop.PolicyKit1"), "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority", "RegisterAuthenticationAgent",
             Some(&args), None, gio::DBusCallFlags::NONE, 5000, gio::Cancellable::NONE, |r| match r {
@@ -504,5 +505,4 @@ pub fn start() {
                 Err(e) => eprintln!("kalango-shell: agente do polkit: {e}"),
             });
     }, |_, _| {});
-    std::mem::forget(watch);
 }

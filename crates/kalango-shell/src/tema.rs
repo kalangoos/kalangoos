@@ -360,11 +360,14 @@ fn chevron(cor: &str) -> Option<std::path::PathBuf> {
     Some(f)
 }
 
+/// A glyph the shell drew (weak) and how to recolour it.
+type Glyph = (glib::WeakRef<gtk::Widget>, Box<dyn Fn(&gtk::Widget)>);
+
 thread_local! {
     static ATUAL: RefCell<(Tema, bool, HashMap<String, String>)> = RefCell::new((Tema::default(), false, HashMap::new()));
     static PROVEDOR: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
     /// every glyph the shell drew (weak): recoloured when the theme changes
-    static GLIFOS: RefCell<HashMap<usize, (glib::WeakRef<gtk::Widget>, Box<dyn Fn(&gtk::Widget)>)>> = RefCell::default();
+    static GLIFOS: RefCell<HashMap<usize, Glyph>> = RefCell::default();
     static OUVINTES: RefCell<Vec<Box<dyn Fn()>>> = RefCell::default();
     /// listeners that last while they answer true (a window's page: gone with it)
     static OUVINTES_ENQUANTO: RefCell<Vec<Box<dyn Fn() -> bool>>> = RefCell::default();

@@ -234,7 +234,7 @@ pub fn watch_network() {
             n.borrow_mut().1 = Some(id);
         });
     };
-    let c = changed.clone();
+    let c = changed;
     m.connect_network_changed(move |m, _| c(m));
     m.connect_notify_local(Some("connectivity"), move |m, _| changed(m));
 }

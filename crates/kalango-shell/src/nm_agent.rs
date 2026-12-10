@@ -195,7 +195,8 @@ pub fn start() {
         return;
     };
     register(&c);
-    let watch = gio::bus_watch_name_on_connection(
+    // (for the shell's whole life: the id has no Drop, so the watch lasts until bus_unwatch_name, which never comes)
+    gio::bus_watch_name_on_connection(
         &c,
         "org.freedesktop.NetworkManager",
         gio::BusNameWatcherFlags::NONE,
@@ -222,8 +223,6 @@ pub fn start() {
         },
         |_, _| {},
     );
-    // (for the shell's whole life)
-    std::mem::forget(watch);
 }
 
 #[cfg(test)]

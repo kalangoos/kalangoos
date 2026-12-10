@@ -141,7 +141,7 @@ fn player(p: &Path) -> Option<gst::Element> {
     }
     let pb = gst::ElementFactory::make("playbin").property("uri", gtk::gio::File::for_path(p).uri().as_str()).build().ok()?;
     // (a video's picture is not wanted here: the sound only)
-    if let Some(fake) = gst::ElementFactory::make("fakesink").build().ok() {
+    if let Ok(fake) = gst::ElementFactory::make("fakesink").build() {
         pb.set_property("video-sink", &fake);
     }
     if std::env::var_os("KALANGO_AREA_TESTE").is_some() || std::env::var("KALANGO_SONS").as_deref() == Ok("nao") {

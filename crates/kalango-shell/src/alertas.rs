@@ -130,7 +130,7 @@ fn disco() {
 
 /// Whether the system's root ("/") is a layer in memory (the live session's overlay), from /proc/mounts.
 fn root_in_memory(mounts: &str) -> bool {
-    mounts.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).filter(|f| f.len() >= 3 && f[1] == "/").last().is_some_and(|f| matches!(f[2], "overlay" | "tmpfs"))
+    mounts.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).rfind(|f| f.len() >= 3 && f[1] == "/").is_some_and(|f| matches!(f[2], "overlay" | "tmpfs"))
 }
 
 #[cfg(test)]

@@ -281,7 +281,7 @@ pub fn start(action: &str, install: bool) {
         eprintln!("debug desligando: {} janelas para fechar ({})", janelas.len(), ids.join(", "));
     }
     let apps = Step::new(&s.list);
-    apps.set(Mark::Running, &tr("Closing the apps…"));
+    apps.set(Mark::Running, tr("Closing the apps…"));
     *s.apps.borrow_mut() = Some(apps);
     // the shell's own windows (Settings, Files, Agents…) are closed here — niri takes no action while the screen is
     // locked, and the night's restart into an update runs locked; the other apps are asked by niri

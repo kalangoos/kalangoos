@@ -94,7 +94,7 @@ pub fn scan() -> Vec<Item> {
             v.push(Item { kind: Kind::Agent, path: p, time: e["time"].as_u64().unwrap_or(0), who: tr("Agent").to_string(), coming: false });
         }
     }
-    v.sort_by(|a, b| b.time.cmp(&a.time));
+    v.sort_by_key(|a| std::cmp::Reverse(a.time));
     v.truncate(40);
     v
 }
@@ -389,7 +389,7 @@ impl Shelf {
         let d = gtk::DragSource::new();
         d.set_actions(gdk::DragAction::COPY);
         let f = gio::File::for_path(path);
-        d.connect_prepare(move |_, _, _| Some(gdk::ContentProvider::for_value(&gdk::FileList::from_array(&[f.clone()]).to_value())));
+        d.connect_prepare(move |_, _, _| Some(gdk::ContentProvider::for_value(&gdk::FileList::from_array(std::slice::from_ref(&f)).to_value())));
         w.add_controller(d);
     }
 

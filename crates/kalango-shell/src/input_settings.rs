@@ -242,11 +242,13 @@ mod tests {
 
     #[test]
     fn niri_input_for_two_layouts_and_a_left_handed_mouse() {
-        let mut s = InputSettings::default();
-        s.layouts = vec![Layout { layout: "br".into(), variant: String::new() }, Layout { layout: "us".into(), variant: "intl".into() }];
-        s.left_handed = true;
-        s.mouse_accel = false;
-        s.caps = "escape".into();
+        let mut s = InputSettings {
+            layouts: vec![Layout { layout: "br".into(), variant: String::new() }, Layout { layout: "us".into(), variant: "intl".into() }],
+            left_handed: true,
+            mouse_accel: false,
+            caps: "escape".into(),
+            ..Default::default()
+        };
         let k = kdl(&s);
         assert!(k.contains("layout \"br,us\"") && k.contains("variant \",intl\""), "{k}");
         assert!(k.contains("options \"grp:alt_shift_toggle,compose:ralt,caps:escape\""), "{k}");

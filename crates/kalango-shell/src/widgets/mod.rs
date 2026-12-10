@@ -1088,6 +1088,15 @@ fn debug() -> bool {
     std::env::var_os("KALANGO_SHELL_DEBUG").is_some()
 }
 
+/// A name not taken in `pasta`: "Nova pasta", "Nova pasta 2"… (`ext` without the dot; empty for a folder).
+pub(crate) fn nome_livre(pasta: &std::path::Path, base: &str, ext: &str) -> std::path::PathBuf {
+    let nome = |n: usize| {
+        let b = if n == 1 { base.to_string() } else { format!("{base} {n}") };
+        if ext.is_empty() { b } else { format!("{b}.{ext}") }
+    };
+    (1..).map(|n| pasta.join(nome(n))).find(|p| !p.exists()).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1138,13 +1147,4 @@ mod tests {
         assert_eq!(Tam::G.px(), (352, 352));
         assert_eq!(Tam::M.px().0 + 16, 2 * PASSO);
     }
-}
-
-/// A name not taken in `pasta`: "Nova pasta", "Nova pasta 2"… (`ext` without the dot; empty for a folder).
-pub(crate) fn nome_livre(pasta: &std::path::Path, base: &str, ext: &str) -> std::path::PathBuf {
-    let nome = |n: usize| {
-        let b = if n == 1 { base.to_string() } else { format!("{base} {n}") };
-        if ext.is_empty() { b } else { format!("{b}.{ext}") }
-    };
-    (1..).map(|n| pasta.join(nome(n))).find(|p| !p.exists()).unwrap()
 }

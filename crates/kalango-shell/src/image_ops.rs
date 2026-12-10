@@ -94,8 +94,8 @@ pub fn remove_background(img: &mut Rgba, tolerance: f64) -> usize {
             }
         }
     }
-    for i in 0..w * h {
-        if cleared[i] {
+    for (i, &c) in cleared.iter().enumerate() {
+        if c {
             img.data[px(i) + 3] = 0;
         }
     }
@@ -136,7 +136,7 @@ pub fn sharpen(img: &Rgba, amount: f64) -> Rgba {
 pub fn adjust(img: &Rgba, brightness: f64, contrast: f64, saturation: f64) -> Rgba {
     let mut out = img.clone();
     let c = 1.0 + contrast;
-    for p in out.data.chunks_exact_mut(4) {
+    for p in out.data.as_chunks_mut::<4>().0 {
         let (r, g, b) = (p[0] as f64, p[1] as f64, p[2] as f64);
         let grey = 0.299 * r + 0.587 * g + 0.114 * b;
         for (i, v) in [r, g, b].into_iter().enumerate() {
@@ -151,7 +151,7 @@ pub fn adjust(img: &Rgba, brightness: f64, contrast: f64, saturation: f64) -> Rg
 /// Warmer (+) or cooler (−): red up and blue down, or the other way.
 pub fn temperature(img: &Rgba, t: f64) -> Rgba {
     let mut out = img.clone();
-    for p in out.data.chunks_exact_mut(4) {
+    for p in out.data.as_chunks_mut::<4>().0 {
         p[0] = (p[0] as f64 + 28.0 * t).round().clamp(0.0, 255.0) as u8;
         p[2] = (p[2] as f64 - 28.0 * t).round().clamp(0.0, 255.0) as u8;
     }

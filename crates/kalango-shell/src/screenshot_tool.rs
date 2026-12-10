@@ -166,9 +166,9 @@ fn tool() -> Option<Rc<Tool>> {
             Drag::Resize(i, (x, y, w2, h)) => {
                 let (mut x0, mut y0, mut x1, mut y1) = (x, y, x + w2, y + h);
                 if matches!(i, 0 | 6 | 7) { x0 += dx; }
-                if matches!(i, 2 | 3 | 4) { x1 += dx; }
-                if matches!(i, 0 | 1 | 2) { y0 += dy; }
-                if matches!(i, 4 | 5 | 6) { y1 += dy; }
+                if matches!(i, 2..=4) { x1 += dx; }
+                if matches!(i, 0..=2) { y0 += dy; }
+                if matches!(i, 4..=6) { y1 += dy; }
                 rect_from((x0, y0), (x1, y1), tela)
             }
             Drag::None => return,
@@ -497,7 +497,7 @@ impl Tool {
             let o = std::process::Command::new(&bin).args(["--json", "ver"]).arg(&png).arg(&pergunta).stdin(std::process::Stdio::null()).output();
             let _ = std::fs::remove_file(&png);
             let o = o.map_err(|e| e.to_string())?;
-            let v: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).last().unwrap_or_default();
+            let v: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).next_back().unwrap_or_default();
             match v["texto"].as_str() {
                 Some(t) if v["tipo"] == "visao" => Ok(without_preamble(t)),
                 _ => Err(v["texto"].as_str().map(str::to_string).unwrap_or_else(|| String::from_utf8_lossy(&o.stderr).trim().to_string())),

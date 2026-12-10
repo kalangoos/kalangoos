@@ -180,7 +180,8 @@ pub fn start() {
                 avisar_conexao(conn, path, on);
             }
         });
-    let watch = gio::bus_watch_name_on_connection(&c, "org.bluez", gio::BusNameWatcherFlags::NONE, |c, _, _| {
+    // the id has no Drop: the watch lasts until bus_unwatch_name, which never comes (the shell's whole life)
+    gio::bus_watch_name_on_connection(&c, "org.bluez", gio::BusNameWatcherFlags::NONE, |c, _, _| {
         let path = glib::variant::ObjectPath::try_from(PATH).expect("agent path");
         let c2 = c.clone();
         c.call(Some("org.bluez"), "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", Some(&(path.clone(), "KeyboardDisplay").to_variant()),
@@ -200,7 +201,6 @@ pub fn start() {
                     });
             });
     }, |_, _| {});
-    std::mem::forget(watch);
 }
 
 /// A device's name, kind and battery (BlueZ's Device1 and Battery1), then the indicator.

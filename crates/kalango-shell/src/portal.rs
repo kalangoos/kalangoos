@@ -366,7 +366,6 @@ fn activation_environment(c: &gio::DBusConnection) {
         None, gio::DBusCallFlags::NONE, 3000, gio::Cancellable::NONE, |_| {});
 }
 
-/// Owns the backend's name and serves the FileChooser and Access.
 // ------------------------------------------------------------------------------------------------------ Settings
 
 /// The appearance apps follow (GTK 4 and libadwaita ask the portal): dark or light as the shell is now, its accent,
@@ -472,6 +471,7 @@ fn appearance_changed() {
     }
 }
 
+/// Owns the backend's name and serves the FileChooser and Access.
 pub fn start() {
     let Ok(c) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return };
     activation_environment(&c);
@@ -500,14 +500,14 @@ pub fn start() {
             return;
         }
     }
-    let id = gio::bus_own_name_on_connection(&c, NAME, gio::BusNameOwnerFlags::REPLACE | gio::BusNameOwnerFlags::ALLOW_REPLACEMENT,
+    // the id has no Drop: the name stays owned until bus_unown_name, which never comes (the shell's whole life)
+    gio::bus_own_name_on_connection(&c, NAME, gio::BusNameOwnerFlags::REPLACE | gio::BusNameOwnerFlags::ALLOW_REPLACEMENT,
         |_, _| {
             if debug() {
                 eprintln!("debug portal: seletor de arquivos ativo");
             }
         },
         |_, _| eprintln!("kalango-shell: portal: outro programa tem {NAME}"));
-    std::mem::forget(id);
     CONEXAO.with(|x| *x.borrow_mut() = Some(c));
     appearance_changed();
     crate::tema::ao_mudar(appearance_changed);
