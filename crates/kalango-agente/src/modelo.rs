@@ -638,6 +638,24 @@ impl Model {
         self.complete_json_at(prompt, schema, 0.2)
     }
 
+    /// How likely the model's answer to a yes-or-no `prompt` is "yes" (0 to 1): its own odds of the first word, read
+    /// from llama-server's log-probabilities, not one sampled answer. A small model forced to pick says the same thing
+    /// to almost everything (the Director's "a new subject?" was "no" even after "mudando completamente de assunto");
+    /// its odds still tell the cases apart, and the caller sets the bar.
+    pub fn yes_probability(&self, prompt: &str) -> Result<f64, String> {
+        let body = json!({
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.0,
+            "max_tokens": 1,
+            "logprobs": true,
+            "top_logprobs": 10,
+            "chat_template_kwargs": {"enable_thinking": false},
+        });
+        let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(120))?;
+        registrar_uso(&self.name, &v);
+        yes_share(&v["choices"][0]["logprobs"]["content"][0]["top_logprobs"]).ok_or_else(|| "the model answered neither yes nor no".to_string())
+    }
+
     /// [`Model::complete_json`] at this temperature (0: the same answer every time, for judgements).
     pub fn complete_json_at(&self, prompt: &str, schema: &Value, temperature: f32) -> Result<Value, String> {
         let body = json!({
@@ -1010,6 +1028,37 @@ pub fn api_name(tool: &str) -> String {
 
 pub fn tool_name(api: &str) -> String {
     api.replace("__", ".")
+}
+
+/// The share of "yes" in the odds of a first word (`top_logprobs`: [{"token", "logprob"}]) that is "yes" or "no" (any
+/// case, spaces around); None when neither is among them.
+fn yes_share(top: &Value) -> Option<f64> {
+    let odds = |word: &str| -> f64 {
+        top.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["token"].as_str().is_some_and(|k| k.trim().eq_ignore_ascii_case(word)))
+            .filter_map(|t| t["logprob"].as_f64())
+            .map(f64::exp)
+            .sum()
+    };
+    let (yes, no) = (odds("yes"), odds("no"));
+    (yes + no > 0.0).then(|| yes / (yes + no))
+}
+
+#[cfg(test)]
+mod yes_tests {
+    use serde_json::json;
+
+    #[test]
+    fn the_odds_of_yes_are_read_from_the_first_word() {
+        let top = json!([{"token": "Yes", "logprob": (0.6f64).ln()}, {"token": " no", "logprob": (0.2f64).ln()},
+            {"token": "NO", "logprob": (0.1f64).ln()}, {"token": "<think>", "logprob": (0.1f64).ln()}]);
+        let p = super::yes_share(&top).unwrap();
+        assert!((p - 0.6 / 0.9).abs() < 1e-9, "{p}");
+        assert_eq!(super::yes_share(&json!([{"token": "Maybe", "logprob": -0.1}])), None);
+        assert_eq!(super::yes_share(&json!(null)), None);
+    }
 }
 
 #[cfg(test)]
