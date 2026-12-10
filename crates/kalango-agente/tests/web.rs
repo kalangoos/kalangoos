@@ -108,7 +108,7 @@ allowed_paths = ["{dir}"]
 }
 
 fn ask(env: &Env, request: &str) -> Vec<Value> {
-    let out = Command::new(env!("CARGO_BIN_EXE_kalango-agente")).arg("--json").arg(request)
+    let out = Command::new(env!("CARGO_BIN_EXE_kalango-agente")).args(["--json", "perguntar"]).arg(request)
         .env("KALANGOD_SOCKET", &env.sock).env("LANGUAGE", "pt_BR").output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     eprintln!("── {request}\n{text}");

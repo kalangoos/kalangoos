@@ -126,6 +126,73 @@ impl Kind {
     }
 }
 
+/// How long a WAV recording lasts, from its header (the "fmt " byte rate and the "data" size).
+pub fn wav_seconds(wav: &[u8]) -> Option<f64> {
+    if wav.len() < 12 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return None;
+    }
+    let (mut at, mut byte_rate, mut data) = (12usize, None, None);
+    while at + 8 <= wav.len() {
+        let id = &wav[at..at + 4];
+        let size = u32::from_le_bytes(wav[at + 4..at + 8].try_into().ok()?) as usize;
+        if id == b"fmt " && at + 20 <= wav.len() {
+            byte_rate = Some(u32::from_le_bytes(wav[at + 16..at + 20].try_into().ok()?));
+        } else if id == b"data" {
+            // (a stream written live may say 0 or too much: what is there counts)
+            data = Some(size.min(wav.len() - at - 8));
+            break;
+        }
+        at += 8 + size + (size & 1);
+    }
+    match (byte_rate, data) {
+        (Some(r), Some(d)) if r > 0 => Some(d as f64 / r as f64),
+        _ => None,
+    }
+}
+
+/// The most tokens a transcription may write: ten a second of audio (speech is three to six) plus a margin.
+fn transcription_budget(wav: &[u8]) -> u32 {
+    wav_seconds(wav).map_or(1024, |s| ((s * 10.0).ceil() as u32).saturating_add(32).clamp(48, 4096))
+}
+
+/// How sure the audio model was of a transcription, from the probabilities of the tokens it wrote: the mean
+/// probability (0..1), the mean log-probability and the smallest probability. Captions can hide or mark a line the
+/// model was unsure of (noise, music, a garbled stretch).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Confidence {
+    pub mean_prob: f64,
+    pub mean_logprob: f64,
+    pub min_prob: f64,
+    /// how many tokens it wrote (a one-word answer on noise can look sure: few tokens say little)
+    pub tokens: usize,
+    /// the answer hit the token budget: a model repeating itself on a tone or a hum (its probabilities then look
+    /// high, so this says more than they do)
+    pub cut: bool,
+}
+
+impl Confidence {
+    /// From the chat API's `choices[0].logprobs` ({"content": [{"token", "logprob"}, …]}); None without tokens.
+    pub fn from_logprobs(logprobs: &Value) -> Option<Confidence> {
+        let lps: Vec<f64> =
+            logprobs["content"].as_array()?.iter().filter_map(|t| t["logprob"].as_f64()).filter(|l| l.is_finite()).map(|l| l.min(0.0)).collect();
+        if lps.is_empty() {
+            return None;
+        }
+        let n = lps.len() as f64;
+        let mean_prob = lps.iter().map(|l| l.exp()).sum::<f64>() / n;
+        let mean_logprob = lps.iter().sum::<f64>() / n;
+        let min_prob = lps.iter().copied().fold(0.0_f64, f64::min).exp();
+        Some(Confidence { mean_prob, mean_logprob, min_prob, tokens: lps.len(), cut: false })
+    }
+
+    /// The fields added to the transcription's JSON line: "confianca", "logprob_medio", "prob_minima" (4 decimals)
+    /// "tokens" and "cortada".
+    pub fn to_json(self) -> Value {
+        let r = |x: f64| (x * 10_000.0).round() / 10_000.0;
+        json!({"confianca": r(self.mean_prob), "logprob_medio": r(self.mean_logprob), "prob_minima": r(self.min_prob), "tokens": self.tokens, "cortada": self.cut})
+    }
+}
+
 /// One assistant turn: text and/or tool calls.
 #[derive(Debug, Default)]
 pub struct Reply {
@@ -277,6 +344,7 @@ impl Cancel {
 
 /// `post` that `cancel` can stop, with a hard `timeout` on the wait for the answer.
 fn post_cancellable(endpoint: &Endpoint, target: &str, body: &Value, timeout: Duration, cancel: &Cancel) -> Result<Value, String> {
+    let _in_use = InUse::mark(endpoint);
     let (conn, host) = match endpoint {
         Endpoint::Unix(p) => (Conn::Unix(std::os::unix::net::UnixStream::connect(p).map_err(|e| e.to_string())?), "localhost".to_string()),
         Endpoint::Http(u) => {
@@ -346,6 +414,7 @@ fn server_binary() -> Option<PathBuf> {
 }
 
 fn post(endpoint: &Endpoint, target: &str, body: &Value, timeout: Duration) -> Result<Value, String> {
+    let _in_use = InUse::mark(endpoint);
     let (status, text) = match endpoint {
         Endpoint::Unix(p) => unix_request(p, "POST", target, &body.to_string(), timeout)?,
         Endpoint::Http(u) => match ureq::post(&format!("{u}{target}")).timeout(timeout).send_json(body.clone()) {
@@ -358,6 +427,42 @@ fn post(endpoint: &Endpoint, target: &str, body: &Value, timeout: Duration) -> R
         return Err(format!("{status}: {text}"));
     }
     serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// The body of [`Model::complete_json_at`]: one user message and a JSON schema (a grammar), and no tools: the model
+/// can only write the answer.
+pub fn json_request(prompt: &str, schema: &Value, temperature: f32) -> Value {
+    json!({
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temperature,
+        "response_format": {"type": "json_schema", "json_schema": {"name": "resposta", "schema": schema}},
+        // a short constrained answer: no reasoning (10× faster)
+        "chat_template_kwargs": {"enable_thinking": false},
+    })
+}
+
+/// A server in use is not idle: marked when a request starts and again when it ends (a request may take minutes).
+struct InUse<'a>(Option<&'a Path>);
+
+impl<'a> InUse<'a> {
+    fn mark(endpoint: &'a Endpoint) -> InUse<'a> {
+        let sock = match endpoint {
+            Endpoint::Unix(p) => Some(p.as_path()),
+            Endpoint::Http(_) => None,
+        };
+        if let Some(p) = sock {
+            usado(p);
+        }
+        InUse(sock)
+    }
+}
+
+impl Drop for InUse<'_> {
+    fn drop(&mut self) {
+        if let Some(p) = self.0 {
+            usado(p);
+        }
+    }
 }
 
 fn healthy(endpoint: &Endpoint) -> bool {
@@ -431,6 +536,31 @@ impl Model {
             make_room(kind, on_status);
         }
         let bin = server_binary().ok_or_else(|| tr("llama-server not found").to_string())?;
+        // One start at a time, across engine runs: a start already under way is seen by its lock (and by its pid
+        // file), not only by the socket answering — a second run used to start a second server beside a slow one.
+        let _lock = match StartLock::acquire(&sock, START_WAIT, &|| healthy(&endpoint)) {
+            Ok(Some(lock)) => lock,
+            // (the other run's server answered while this one waited)
+            Ok(None) => {
+                usado(&sock);
+                return Ok(Model { endpoint, name });
+            }
+            Err(e) => return Err(e),
+        };
+        if healthy(&endpoint) {
+            usado(&sock);
+            return Ok(Model { endpoint, name });
+        }
+        let log_name = log_name(kind);
+        // A server of an earlier run still loading (that run gave up waiting): wait for it instead of starting another.
+        if let Some(pid) = server_pid(&sock) {
+            on_status(tr("the local model is still starting…"));
+            return match wait_ready(&endpoint, START_WAIT, || alive(pid, &sock)) {
+                Ready::Yes => Ok(Model { endpoint, name }),
+                Ready::Stopped => Err(stopped_why(log_name)),
+                Ready::Late => Err(tr("the local model did not start within 120 s (it is still loading; the next request uses it)").to_string()),
+            };
+        }
         on_status(match kind {
             Kind::Text => tr("starting the local model…"),
             Kind::Audio => tr("starting the voice model…"),
@@ -438,39 +568,34 @@ impl Model {
             Kind::Omni => tr("starting the omni model…"),
             Kind::Decision | Kind::DecisionOmni => tr("starting the decision model…"),
         });
-        let (log_name, ctx) = match kind {
-            Kind::Text => ("modelo.log", text_context(mem_total_kib())),
-            Kind::Audio => ("modelo-audio.log", AUDIO_CONTEXT),
-            Kind::Vision => ("modelo-visao.log", VISION_CONTEXT),
-            Kind::Omni => ("modelo-omni.log", OMNI_CONTEXT),
-            Kind::Decision => ("modelo-decisao.log", DECISION_CONTEXT),
-            Kind::DecisionOmni => ("modelo-decisao-omni.log", DECISION_CONTEXT),
+        let ctx = match kind {
+            Kind::Text => text_context(mem_total_kib()),
+            Kind::Audio => AUDIO_CONTEXT,
+            Kind::Vision => VISION_CONTEXT,
+            Kind::Omni => OMNI_CONTEXT,
+            Kind::Decision | Kind::DecisionOmni => DECISION_CONTEXT,
         };
         let decision = matches!(kind, Kind::Decision | Kind::DecisionOmni);
         let mut child = start_server(&bin, &model, projector.as_deref(), &sock, ctx, log_name, decision)?;
-        if kind != Kind::Text {
-            let _ = std::fs::write(sock.with_extension("pid"), child.id().to_string());
-            // (a mark left by a server of an earlier run would make this new one look idle: the next engine run
-            // ended it 0.8 s into its first task — 19/11/2026)
-            usado(&sock);
-        }
-        let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_secs(120) {
-            if healthy(&endpoint) {
-                return Ok(Model { endpoint, name });
+        // The pid file is written before waiting, for every kind: a run that gives up waiting leaves a server that
+        // the next run finds (and waits for) and that the idle sweep can end — it used to be an orphan nobody reaped.
+        let _ = std::fs::write(sock.with_extension("pid"), child.id().to_string());
+        // (a mark left by a server of an earlier run would make this new one look idle: the next engine run
+        // ended it 0.8 s into its first task — 19/11/2026)
+        usado(&sock);
+        match wait_ready(&endpoint, START_WAIT, || child.try_wait().map(|s| s.is_none()).unwrap_or(false)) {
+            Ready::Yes => Ok(Model { endpoint, name }),
+            Ready::Stopped => {
+                let _ = std::fs::remove_file(sock.with_extension("pid"));
+                Err(stopped_why(log_name))
             }
-            if let Ok(Some(_)) = child.try_wait() {
-                let log = std::fs::read_to_string(data_dir().join(log_name)).unwrap_or_default();
-                let why = log.lines().rfind(|l| l.contains(" E ")).unwrap_or("").trim().to_string();
-                return Err(trf("the local model stopped while starting: {reason}", &[("reason", why)]));
-            }
-            std::thread::sleep(Duration::from_millis(300));
+            Ready::Late => Err(tr("the local model did not start within 120 s (it is still loading; the next request uses it)").to_string()),
         }
-        Err(tr("the local model did not start within 120 s").to_string())
     }
 
-    /// Speech to text with the audio model: a WAV recording, the language the person speaks.
-    pub fn transcribe(&self, wav: &[u8], language: &str) -> Result<String, String> {
+    /// Speech to text with the audio model: a WAV recording, the language the person speaks. Also how sure the model
+    /// was of what it wrote (from its token probabilities; None when it wrote nothing or the server gave none).
+    pub fn transcribe(&self, wav: &[u8], language: &str) -> Result<(String, Option<Confidence>), String> {
         use base64::Engine;
         let data = base64::engine::general_purpose::STANDARD.encode(wav);
         let body = json!({
@@ -480,18 +605,28 @@ impl Model {
                 {"role": "user", "content": [{"type": "input_audio", "input_audio": {"data": data, "format": "wav"}}]},
             ],
             "temperature": 0,
+            // Speech is a few tokens a second: a tone or a hum used to make the model repeat "uh, uh," until the
+            // context was full (32 000 tokens, minutes per clip of the live captions).
+            "max_tokens": transcription_budget(wav),
+            // the probability of each token written (one alternative: the smallest answer that carries it)
+            "logprobs": true, "top_logprobs": 1,
         });
-        self.mark_used();
         let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(300))?;
         registrar_uso(&self.name, &v);
-        Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string())
+        let text = v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+        let cut = v["choices"][0]["finish_reason"] == "length";
+        Ok((text, Confidence::from_logprobs(&v["choices"][0]["logprobs"]).map(|c| Confidence { cut, ..c })))
     }
 
-    /// (a voice or vision server in use is not idle: marked before each request, which may take minutes)
-    fn mark_used(&self) {
-        if let Endpoint::Unix(sock) = &self.endpoint {
-            usado(sock);
+    /// Starts this model's server again if it is not running (the idle sweep of another engine run ended it while a
+    /// conversation stood still); the same socket, so this handle and its copies keep working.
+    pub fn wake(&self, on_status: &dyn Fn(&str)) -> Result<(), String> {
+        let Endpoint::Unix(sock) = &self.endpoint else { return Ok(()) };
+        if healthy(&self.endpoint) {
+            return Ok(());
         }
+        let kind = Kind::ALL.into_iter().find(|k| k.socket() == *sock).unwrap_or(Kind::Text);
+        Self::ensure_kind(kind, on_status).map(|_| ())
     }
 
     /// What is in a picture (PNG or JPEG), answering `question` in the person's language. The answer is for the
@@ -506,7 +641,6 @@ impl Model {
             ]}],
             "temperature": 0.2,
         });
-        self.mark_used();
         let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(300))?;
         registrar_uso(&self.name, &v);
         Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string())
@@ -514,13 +648,30 @@ impl Model {
 
     /// One completion constrained to a JSON schema (llama.cpp grammar), parsed.
     pub fn complete_json(&self, prompt: &str, schema: &Value) -> Result<Value, String> {
+        self.complete_json_at(prompt, schema, 0.2)
+    }
+
+    /// How likely the model's answer to a yes-or-no `prompt` is "yes" (0 to 1): its own odds of the first word, read
+    /// from llama-server's log-probabilities, not one sampled answer. A small model forced to pick says the same thing
+    /// to almost everything (the Director's "a new subject?" was "no" even after "mudando completamente de assunto");
+    /// its odds still tell the cases apart, and the caller sets the bar.
+    pub fn yes_probability(&self, prompt: &str) -> Result<f64, String> {
         let body = json!({
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.2,
-            "response_format": {"type": "json_schema", "json_schema": {"name": "resposta", "schema": schema}},
-            // a short constrained answer: no reasoning (10× faster)
+            "temperature": 0.0,
+            "max_tokens": 1,
+            "logprobs": true,
+            "top_logprobs": 10,
             "chat_template_kwargs": {"enable_thinking": false},
         });
+        let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(120))?;
+        registrar_uso(&self.name, &v);
+        yes_share(&v["choices"][0]["logprobs"]["content"][0]["top_logprobs"]).ok_or_else(|| "the model answered neither yes nor no".to_string())
+    }
+
+    /// [`Model::complete_json`] at this temperature (0: the same answer every time, for judgements).
+    pub fn complete_json_at(&self, prompt: &str, schema: &Value, temperature: f32) -> Result<Value, String> {
+        let body = json_request(prompt, schema, temperature);
         let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(120))?;
         registrar_uso(&self.name, &v);
         let text = v["choices"][0]["message"]["content"].as_str().unwrap_or("");
@@ -529,7 +680,7 @@ impl Model {
 
     /// One pass of a decision model (d1): typed questions in, probabilities out, no text generated.
     pub fn systemone(&self, body: &Value, timeout: Duration) -> Result<Value, String> {
-        self.mark_used();
+        // (`post` marks the server in use, with `InUse`, when the request starts and when it ends)
         let v = post(&self.endpoint, "/v1/systemone", body, timeout)?;
         registrar_uso(&self.name, &v);
         Ok(v)
@@ -625,8 +776,107 @@ pub fn list_items(text: &str) -> Vec<String> {
         .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-/// The voice and vision models are used now and then; their servers end after this long without use (each engine
-/// run checks), so their memory goes back to the GPU. The text model, used all the time, stays.
+/// How long a run waits for a server to answer (its own start, or one under way).
+const START_WAIT: Duration = Duration::from_secs(120);
+
+/// The log of each kind's server.
+fn log_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => "modelo.log",
+        Kind::Audio => "modelo-audio.log",
+        Kind::Vision => "modelo-visao.log",
+        Kind::Omni => "modelo-omni.log",
+        Kind::Decision => "modelo-decisao.log",
+        Kind::DecisionOmni => "modelo-decisao-omni.log",
+    }
+}
+
+/// Why a server stopped while starting: the last error line of its log.
+fn stopped_why(log_name: &str) -> String {
+    let log = std::fs::read_to_string(data_dir().join(log_name)).unwrap_or_default();
+    let why = log.lines().rfind(|l| l.contains(" E ")).unwrap_or("").trim().to_string();
+    trf("the local model stopped while starting: {reason}", &[("reason", why)])
+}
+
+enum Ready {
+    Yes,
+    /// the process ended
+    Stopped,
+    /// still not answering after the wait
+    Late,
+}
+
+/// Waits (at most `limit`) for the server to answer, while `running` says its process is still there.
+fn wait_ready(endpoint: &Endpoint, limit: Duration, mut running: impl FnMut() -> bool) -> Ready {
+    let t0 = Instant::now();
+    while t0.elapsed() < limit {
+        if healthy(endpoint) {
+            return Ready::Yes;
+        }
+        if !running() {
+            return if healthy(endpoint) { Ready::Yes } else { Ready::Stopped };
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    Ready::Late
+}
+
+/// The pid of the llama-server this engine started on `sock` (its pid file), if that process is still it: the
+/// process must be llama-server with that socket on its command line (a pid reused by anything else is not it).
+fn server_pid(sock: &Path) -> Option<i32> {
+    let pid = std::fs::read_to_string(sock.with_extension("pid")).ok()?.trim().parse::<i32>().ok()?;
+    alive(pid, sock).then_some(pid)
+}
+
+/// Whether `pid` is llama-server serving `sock`.
+fn alive(pid: i32, sock: &Path) -> bool {
+    let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default();
+    // (a zombie has an empty command line)
+    cmd.contains("llama-server") && cmd.contains(&sock.display().to_string())
+}
+
+/// The lock held while one engine run starts the server of a socket (flock on a file beside it: released when the
+/// run ends, even if it crashes).
+struct StartLock(
+    // (held, never read: closing the file releases the lock)
+    #[allow(dead_code)] std::fs::File,
+);
+
+impl StartLock {
+    /// Takes the lock, waiting at most `limit` for a start under way in another run. `Ok(None)`: `ready` became true
+    /// while waiting (the other run's server answers).
+    fn acquire(sock: &Path, limit: Duration, ready: &dyn Fn() -> bool) -> Result<Option<StartLock>, String> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        if let Some(dir) = sock.parent() {
+            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(sock.with_extension("iniciando"))
+            .map_err(|e| e.to_string())?;
+        let t0 = Instant::now();
+        loop {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Ok(Some(StartLock(file)));
+            }
+            if ready() {
+                return Ok(None);
+            }
+            if t0.elapsed() >= limit {
+                return Err(tr("another start of the local model is still under way").to_string());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
+/// The model servers this engine started end after this long without use (each engine run checks, except probes),
+/// so their memory goes back to the GPU — the text model too: one started for the Kalango Cast's Director used to
+/// live forever.
 const OCIOSO: Duration = Duration::from_secs(10 * 60);
 
 /// Marks a server as just used (next to its socket).
@@ -641,26 +891,39 @@ fn idle(sock: &Path, limit: Duration) -> bool {
     ultimo.and_then(|t| t.elapsed().ok()).is_some_and(|e| e > limit)
 }
 
-/// Ends the voice and vision servers that have been idle for `OCIOSO` (only those this engine started: their pid
-/// file, and the process must be llama-server with that socket).
-pub fn encerrar_ociosos() {
-    extern "C" {
-        fn kill(pid: i32, sig: i32) -> i32;
-    }
-    for sock in Kind::ALL.into_iter().filter(|k| *k != Kind::Text).map(Kind::socket) {
+/// Ends the servers that have been idle for `OCIOSO` — only those this engine started (their pid file, and the
+/// process must be llama-server with that socket), never one answering a request, and never `keep` (the one this run
+/// is about to use: ending it would only mean starting it again).
+pub fn encerrar_ociosos(keep: Option<Kind>) {
+    sweep(Kind::ALL.into_iter().filter(|k| Some(*k) != keep).map(Kind::socket));
+}
+
+/// [`encerrar_ociosos`] over these sockets.
+fn sweep(socks: impl Iterator<Item = PathBuf>) {
+    for sock in socks {
         let pidf = sock.with_extension("pid");
-        let Some(pid) = std::fs::read_to_string(&pidf).ok().and_then(|s| s.trim().parse::<i32>().ok()) else { continue };
-        let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default();
-        if !cmd.contains("llama-server") || !cmd.contains(&sock.display().to_string()) {
-            let _ = std::fs::remove_file(&pidf);
+        if !pidf.exists() {
             continue;
         }
-        if idle(&sock, OCIOSO) {
-            unsafe { kill(pid, 15) };
+        let Some(pid) = server_pid(&sock) else {
+            let _ = std::fs::remove_file(&pidf);
+            continue;
+        };
+        if idle(&sock, OCIOSO) && !busy(&sock) {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
             let _ = std::fs::remove_file(&pidf);
             let _ = std::fs::remove_file(sock.with_extension("usado"));
         }
     }
+}
+
+/// Whether the server on `sock` is working on a request now (llama-server's /slots); unknown counts as not busy.
+fn busy(sock: &Path) -> bool {
+    let Ok((200, text)) = unix_request(sock, "GET", "/slots", "", Duration::from_secs(2)) else { return false };
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .is_some_and(|slots| slots.iter().any(|s| s["is_processing"] == true))
 }
 
 /// Whether the server of `kind` answers now (without starting it).
@@ -782,6 +1045,37 @@ pub fn tool_name(api: &str) -> String {
     api.replace("__", ".")
 }
 
+/// The share of "yes" in the odds of a first word (`top_logprobs`: [{"token", "logprob"}]) that is "yes" or "no" (any
+/// case, spaces around); None when neither is among them.
+fn yes_share(top: &Value) -> Option<f64> {
+    let odds = |word: &str| -> f64 {
+        top.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["token"].as_str().is_some_and(|k| k.trim().eq_ignore_ascii_case(word)))
+            .filter_map(|t| t["logprob"].as_f64())
+            .map(f64::exp)
+            .sum()
+    };
+    let (yes, no) = (odds("yes"), odds("no"));
+    (yes + no > 0.0).then(|| yes / (yes + no))
+}
+
+#[cfg(test)]
+mod yes_tests {
+    use serde_json::json;
+
+    #[test]
+    fn the_odds_of_yes_are_read_from_the_first_word() {
+        let top = json!([{"token": "Yes", "logprob": (0.6f64).ln()}, {"token": " no", "logprob": (0.2f64).ln()},
+            {"token": "NO", "logprob": (0.1f64).ln()}, {"token": "<think>", "logprob": (0.1f64).ln()}]);
+        let p = super::yes_share(&top).unwrap();
+        assert!((p - 0.6 / 0.9).abs() < 1e-9, "{p}");
+        assert_eq!(super::yes_share(&json!([{"token": "Maybe", "logprob": -0.1}])), None);
+        assert_eq!(super::yes_share(&json!(null)), None);
+    }
+}
+
 #[cfg(test)]
 mod context_tests {
     use super::{text_context, CONTEXT};
@@ -832,17 +1126,159 @@ mod idle_tests {
         let dir = std::env::temp_dir().join(format!("kalango-ocioso-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("modelo-audio.sock");
-        std::env::set_var("KALANGO_MODELO_AUDIO_SOCKET", &sock);
-        std::env::set_var("KALANGO_MODELO_VISAO_SOCKET", dir.join("modelo-visao.sock"));
         let mut outro = std::process::Command::new("sleep").arg("30").spawn().unwrap();
         std::fs::write(sock.with_extension("pid"), outro.id().to_string()).unwrap();
-        super::encerrar_ociosos();
+        super::sweep([sock.clone()].into_iter());
         assert!(outro.try_wait().unwrap().is_none(), "another process was ended");
         assert!(!sock.with_extension("pid").exists());
         outro.kill().unwrap();
         let _ = outro.wait();
-        std::env::remove_var("KALANGO_MODELO_AUDIO_SOCKET");
-        std::env::remove_var("KALANGO_MODELO_VISAO_SOCKET");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The text server this engine started ends when idle like the others (it used to live forever); one used a
+    /// moment ago stays.
+    #[test]
+    fn an_idle_text_server_ends_too() {
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let start = |name: &str, age: u64| {
+            let sock = dir.path().join(name);
+            let c = std::process::Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
+            std::fs::write(sock.with_extension("pid"), c.id().to_string()).unwrap();
+            // (the stand-in counts once its command line is there)
+            let t0 = std::time::Instant::now();
+            while !super::alive(c.id() as i32, &sock) && t0.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let mark = std::fs::File::create(sock.with_extension("usado")).unwrap();
+            mark.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+            (sock, c)
+        };
+        let (idle_sock, mut idle) = start("modelo.sock", 3600);
+        let (fresh_sock, mut fresh) = start("modelo-visao.sock", 5);
+        super::sweep([idle_sock.clone(), fresh_sock.clone()].into_iter());
+        let t0 = std::time::Instant::now();
+        while idle.try_wait().unwrap().is_none() && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(idle.try_wait().unwrap().is_some(), "the idle text server is still running");
+        assert!(!idle_sock.with_extension("pid").exists());
+        assert!(fresh.try_wait().unwrap().is_none(), "a server used a moment ago was ended");
+        assert!(fresh_sock.with_extension("pid").exists());
+        fresh.kill().unwrap();
+        let _ = fresh.wait();
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use std::os::unix::process::CommandExt;
+    use std::time::{Duration, Instant};
+
+    /// One start at a time: a second run waits for the lock, and gets it once the first is done.
+    #[test]
+    fn a_start_under_way_holds_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("kalango/modelo.sock");
+        let first = super::StartLock::acquire(&sock, Duration::from_secs(1), &|| false).unwrap().unwrap();
+        let t0 = Instant::now();
+        let second = super::StartLock::acquire(&sock, Duration::from_millis(600), &|| false);
+        assert!(second.is_err(), "two starts at once");
+        assert!(t0.elapsed() >= Duration::from_millis(600));
+        // (the server of the first run answering ends the wait at once)
+        assert!(matches!(super::StartLock::acquire(&sock, Duration::from_secs(5), &|| true), Ok(None)));
+        drop(first);
+        assert!(super::StartLock::acquire(&sock, Duration::from_millis(100), &|| false).unwrap().is_some());
+    }
+
+    /// The pid file names a server of this socket only while that llama-server runs.
+    #[test]
+    fn a_pid_file_is_trusted_only_for_its_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("modelo-omni.sock");
+        let mut server = std::process::Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
+        let mut other = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        std::fs::write(sock.with_extension("pid"), server.id().to_string()).unwrap();
+        assert_eq!(super::server_pid(&sock), Some(server.id() as i32));
+        assert!(!super::alive(other.id() as i32, &sock));
+        assert!(!super::alive(server.id() as i32, &dir.path().join("outro.sock")));
+        std::fs::write(sock.with_extension("pid"), other.id().to_string()).unwrap();
+        assert_eq!(super::server_pid(&sock), None);
+        for c in [&mut server, &mut other] {
+            c.kill().unwrap();
+            c.wait().unwrap();
+        }
+        std::fs::write(sock.with_extension("pid"), server.id().to_string()).unwrap();
+        assert_eq!(super::server_pid(&sock), None, "a server that ended");
+    }
+
+    /// Waiting ends when the process ends, or after the limit while it still runs.
+    #[test]
+    fn waiting_ends_on_stop_or_limit() {
+        let ep = super::Endpoint::Unix(std::path::PathBuf::from("/nonexistent/kalango-teste.sock"));
+        assert!(matches!(super::wait_ready(&ep, Duration::from_secs(5), || false), super::Ready::Stopped));
+        let t0 = Instant::now();
+        assert!(matches!(super::wait_ready(&ep, Duration::from_millis(500), || true), super::Ready::Late));
+        assert!(t0.elapsed() < Duration::from_secs(3));
+    }
+}
+
+#[cfg(test)]
+mod confidence_tests {
+    use super::Confidence;
+    use serde_json::json;
+
+    #[test]
+    fn confidence_from_token_probabilities() {
+        let v = json!({"content": [{"token": "B", "logprob": 0.0}, {"token": "om", "logprob": (0.5_f64).ln()}]});
+        let c = Confidence::from_logprobs(&v).unwrap();
+        assert!((c.mean_prob - 0.75).abs() < 1e-9);
+        assert!((c.mean_logprob - (0.5_f64).ln() / 2.0).abs() < 1e-9);
+        assert!((c.min_prob - 0.5).abs() < 1e-9);
+        let j = c.to_json();
+        assert_eq!(j["confianca"], 0.75);
+        assert_eq!(j["prob_minima"], 0.5);
+        assert_eq!(j["logprob_medio"], -0.3466);
+        assert_eq!(j["tokens"], 2);
+        assert_eq!(j["cortada"], false);
+    }
+
+    #[test]
+    fn a_transcription_has_a_budget_from_the_audio_length() {
+        let wav = |secs: u32| {
+            let n = 16_000 * secs * 2;
+            let mut b = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+            b.extend_from_slice(&16u32.to_le_bytes());
+            b.extend_from_slice(&[1, 0, 1, 0]);
+            b.extend_from_slice(&16_000u32.to_le_bytes());
+            b.extend_from_slice(&32_000u32.to_le_bytes());
+            b.extend_from_slice(&[2, 0, 16, 0]);
+            b.extend_from_slice(b"data");
+            b.extend_from_slice(&n.to_le_bytes());
+            b.resize(b.len() + n as usize, 0);
+            b
+        };
+        assert_eq!(super::wav_seconds(&wav(4)), Some(4.0));
+        assert_eq!(super::transcription_budget(&wav(4)), 72);
+        assert_eq!(super::transcription_budget(&wav(1)), 48);
+        assert_eq!(super::transcription_budget(&wav(600)), 4096);
+        // (not a WAV: a fixed budget)
+        assert_eq!(super::wav_seconds(b"ID3 not a wav"), None);
+        assert_eq!(super::transcription_budget(b"x"), 1024);
+        // a header that claims more data than there is counts what is there
+        let mut cut = wav(4);
+        cut.truncate(44 + 32_000);
+        assert_eq!(super::wav_seconds(&cut), Some(1.0));
+    }
+
+    #[test]
+    fn no_tokens_no_confidence() {
+        assert_eq!(Confidence::from_logprobs(&json!({"content": []})), None);
+        assert_eq!(Confidence::from_logprobs(&json!(null)), None);
+        // (a server without probabilities, or odd values: nothing is made up)
+        assert_eq!(Confidence::from_logprobs(&json!({"content": [{"token": "a"}]})), None);
+        let c = Confidence::from_logprobs(&json!({"content": [{"logprob": "x"}, {"logprob": -1.0}]})).unwrap();
+        assert!((c.mean_prob - (-1.0_f64).exp()).abs() < 1e-9);
     }
 }

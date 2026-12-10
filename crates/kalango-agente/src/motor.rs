@@ -892,6 +892,8 @@ impl Agent {
     fn ask_inner(&mut self, request: &str, on_event: &dyn Fn(Event), confirm: &mut dyn FnMut(u64) -> Answer) -> Result<(), String> {
         // paused, or outside its hours: nothing starts
         permissoes::may_run(&permissoes::load())?;
+        // (a conversation that stood still may find its model ended by the idle sweep of another run: started again)
+        self.model.wake(&|s| on_event(Event::Status(s.to_string()))).map_err(|e| permissoes::com_codigo("modelo", e))?;
         self.external_at_request = self.external.len();
         self.d1_auto_in_request = 0;
         self.d1_read_in_request = false;

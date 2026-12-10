@@ -496,6 +496,7 @@ impl InstallAgentPage {
         let pedido = cfg.pedido(&m.nome);
         let mut args: Vec<String> = vec!["--json".into(), "--simular".into(), format!("--desligadas={}", cfg.desligadas.join(",")), format!("--autonomia={}", cfg.autonomia)];
         args.extend(extra);
+        args.push("perguntar".into());
         args.push(pedido);
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || -> Result<(Vec<String>, String), String> {

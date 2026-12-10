@@ -110,7 +110,7 @@ allowed_paths = ["{area}"]
 /// Runs one request with the real model and returns the events (printed too, to see what the model did).
 fn ask(env: &Env, request: &str) -> Vec<Value> {
     let out = Command::new(env!("CARGO_BIN_EXE_kalango-agente"))
-        .arg("--json").arg(request)
+        .args(["--json", "perguntar"]).arg(request)
         .env("KALANGOD_SOCKET", &env.sock).env("LANGUAGE", "pt_BR")
         .output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -374,7 +374,7 @@ fn uses_a_connector_through_the_isolated_bridge() {
 fn a_kept_conversation_goes_on_in_a_new_process() {
     let env = setup();
     let run = |pedido: &str| -> Vec<Value> {
-        let out = Command::new(env!("CARGO_BIN_EXE_kalango-agente")).args(["--json", "--conversa", "teste-1", pedido])
+        let out = Command::new(env!("CARGO_BIN_EXE_kalango-agente")).args(["--json", "--conversa", "teste-1", "perguntar", pedido])
             .env("KALANGOD_SOCKET", &env.sock).env("LANGUAGE", "pt_BR").stdin(Stdio::null()).output().unwrap();
         String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     };

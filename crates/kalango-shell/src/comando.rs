@@ -908,8 +908,13 @@ impl Comando {
         if !files.is_empty() {
             request.push_str(&format!("\n{}\n{}", tr("Files the search found (if one of them is what is being looked for, read it and answer about its content):"), files.join("\n")));
         }
-        let child = Command::new(voz::agent_binary()).arg("--json").arg(&request)
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        let child = Command::new(voz::agent_binary())
+            .args(["--json", "perguntar"])
+            .arg(&request)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
         let Ok(mut child) = child else {
             self.answer_placeholder(tr("The agent is not available."));
             return;

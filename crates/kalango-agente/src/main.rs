@@ -1,14 +1,19 @@
 //! kalango-agente: the KalangoOS agent engine.
 //!
-//!   kalango-agente "free up space on the disk"   one request, steps and answer in the terminal
-//!   kalango-agente                               conversation (one request per line)
-//!   kalango-agente --json "…"                    events as JSON lines (used by the shell)
+//!   kalango-agente perguntar "free up space on the disk"   one request, steps and answer in the terminal
+//!   kalango-agente                                         conversation (one request per line)
+//!   kalango-agente --json perguntar "…"                    events as JSON lines (used by the shell)
 //!   kalango-agente modelo                        starts the local model, if needed, and says which one
+//!   kalango-agente --json capacidades            the commands and protocol versions (no side effect)
 
+mod cli;
 mod composed;
 mod conectores;
 mod context;
 mod defesa;
+mod diretor;
+mod file_summary;
+mod gravacao;
 mod disposicao;
 mod kalangod;
 mod memoria;
@@ -33,6 +38,7 @@ mod intl_words;
 mod permissoes;
 mod recomendacao;
 mod resumo;
+mod traducao;
 
 use kalango_i18n::{tr, trf};
 use motor::{Agent, Event};
@@ -286,8 +292,6 @@ fn main() {
         }
     }
     let _flush_traces = FlushTraces;
-    // voice and vision servers idle for a while give their GPU memory back
-    modelo::encerrar_ociosos();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let json = args.first().is_some_and(|a| a == "--json");
     let mut rest: Vec<&str> = args.iter().skip(json as usize).map(String::as_str).collect();
@@ -341,6 +345,25 @@ fn main() {
         }
         std::process::exit(1)
     };
+    // what was asked, decided before anything is touched: an unknown command is an error here, before the idle
+    // servers, the model or kalangod (it used to become a turn of the general agent, with tools)
+    let cmd = cli::classify(&rest).unwrap_or_else(|e| {
+        if json {
+            println!("{}", serde_json::json!({"tipo": "erro", "texto": e, "codigo": "comando-desconhecido"}));
+        } else {
+            eprintln!("kalango-agente: {e}");
+        }
+        std::process::exit(2)
+    });
+    // what this build understands (for clients such as the Kalango Cast): no model, no sweep, no kalangod
+    if cmd == cli::Cmd::Capabilities {
+        println!("{}", cli::capabilities());
+        return;
+    }
+    // model servers idle for a while give their memory back (not on a probe, and not the one this run uses)
+    if cli::ends_idle_servers(&cmd, &rest) {
+        modelo::encerrar_ociosos(cli::model_in_use(&cmd, &rest));
+    }
 
     // speech to text for the composer's microphone: prints the text
     // what is in a picture (the shell's "Resumir esta tela"): the vision model describes it; nothing else happens
@@ -360,15 +383,19 @@ fn main() {
     if rest.first() == Some(&"transcrever") {
         let Some(path) = rest.get(1) else { fail(tr("usage: kalango-agente transcrever <file.wav>").to_string()) };
         let wav = std::fs::read(path).unwrap_or_else(|e| fail(format!("{path}: {e}")));
-        let language = match kalango_i18n::system_locale() {
-            Some(l) if l.starts_with("pt") => "Portuguese",
-            Some(l) if l.starts_with("es") => "Spanish",
-            _ => "English",
-        };
+        // the caller's language (the Kalango Cast sets it per piece), not the interface's catalog
+        let language = cli::transcription_language(|v| std::env::var(v).ok());
         let model = modelo::Model::ensure_audio(&|s| eprintln!("· {s}")).unwrap_or_else(|e| fail(e));
         match model.transcribe(&wav, language) {
-            Ok(text) if json => println!("{}", serde_json::json!({"tipo": "transcricao", "texto": text})),
-            Ok(text) => println!("{text}"),
+            Ok((text, confidence)) if json => {
+                let mut line = serde_json::json!({"tipo": "transcricao", "texto": text});
+                // (optional: how sure the model was — the Kalango Cast's captions use it to drop noise)
+                if let (Some(c), Some(o)) = (confidence, line.as_object_mut()) {
+                    o.extend(c.to_json().as_object().cloned().unwrap_or_default());
+                }
+                println!("{line}");
+            }
+            Ok((text, _)) => println!("{text}"),
             Err(e) => fail(e),
         }
         return;
@@ -596,6 +623,45 @@ fn main() {
             _ => "English",
         };
         println!("{}", resumo::summary(&mut k, model.as_ref(), &label, language));
+        return;
+    }
+
+    // the Kalango Cast's AI Director, on stdin: {"antes": [{"at_s", "texto"}], "agora": [...], "depois": [...]} (does
+    // "agora" start a new subject? a chapter with its title) or {"falas": [...]} (a summary); the answer on stdout
+    if rest.first() == Some(&"diretor") {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+        let model = modelo::Model::ensure(&|s| eprintln!("· {s}")).ok();
+        let out = if v.get("agora").is_some() {
+            diretor::mudou(model.as_ref(), &list("antes"), &list("agora"), &list("depois"))
+        } else {
+            diretor::resumo(model.as_ref(), &list("falas"))
+        };
+        println!("{out}");
+        return;
+    }
+
+    // the Kalango Cast's Director after a recording and in its search box, on stdin: {"tarefa": "resumo" | "titulos" |
+    // "destaque" | "acao", …}; one JSON object on stdout
+    if rest.first() == Some(&"diretor-gravacao") {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 256 << 10), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let model = modelo::Model::ensure(&|s| eprintln!("· {s}")).ok();
+        println!("{}", gravacao::tarefa(model.as_ref(), &v));
+        return;
+    }
+
+    // the Kalango Cast's live captions in other languages, on stdin: {"texto", "de", "para": [codes]}; the
+    // translations on stdout ({"tipo": "traducao", "gerado", "traducoes": {code: text}})
+    if rest.first() == Some(&"traduzir") {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 64 << 10), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let model = modelo::Model::ensure(&|s| eprintln!("· {s}")).ok();
+        println!("{}", traducao::traduzir(model.as_ref(), &v));
         return;
     }
 
@@ -879,6 +945,18 @@ fn main() {
             "required": ["nome", "quando", "passos", "autonomia"]});
         let out = model.complete_json(&prompt, &schema).unwrap_or_else(|e| fail(e));
         println!("{}", agent_spec(&out, &descricao));
+        return;
+    }
+    // the Files app's summary of a file: {"texto": the file's text, read by the shell} on stdin, the summary on stdout.
+    // One completion with no tools (not the general agent, kalangod is not reached); the text goes in as data
+    if rest.first() == Some(&"arquivo-resumo") {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 256 * 1024), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let language = kalango_i18n::system_locale().map(kalango_i18n::answer_language).unwrap_or_else(|| "English".to_string());
+        let has_text = v["texto"].as_str().is_some_and(|t| !t.trim().is_empty());
+        let model = if has_text { modelo::Model::ensure(&|s| eprintln!("· {s}")).ok() } else { None };
+        println!("{}", file_summary::summarize(model.as_ref(), &v, &language));
         return;
     }
     if rest.first() == Some(&"documento-resumo") || rest.first() == Some(&"documento-pergunta") {
@@ -1309,6 +1387,10 @@ fn main() {
         return;
     }
 
+    // (only a request or a conversation reaches the general agent: a named command that got here is a mistake)
+    if let cli::Cmd::Named(c) = cmd {
+        fail(format!("command {c} was not handled"));
+    }
     let mut agent = Agent::new(&emit).unwrap_or_else(|e| fail(e));
     agent.desligadas = desligadas_arg;
     agent.autonomia = autonomia_arg;
@@ -1382,8 +1464,8 @@ fn main() {
             let _ = std::io::stdout().flush();
         }
     };
-    if !rest.is_empty() {
-        if let Err(e) = agent.ask(&rest.join(" "), &emit, &mut confirm) {
+    if let cli::Cmd::Ask(request) = &cmd {
+        if let Err(e) = agent.ask(request, &emit, &mut confirm) {
             fail(e);
         }
         done();
