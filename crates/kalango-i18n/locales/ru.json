@@ -2353,7 +2353,6 @@
  "Read the drives again": "Перечитать диски",
  "Read the file": "Прочитан файл",
  "Read the file {path} and rename it, in the same folder, to a short, clear name that says what it is (keep the extension).": "Прочитайте файл {path} и переименуйте его в той же папке, дав короткое и понятное имя, которое говорит, что это за файл (сохраните расширение).",
- "Read the file {path} and summarize it in one or two short sentences: what it is and what matters in it (dates, amounts).{copy} Answer only the summary.": "Прочитайте файл {path} и кратко изложите его в одном-двух коротких предложениях: что это и что в нём важно (даты, суммы).{copy} Ответьте только кратким изложением.",
  "Read the file {path} and tell me what matters in it.": "Прочитайте файл {path} и скажите мне, что в нём важно.",
  "Read the page": "Прочитана страница",
  "Read {file}": "Прочитан {file}",

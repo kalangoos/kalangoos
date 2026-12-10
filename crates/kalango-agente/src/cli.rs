@@ -47,6 +47,7 @@ pub const COMMANDS: &[(&str, u32)] = &[
     ("discos-pedido", 1),
     ("commit-mensagem", 1),
     ("agente-de-descricao", 1),
+    ("arquivo-resumo", 1),
     ("documento-resumo", 1),
     ("documento-pergunta", 1),
     ("video-pedido", 1),

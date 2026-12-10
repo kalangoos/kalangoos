@@ -2353,7 +2353,6 @@
  "Read the drives again": "重新读取驱动器",
  "Read the file": "读取了文件",
  "Read the file {path} and rename it, in the same folder, to a short, clear name that says what it is (keep the extension).": "读取文件 {path}，并在同一文件夹中将其重命名为一个简短、清楚、能说明其内容的名称（保留扩展名）。",
- "Read the file {path} and summarize it in one or two short sentences: what it is and what matters in it (dates, amounts).{copy} Answer only the summary.": "读取文件 {path}，用一两句简短的话概括：它是什么，其中什么重要（日期、金额）。{copy} 只回答摘要。",
  "Read the file {path} and tell me what matters in it.": "读取文件 {path}，告诉我其中什么重要。",
  "Read the page": "读取了页面",
  "Read {file}": "读取了{file}",

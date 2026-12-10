@@ -429,6 +429,18 @@ fn post(endpoint: &Endpoint, target: &str, body: &Value, timeout: Duration) -> R
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
+/// The body of [`Model::complete_json_at`]: one user message and a JSON schema (a grammar), and no tools: the model
+/// can only write the answer.
+pub fn json_request(prompt: &str, schema: &Value, temperature: f32) -> Value {
+    json!({
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temperature,
+        "response_format": {"type": "json_schema", "json_schema": {"name": "resposta", "schema": schema}},
+        // a short constrained answer: no reasoning (10× faster)
+        "chat_template_kwargs": {"enable_thinking": false},
+    })
+}
+
 /// A server in use is not idle: marked when a request starts and again when it ends (a request may take minutes).
 struct InUse<'a>(Option<&'a Path>);
 
@@ -659,13 +671,7 @@ impl Model {
 
     /// [`Model::complete_json`] at this temperature (0: the same answer every time, for judgements).
     pub fn complete_json_at(&self, prompt: &str, schema: &Value, temperature: f32) -> Result<Value, String> {
-        let body = json!({
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": temperature,
-            "response_format": {"type": "json_schema", "json_schema": {"name": "resposta", "schema": schema}},
-            // a short constrained answer: no reasoning (10× faster)
-            "chat_template_kwargs": {"enable_thinking": false},
-        });
+        let body = json_request(prompt, schema, temperature);
         let v = post(&self.endpoint, "/v1/chat/completions", &body, Duration::from_secs(120))?;
         registrar_uso(&self.name, &v);
         let text = v["choices"][0]["message"]["content"].as_str().unwrap_or("");

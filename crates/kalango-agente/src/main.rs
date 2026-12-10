@@ -12,6 +12,7 @@ mod conectores;
 mod context;
 mod defesa;
 mod diretor;
+mod file_summary;
 mod gravacao;
 mod disposicao;
 mod kalangod;
@@ -944,6 +945,18 @@ fn main() {
             "required": ["nome", "quando", "passos", "autonomia"]});
         let out = model.complete_json(&prompt, &schema).unwrap_or_else(|e| fail(e));
         println!("{}", agent_spec(&out, &descricao));
+        return;
+    }
+    // the Files app's summary of a file: {"texto": the file's text, read by the shell} on stdin, the summary on stdout.
+    // One completion with no tools (not the general agent, kalangod is not reached); the text goes in as data
+    if rest.first() == Some(&"arquivo-resumo") {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 256 * 1024), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let language = kalango_i18n::system_locale().map(kalango_i18n::answer_language).unwrap_or_else(|| "English".to_string());
+        let has_text = v["texto"].as_str().is_some_and(|t| !t.trim().is_empty());
+        let model = if has_text { modelo::Model::ensure(&|s| eprintln!("· {s}")).ok() } else { None };
+        println!("{}", file_summary::summarize(model.as_ref(), &v, &language));
         return;
     }
     if rest.first() == Some(&"documento-resumo") || rest.first() == Some(&"documento-pergunta") {
