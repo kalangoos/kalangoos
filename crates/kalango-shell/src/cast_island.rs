@@ -115,7 +115,8 @@ pub fn is_cast(app_id: &str) -> bool {
 
 pub(crate) fn open_cast() {
     if let Some(app) = gtk::gio::DesktopAppInfo::new("os.kalango.Cast.desktop") {
-        let _ = app.launch(&[], gtk::gio::AppLaunchContext::NONE);
+        // (through the shell's helper, like every app it starts)
+        let _ = crate::apps::launch_with(app.upcast_ref(), &[], None);
     }
 }
 
