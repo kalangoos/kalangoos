@@ -189,7 +189,8 @@ pub fn island(centro: &gtk::Stack) {
         if reading.replace(true) {
             return glib::ControlFlow::Continue;
         }
-        let (reading, tempo, estado, pause, resume, replay) = (reading.clone(), tempo.clone(), estado.clone(), pause.clone(), resume.clone(), replay.clone());
+        let (reading, tempo, estado, pause, resume, replay) =
+            (reading.clone(), tempo.clone(), estado.clone(), pause.clone(), resume.clone(), replay.clone());
         crate::lateral::em_segundo_plano(
             || if socket().is_some_and(|s| s.exists()) { call("record.status", json!({})).ok().and_then(|v| state_of(&v)) } else { None },
             move |st: Option<CastState>| {
@@ -250,7 +251,10 @@ mod tests {
     #[test]
     fn the_island_follows_the_services_status() {
         assert_eq!(state_of(&json!({"recording": false})), None);
-        assert_eq!(state_of(&json!({"recording": true, "duration_s": 4368.7, "paused": true, "replay_s": 120})), Some(CastState { seconds: 4368, paused: true, replay: true }));
+        assert_eq!(
+            state_of(&json!({"recording": true, "duration_s": 4368.7, "paused": true, "replay_s": 120})),
+            Some(CastState { seconds: 4368, paused: true, replay: true })
+        );
         assert_eq!(state_of(&json!({"recording": true})), Some(CastState::default()));
         assert_eq!(clock(4368), "01:12:48");
         assert_eq!(clock(768), "12:48");
