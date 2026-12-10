@@ -159,7 +159,7 @@ fn approver(sock: &Path, stop: Arc<AtomicBool>, answer: Arc<AtomicBool>, shown: 
 
 fn ask(env: &Env, request: &str) -> Vec<Value> {
     let out = Command::new(env!("CARGO_BIN_EXE_kalango-agente"))
-        .arg("--json")
+        .args(["--json", "perguntar"])
         .arg(request)
         .env("KALANGOD_SOCKET", &env.sock)
         .env("LANGUAGE", "pt_BR")
