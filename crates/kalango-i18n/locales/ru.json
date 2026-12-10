@@ -6382,5 +6382,12 @@
  "Text and tools for the agents: understands requests, plans and uses apps.": "Текст и инструменты для агентов: понимает запросы, планирует и использует приложения.",
  "runs on this machine": "работает на этом компьютере",
  "Other sources and models": "Другие источники и модели",
- "guard covers only {n} of {m} agent cgroups": "защита охватывает только {n} из {m} cgroup агентов"
+ "guard covers only {n} of {m} agent cgroups": "защита охватывает только {n} из {m} cgroup агентов",
+ "Kalango Cast · paused": "Kalango Cast · пауза",
+ "Kalango Cast · recording": "Kalango Cast · идёт запись",
+ "Kalango Cast: the recording's menu": "Kalango Cast: меню записи",
+ "Mark this moment": "Отметить этот момент",
+ "Open Kalango Cast": "Открыть Kalango Cast",
+ "Resume in Kalango Cast": "Продолжить в Kalango Cast",
+ "Save the replay": "Сохранить повтор"
 }
