@@ -55,9 +55,25 @@ pub fn check(cmd: &str) -> Result<(), String> {
 
 /// The services whose journal and status an agent may READ: common maintenance services, without the ones that log other
 /// programs' command lines or login sessions (`cron`/`crond` log the commands of every job, `rsyslog` relays everyone's
-/// lines). `ssh`, `sshd`, `systemd-logind`, `sudo`, `auditd` and session scopes are not in it.
+/// lines). `ssh`, `sshd`, `systemd-logind`, `sudo`, `auditd` and session scopes are not in it. Nor, as for `tail`, the
+/// services whose journal and status carry people's data: database statements and the passwords in them (`postgresql`,
+/// `mysql`, `mariadb`, `mongod`), the documents and users of the print queue (`cups`), the users, failed logins and file
+/// names of the shares (`smbd`, `nmbd`).
 pub const LOG_SERVICES: &[&str] = &[
-    "nginx", "apache2", "httpd", "caddy", "php-fpm", "postgresql", "mysql", "mariadb", "redis-server", "redis", "mongod", "memcached", "docker", "containerd", "cups", "smbd", "nmbd", "bluetooth", "unattended-upgrades", "chrony", "ntp",
+    "nginx",
+    "apache2",
+    "httpd",
+    "caddy",
+    "php-fpm",
+    "redis-server",
+    "redis",
+    "memcached",
+    "docker",
+    "containerd",
+    "bluetooth",
+    "unattended-upgrades",
+    "chrony",
+    "ntp",
 ];
 
 fn unit_in(list: &[&str], u: &str) -> bool {
@@ -151,7 +167,25 @@ pub fn path_ok(p: &str) -> bool {
         return false;
     }
     let lower: Vec<String> = parts.iter().map(|c| c.to_ascii_lowercase()).collect();
-    let secret_dir = |c: &str| matches!(c, ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker" | ".config" | "secrets" | "private" | ".password-store" | "keyrings" | ".gnome2" | "gnome-keyring" | ".mozilla" | ".thunderbird");
+    let secret_dir = |c: &str| {
+        matches!(
+            c,
+            ".ssh"
+                | ".gnupg"
+                | ".aws"
+                | ".kube"
+                | ".docker"
+                | ".config"
+                | "secrets"
+                | "private"
+                | ".password-store"
+                | "keyrings"
+                | ".gnome2"
+                | "gnome-keyring"
+                | ".mozilla"
+                | ".thunderbird"
+        )
+    };
     let secret_file = |c: &str| {
         c.starts_with("id_")
             || c.starts_with(".env")
@@ -168,10 +202,12 @@ pub fn path_ok(p: &str) -> bool {
     }
     match lower[0].as_str() {
         "root" | "proc" | "boot" => false,
-        "etc" => !matches!(
-            lower.get(1).map(String::as_str),
-            Some("ssh" | "ssl" | "sudoers.d" | "polkit-1" | "security" | "letsencrypt" | "wireguard" | "openvpn" | "krb5.keytab")
-        ) && !(lower.get(1).map(String::as_str) == Some("networkmanager") && lower.get(2).map(String::as_str) == Some("system-connections")),
+        "etc" => {
+            !matches!(
+                lower.get(1).map(String::as_str),
+                Some("ssh" | "ssl" | "sudoers.d" | "polkit-1" | "security" | "letsencrypt" | "wireguard" | "openvpn" | "krb5.keytab")
+            ) && !(lower.get(1).map(String::as_str) == Some("networkmanager") && lower.get(2).map(String::as_str) == Some("system-connections"))
+        }
         "var" => {
             !matches!(lower.get(1).map(String::as_str), Some("lib") if matches!(lower.get(2).map(String::as_str), Some("docker" | "kubelet" | "private" | "secrets" | "mysql" | "mariadb" | "postgresql" | "redis" | "mongodb")))
                 && !(lower.get(1).map(String::as_str) == Some("spool") && lower.get(2).map(String::as_str) == Some("cron"))
@@ -184,7 +220,25 @@ pub fn path_ok(p: &str) -> bool {
 fn log_holds_secrets(f: &str) -> bool {
     let lower = f.to_ascii_lowercase();
     lower.split('/').any(|c| {
-        ["auth.log", "secure", "btmp", "wtmp", "lastlog", "faillog", "sudo.log", "audit", "keyrings", "syslog", "messages", "daemon.log", "user.log", "kern.log", "debug"].iter().any(|n| c == *n || (c.starts_with(n) && c[n.len()..].starts_with(['.', '-'])))
+        [
+            "auth.log",
+            "secure",
+            "btmp",
+            "wtmp",
+            "lastlog",
+            "faillog",
+            "sudo.log",
+            "audit",
+            "keyrings",
+            "syslog",
+            "messages",
+            "daemon.log",
+            "user.log",
+            "kern.log",
+            "debug",
+        ]
+        .iter()
+        .any(|n| c == *n || (c.starts_with(n) && c[n.len()..].starts_with(['.', '-'])))
     })
 }
 
@@ -242,6 +296,24 @@ mod tests {
             assert!(check(d).is_err(), "{d:?} should be denied");
         }
         assert!(c.allowed.len() >= 30 && c.denied.len() >= 120);
+    }
+
+    #[test]
+    fn services_whose_logs_hold_peoples_data_are_not_read() {
+        for s in ["postgresql", "mysql", "mariadb", "mongod", "cups", "smbd", "nmbd"] {
+            assert!(!log_service_ok(s) && !log_service_ok(&format!("{s}.service")), "{s}");
+            for d in [
+                format!("journalctl -u {s} -n 50 --no-pager"),
+                format!("journalctl -u {s}.service -n 5"),
+                format!("journalctl -n 30 -u {s} -p warning"),
+                format!("systemctl status {s}"),
+                format!("systemctl status {s}.service --no-pager"),
+            ] {
+                assert!(check(&d).is_err(), "{d} should be denied");
+            }
+        }
+        // the maintenance services are still read
+        assert!(check("journalctl -u nginx -n 50 --no-pager").is_ok() && check("systemctl status redis-server").is_ok());
     }
 
     #[test]

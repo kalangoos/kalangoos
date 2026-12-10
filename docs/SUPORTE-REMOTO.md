@@ -59,7 +59,7 @@ ip -br addr|link            ss -tulpn|-tuln          apt list --upgradable
 cat /etc/os-release | /etc/hostname
 systemctl is-active|is-enabled UNIDADE   systemctl status SERVIÇO [--no-pager]   (a resposta é reduzida ao cabeçalho e ao resumo `Loaded`/`Active`/`Main PID`/`Tasks`/`Memory`/`CPU`: a árvore de processos, `Process:` e as linhas de log saem, em qualquer locale; o que não é reconhecido não é mostrado)
 systemctl --failed --no-pager   systemctl list-units --failed --no-pager
-journalctl -u SERVIÇO -n N [-p NÍVEL] [--no-pager]      (N de 1 a 500; -u e -n obrigatórios; SERVIÇO é de uma lista fechada de LEITURA, a de `systemctl status` também: a lista de `remoto.executar` sem `cron`, `crond` e `rsyslog`, que registram linhas de comando de outros programas e de sessões; o diário de `sshd`, `sudo`, `systemd-logind` e das sessões é o log de login)
+journalctl -u SERVIÇO -n N [-p NÍVEL] [--no-pager]      (N de 1 a 500; -u e -n obrigatórios; SERVIÇO é de uma lista fechada de LEITURA, a de `systemctl status` também: a lista de `remoto.executar` sem `cron`, `crond` e `rsyslog`, que registram linhas de comando de outros programas e de sessões; o diário de `sshd`, `sudo`, `systemd-logind` e das sessões é o log de login; e, como no `tail`, sem `postgresql`, `mysql`, `mariadb`, `mongod` (comandos do banco, com senhas), `cups` (documentos e usuários da fila de impressão), `smbd` e `nmbd` (usuários, logins que falharam e nomes de arquivos compartilhados))
 du -sh CAMINHO (nunca `/`, `/dev`, `/sys`)     ls [-l|-a|-la|-lh|-lah|-1] [CAMINHO]     tail -n N /var/log/ARQUIVO     (N de 1 a 500)
 ```
 
