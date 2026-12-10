@@ -173,7 +173,8 @@ pub struct Confidence {
 impl Confidence {
     /// From the chat API's `choices[0].logprobs` ({"content": [{"token", "logprob"}, …]}); None without tokens.
     pub fn from_logprobs(logprobs: &Value) -> Option<Confidence> {
-        let lps: Vec<f64> = logprobs["content"].as_array()?.iter().filter_map(|t| t["logprob"].as_f64()).filter(|l| l.is_finite()).map(|l| l.min(0.0)).collect();
+        let lps: Vec<f64> =
+            logprobs["content"].as_array()?.iter().filter_map(|t| t["logprob"].as_f64()).filter(|l| l.is_finite()).map(|l| l.min(0.0)).collect();
         if lps.is_empty() {
             return None;
         }
@@ -844,8 +845,13 @@ impl StartLock {
         if let Some(dir) = sock.parent() {
             let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
         }
-        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600)
-            .open(sock.with_extension("iniciando")).map_err(|e| e.to_string())?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(sock.with_extension("iniciando"))
+            .map_err(|e| e.to_string())?;
         let t0 = Instant::now();
         loop {
             if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -908,7 +914,10 @@ fn sweep(socks: impl Iterator<Item = PathBuf>) {
 /// Whether the server on `sock` is working on a request now (llama-server's /slots); unknown counts as not busy.
 fn busy(sock: &Path) -> bool {
     let Ok((200, text)) = unix_request(sock, "GET", "/slots", "", Duration::from_secs(2)) else { return false };
-    serde_json::from_str::<Value>(&text).ok().and_then(|v| v.as_array().cloned()).is_some_and(|slots| slots.iter().any(|s| s["is_processing"] == true))
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .is_some_and(|slots| slots.iter().any(|s| s["is_processing"] == true))
 }
 
 /// Whether the server of `kind` answers now (without starting it).

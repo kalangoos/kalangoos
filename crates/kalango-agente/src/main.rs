@@ -633,7 +633,11 @@ fn main() {
         let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
         let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
         let model = modelo::Model::ensure(&|s| eprintln!("· {s}")).ok();
-        let out = if v.get("agora").is_some() { diretor::mudou(model.as_ref(), &list("antes"), &list("agora"), &list("depois")) } else { diretor::resumo(model.as_ref(), &list("falas")) };
+        let out = if v.get("agora").is_some() {
+            diretor::mudou(model.as_ref(), &list("antes"), &list("agora"), &list("depois"))
+        } else {
+            diretor::resumo(model.as_ref(), &list("falas"))
+        };
         println!("{out}");
         return;
     }

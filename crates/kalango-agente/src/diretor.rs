@@ -169,7 +169,13 @@ mod tests {
 
     #[test]
     fn lines_are_ordered_and_broken_ones_left_out() {
-        let l = lines(&[json!({"at_s": 20.0, "texto": "b"}), json!({"at_s": 10.0, "texto": "a"}), json!({"at_s": -1.0, "texto": "x"}), json!({"at_s": 5.0, "texto": " \n "}), json!({"texto": "sem tempo"})]);
+        let l = lines(&[
+            json!({"at_s": 20.0, "texto": "b"}),
+            json!({"at_s": 10.0, "texto": "a"}),
+            json!({"at_s": -1.0, "texto": "x"}),
+            json!({"at_s": 5.0, "texto": " \n "}),
+            json!({"texto": "sem tempo"}),
+        ]);
         assert_eq!(l, vec![(10.0, "a".to_string()), (20.0, "b".to_string())]);
     }
 }

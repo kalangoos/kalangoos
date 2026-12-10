@@ -158,11 +158,7 @@ fn action(model: &Model, v: &Value) -> Option<Value> {
     // anything. With them it is right about two times in three: the app shows what it picked and the person decides
     const EXAMPLES: [(&str, &str); 4] =
         [("silencia aí", "mudo-mic"), ("que horas são?", NO_ACTION), ("salva esse momento em vídeo", "clipe"), ("deleta meus arquivos", NO_ACTION)];
-    let examples: String = EXAMPLES
-        .iter()
-        .filter(|(_, id)| ids.contains(id))
-        .map(|(t, id)| format!("\"{t}\" -> {id}\n"))
-        .collect();
+    let examples: String = EXAMPLES.iter().filter(|(_, id)| ids.contains(id)).map(|(t, id)| format!("\"{t}\" -> {id}\n")).collect();
     // (typed by the person; whatever it says, the answer is one of the ids)
     let asked = asked.replace('"', "'");
     let prompt = format!(
@@ -215,7 +211,9 @@ mod tests {
     #[test]
     fn a_grade_is_a_whole_number_from_0_to_10() {
         assert_eq!(checked_highlight(&json!({"nota": 8, "titulo": "Compilou!"})), Some((8, "Compilou!".into())));
-        for bad in [json!({"nota": 11, "titulo": "x"}), json!({"nota": -1, "titulo": "x"}), json!({"nota": "9", "titulo": "x"}), json!({"titulo": "x"})] {
+        for bad in
+            [json!({"nota": 11, "titulo": "x"}), json!({"nota": -1, "titulo": "x"}), json!({"nota": "9", "titulo": "x"}), json!({"titulo": "x"})]
+        {
             assert_eq!(checked_highlight(&bad), None, "{bad}");
         }
     }

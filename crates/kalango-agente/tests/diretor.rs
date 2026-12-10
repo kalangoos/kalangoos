@@ -8,7 +8,13 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn diretor(input: &Value) -> Value {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_kalango-agente")).arg("diretor").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kalango-agente"))
+        .arg("diretor")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
     child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
     let out = child.wait_with_output().unwrap();
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)))
@@ -26,7 +32,10 @@ const HORTA: &[(f64, &str)] = &[
 
 #[test]
 fn a_change_of_subject_is_noticed_and_titled() {
-    let pao = [(90.0, "Agora mudando de assunto: vamos falar da receita de pão caseiro."), (100.0, "Para o pão você vai precisar de farinha, fermento, água e sal.")];
+    let pao = [
+        (90.0, "Agora mudando de assunto: vamos falar da receita de pão caseiro."),
+        (100.0, "Para o pão você vai precisar de farinha, fermento, água e sal."),
+    ];
     let v = diretor(&json!({"antes": falas(HORTA), "agora": falas(&pao)}));
     eprintln!("pão: {v}");
     assert_eq!(v["gerado"], true, "{v}");
@@ -38,7 +47,10 @@ fn a_change_of_subject_is_noticed_and_titled() {
 
 #[test]
 fn a_step_of_the_same_subject_is_not_a_chapter() {
-    let passo = [(50.0, "Manjericão e cebolinha são os mais fáceis para começar na sua horta."), (65.0, "Regue a horta de manhã cedo, nunca no sol forte do meio-dia.")];
+    let passo = [
+        (50.0, "Manjericão e cebolinha são os mais fáceis para começar na sua horta."),
+        (65.0, "Regue a horta de manhã cedo, nunca no sol forte do meio-dia."),
+    ];
     let v = diretor(&json!({"antes": falas(HORTA), "agora": falas(&passo)}));
     eprintln!("passo: {v}");
     assert_eq!(v["gerado"], true, "{v}");

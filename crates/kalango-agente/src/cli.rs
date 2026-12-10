@@ -245,9 +245,7 @@ mod tests {
     /// English for a locale it does not know.
     #[test]
     fn the_transcription_language_is_the_callers() {
-        let with = |pairs: &'static [(&'static str, &'static str)]| {
-            move |v: &str| pairs.iter().find(|(k, _)| *k == v).map(|(_, x)| x.to_string())
-        };
+        let with = |pairs: &'static [(&'static str, &'static str)]| move |v: &str| pairs.iter().find(|(k, _)| *k == v).map(|(_, x)| x.to_string());
         assert_eq!(transcription_language(with(&[("LC_ALL", "es_ES.UTF-8")])), "Spanish");
         assert_eq!(transcription_language(with(&[("LC_ALL", "pt_BR.UTF-8")])), "Portuguese");
         assert_eq!(transcription_language(with(&[("LANG", "en_US.UTF-8")])), "English");
