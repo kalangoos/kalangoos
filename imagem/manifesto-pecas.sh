@@ -1,6 +1,6 @@
 #!/bin/bash
-# KalangoOS · manifesto das peças da ISO que a CI guarda em cache (niri, llama.cpp, Moli, Kalango Remote, Kalango Audio e a
-# raiz de pacotes): quem constrói a peça grava o SHA-256 dos arquivos e de onde veio; a montagem da ISO confere os
+# KalangoOS · manifesto das peças da ISO que a CI guarda em cache (niri, llama.cpp, Moli, Kalango Remote, Kalango Audio,
+# Kalango Mind e a raiz de pacotes): quem constrói a peça grava o SHA-256 dos arquivos e de onde veio; a montagem da ISO confere os
 # arquivos restaurados contra esse manifesto e o junta ao que a ISO publica.
 #
 #   imagem/manifesto-pecas.sh gravar <peça> <arquivo ou pasta>...   no run que CONSTRÓI a peça (vai dentro do cache)

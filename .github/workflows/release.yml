@@ -9,8 +9,8 @@ name: Release
 # session. A tag attaches the tested ISO to the draft.
 #
 # The pieces of the ISO that do not depend on each other are built in jobs that run at the same time, and the ISO job only
-# assembles them: the OS binaries (binarios), the kernel, niri, llama.cpp + Moli, Kalango Remote, Kalango Audio and the
-# root filesystem of Ubuntu packages (rootfs). Each piece is cached by everything that changes its result (the key is
+# assembles them: the OS binaries (binarios), the kernel, niri, llama.cpp + Moli, Kalango Remote, Kalango Audio, Kalango
+# Mind and the root filesystem of Ubuntu packages (rootfs). Each piece is cached by everything that changes its result (the key is
 # written in its job), so a run that changes nothing in a piece reuses it. This workflow has no pull request trigger:
 # it only runs on a tag, on a schedule or a push of main, and by hand, so no pull request can restore or write these caches.
 #
@@ -62,6 +62,7 @@ env:
   # the native apps that live in their own repositories, at fixed commits (bump them here, in their own pull request)
   REMOTE_REF: 6d28d4b16b467be40ec9c22659cfd3413effa0f2
   AUDIO_REF: 3e68e3437356086e2e108d3dded0ed9ddfc688c2
+  MIND_REF: 8f47ad4d4ab1262c7f689060014b55f4dba9ff32
 
 jobs:
   binarios:
@@ -397,6 +398,60 @@ jobs:
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir audio
 
+  mind:
+    name: Kalango Mind
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      chave: ${{ steps.chave.outputs.chave }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # key: the pinned commit + the build environment + the month (GTK 4 comes from the Ubuntu archive at build time)
+      - name: Chave do cache
+        id: chave
+        env:
+          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml') }}
+        run: echo "chave=mind-${MIND_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kalangoos/kalango-mind
+          ref: ${{ env.MIND_REF }}
+          path: apps/kalango-mind
+          persist-credentials: false
+      - name: Cache do Kalango Mind
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/kalango-mind/target/release/kalango-knowd
+            apps/kalango-mind/target/release/kalango-mind
+            apps/kalango-mind/target/release/kalango-mind-app
+            pecas-manifesto/mind.txt
+          key: ${{ steps.chave.outputs.chave }}
+      - uses: ./.github/actions/preparar
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          cargo-cache: "false"
+          # (the app needs only GTK 4, which Ubuntu 24.04 has: no layer shell, VTE, Poppler or GStreamer)
+          gtk: "false"
+          pacotes-extras: libgtk-4-dev
+      # the service, the person's command line and the app (the repository's own workspace, so it builds inside this one)
+      - name: Compilar
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          (cd apps/kalango-mind && cargo build --release --locked -p know-daemon -p know-cli -p know-app)
+          imagem/manifesto-pecas.sh gravar mind apps/kalango-mind/target/release/kalango-knowd \
+            apps/kalango-mind/target/release/kalango-mind apps/kalango-mind/target/release/kalango-mind-app
+      - name: Conferir o manifesto
+        run: imagem/manifesto-pecas.sh conferir mind
+
   rootfs:
     name: Raiz de pacotes do Ubuntu
     runs-on: ubuntu-24.04
@@ -451,7 +506,7 @@ jobs:
 
   imagem:
     name: ISO (montar e instalar numa VM)
-    needs: [binarios, kernel, niri, llama, remote, audio, rootfs]
+    needs: [binarios, kernel, niri, llama, remote, audio, mind, rootfs]
     if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -495,6 +550,13 @@ jobs:
           repository: kalangoos/kalango-audio
           ref: ${{ env.AUDIO_REF }}
           path: apps/kalango-audio
+          persist-credentials: false
+      # (the Mind's systemd units, its icon and licence; the image also records this commit)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kalangoos/kalango-mind
+          ref: ${{ env.MIND_REF }}
+          path: apps/kalango-mind
           persist-credentials: false
       # every piece comes from the job that built it, by the exact key; a miss is an error, never a silent rebuild
       - name: Kernel (do cache)
@@ -552,6 +614,16 @@ jobs:
             pecas-manifesto/audio.txt
           key: ${{ needs.audio.outputs.chave }}
           fail-on-cache-miss: true
+      - name: Kalango Mind (do cache)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/kalango-mind/target/release/kalango-knowd
+            apps/kalango-mind/target/release/kalango-mind
+            apps/kalango-mind/target/release/kalango-mind-app
+            pecas-manifesto/mind.txt
+          key: ${{ needs.mind.outputs.chave }}
+          fail-on-cache-miss: true
       # the OS binaries of this very run (job binarios): the same crates, compiled once
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -562,7 +634,7 @@ jobs:
           set -euo pipefail
           # each cached piece against the manifest written by the run that built it (SHA-256 of every file); the manifests
           # travel with the ISO (PROVENIENCIA-PECAS.txt), so the published ISO says which run built each piece
-          for p in niri llama remote audio rootfs; do imagem/manifesto-pecas.sh conferir "$p"; done
+          for p in niri llama remote audio mind rootfs; do imagem/manifesto-pecas.sh conferir "$p"; done
           mkdir -p dist-iso
           { echo "KalangoOS: peças da ISO vindas de cache, com o run e o commit que as construíram e o SHA-256 de cada arquivo."
             echo "A atestação de origem do GitHub cobre a montagem (este run); estas peças foram construídas em runs anteriores."
@@ -570,7 +642,9 @@ jobs:
           chmod +x target/release/kalango-* target/release/kalangod poc/.deps/src/niri/target/release/niri \
             poc/.deps/src/llama.cpp/build-imagem/bin/llama-server poc/.deps/moli/moli \
             apps/kalango-remote/target/release/kalango-remote apps/kalango-remote/target/release/kalango-remote-core \
-            apps/kalango-remote/kalangoos/.deps/bin/cloudflared apps/kalango-audio/target/release/kalango-audio
+            apps/kalango-remote/kalangoos/.deps/bin/cloudflared apps/kalango-audio/target/release/kalango-audio \
+            apps/kalango-mind/target/release/kalango-knowd apps/kalango-mind/target/release/kalango-mind \
+            apps/kalango-mind/target/release/kalango-mind-app
           for f in target/release/kalango-shell target/release/kalangod target/release/kalango-agente target/release/kalango-aprovacao \
                    target/release/kalango-entrada target/release/kalango-instalador target/release/kalango-tela \
                    poc/.deps/src/niri/target/release/niri poc/.deps/moli/moli rootfs/raiz.tar \
@@ -584,6 +658,7 @@ jobs:
         env:
           KALANGO_REMOTE_DIR: ${{ github.workspace }}/apps/kalango-remote
           KALANGO_AUDIO_DIR: ${{ github.workspace }}/apps/kalango-audio
+          KALANGO_MIND_DIR: ${{ github.workspace }}/apps/kalango-mind
           KALANGO_IMAGEM_ISO: "1"
           KALANGO_IMAGEM_TMP: /mnt/kalango/build
           KALANGO_IMAGEM_BASE: ${{ github.workspace }}/rootfs/raiz.tar
@@ -600,6 +675,7 @@ jobs:
           path: |
             target/iso/teste-*/console.log
             target/iso/teste-*/qemu-*.log
+            target/iso/teste-*/*.png
           retention-days: 7
       - name: ISO e somas
         env:

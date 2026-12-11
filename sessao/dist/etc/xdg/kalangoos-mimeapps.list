@@ -3,6 +3,10 @@
 text/plain=os.kalango.Editor.desktop
 text/markdown=os.kalango.Editor.desktop
 text/x-markdown=os.kalango.Editor.desktop
+# a log opens in the Editor too ("Ver o registro" of Kalango Mind opens one, through the portal)
+text/x-log=os.kalango.Editor.desktop
+# a folder opens in Arquivos: "Abrir a pasta" of an app (Kalango Mind, through the portal) never asks which app
+inode/directory=os.kalango.Arquivos.desktop
 image/png=os.kalango.Imagens.desktop
 image/jpeg=os.kalango.Imagens.desktop
 image/webp=os.kalango.Imagens.desktop

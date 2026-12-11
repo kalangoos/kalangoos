@@ -250,22 +250,27 @@ Esta imagem leva software livre sob a GPL-3.0-or-later (LICENSE, nesta pasta) e 
 2. niri (compositor) com os patches do KalangoOS: commit $NIRI_COMMIT do niri; os patches estão em sessao/niri/*.patch do
    repositório acima (aplicados em ordem sobre esse commit). Niri original: https://github.com/YaLTeR/niri (GPL-3.0-or-later).
 3. Pacotes do Ubuntu: o código-fonte de cada um sai com "apt source <pacote>" (as fontes deb-src do Ubuntu).
-4. Kalango Remote, Kalango Audio, Kalango VirtualDesk: repositórios kalangoos/kalango-remote, kalango-audio e
-   kalango-virtualdesk (o fonte do VirtualDesk também vai ao lado da ISO publicada, ver virtualdesk/FONTE.txt).
+4. Kalango Remote, Kalango Audio, Kalango Mind, Kalango VirtualDesk: repositórios kalangoos/kalango-remote, kalango-audio,
+   kalango-mind e kalango-virtualdesk (o commit do Mind está em mind/COMMIT, nesta pasta; o fonte do VirtualDesk também
+   vai ao lado da ISO publicada, ver virtualdesk/FONTE.txt).
 
 Se algum desses links sair do ar, peça o código-fonte correspondente em até 3 anos a contar da distribuição desta imagem,
 abrindo uma issue no repositório do item 1; ele será enviado em meio físico ou digital pelo custo da mídia.
 FONTE
-# ---- os apps nativos que têm repositório próprio (kalangoos/kalango-remote e kalangoos/kalango-audio), compilados ao
-# lado deste repositório (KALANGO_REMOTE_DIR / KALANGO_AUDIO_DIR mudam onde); KALANGO_IMAGEM_SEM_APPS=1 monta sem eles
+# ---- os apps nativos que têm repositório próprio (kalangoos/kalango-remote, kalangoos/kalango-audio e
+# kalangoos/kalango-mind), compilados ao lado deste repositório (KALANGO_REMOTE_DIR / KALANGO_AUDIO_DIR / KALANGO_MIND_DIR
+# mudam onde); KALANGO_IMAGEM_SEM_APPS=1 monta sem eles
 REMOTO=${KALANGO_REMOTE_DIR:-$ROOT/../kalango-remote}
 AUDIO=${KALANGO_AUDIO_DIR:-$ROOT/../kalango-audio}
+MIND=${KALANGO_MIND_DIR:-$ROOT/../kalango-mind}
 if [ "${KALANGO_IMAGEM_SEM_APPS:-0}" != 1 ]; then
   for f in "$REMOTO/target/release/kalango-remote" "$REMOTO/target/release/kalango-remote-core" "$REMOTO/kalangoos/.deps/bin/cloudflared" \
-           "$AUDIO/target/release/kalango-audio"; do
+           "$AUDIO/target/release/kalango-audio" "$MIND/target/release/kalango-knowd" "$MIND/target/release/kalango-mind" \
+           "$MIND/target/release/kalango-mind-app"; do
     [ -x "$f" ] || { echo "falta $f: compile o Kalango Remote (kalangoos/scripts/deps.sh, cloudflared.sh e cargo build --release" \
-                          "-p kalango-remote -p kalango-remote-core --features kalango-remote-core/linux-pkg-config) e o Kalango Audio" \
-                          "(cargo build --release), ou KALANGO_IMAGEM_SEM_APPS=1"; exit 1; }
+                          "-p kalango-remote -p kalango-remote-core --features kalango-remote-core/linux-pkg-config), o Kalango Audio" \
+                          "(cargo build --release) e o Kalango Mind (cargo build --release --locked -p know-daemon -p know-cli -p know-app)," \
+                          "ou KALANGO_IMAGEM_SEM_APPS=1"; exit 1; }
   done
   # Kalango Remote: o app, o núcleo (o RustDesk, num processo à parte) e o cloudflared juntos — o app acha os outros
   # dois na própria pasta. O núcleo foi compilado no Ubuntu 24.04 e usa a libvpx.so.9; o 26.04 tem a .so.12: vai
@@ -313,6 +318,28 @@ DESK
     d usr/share/icons/hicolor/${s}x${s}/apps
     install -m 644 "$AUDIO/assets/icons/hicolor/${s}x${s}/apps/os.kalango.Audio.png" "$C/usr/share/icons/hicolor/${s}x${s}/apps/"
   done
+  # Kalango Mind: o serviço de conhecimento dos agentes (kalango-knowd), a linha de comando da pessoa (kalango-mind) e o
+  # app (kalango-mind-app). O serviço é de usuário e sobe por ativação de soquete: o systemd da sessão só abre
+  # $XDG_RUNTIME_DIR/kalango/know.sock, o serviço sobe na primeira conexão (o app, a linha de comando, o shell) e sai
+  # sozinho depois de 10 min sem pedidos. As unidades vêm do repositório do Mind como estão (o ExecStart é
+  # /usr/bin/kalango-knowd; o Slice=app.slice o deixa fora da fatia dos agentes, que ele recusa como chamadores) e os
+  # limites de recurso do plano do Mind entram por cima (imagem/mind/kalango-knowd-limites.conf). As pastas do Mind
+  # (~/.local/share/kalango/mind e %t/kalango/mind-confirm) são protegidas pelo kalangod (MIND_PROTECTED, policy.rs).
+  for b in kalango-knowd kalango-mind kalango-mind-app; do install -m 755 "$MIND/target/release/$b" "$C/usr/bin/$b"; done
+  d usr/lib/systemd/user/sockets.target.wants
+  install -m 644 "$MIND/dist/systemd/kalango-knowd.service" "$MIND/dist/systemd/kalango-knowd.socket" "$C/usr/lib/systemd/user/"
+  ln -s ../kalango-knowd.socket "$C/usr/lib/systemd/user/sockets.target.wants/kalango-knowd.socket"
+  d usr/lib/systemd/user/kalango-knowd.service.d
+  install -m 644 imagem/mind/kalango-knowd-limites.conf "$C/usr/lib/systemd/user/kalango-knowd.service.d/90-kalangoos.conf"
+  # (o atalho no lançador; o ícone com os dois nomes: o do atalho e o que a janela do app pede, "kalango-mind")
+  install -m 644 imagem/mind/os.kalango.Mind.desktop "$C/usr/share/applications/os.kalango.Mind.desktop"
+  d usr/share/icons/hicolor/128x128/apps
+  install -m 644 "$MIND/crates/know-app/assets/icone-kalango-mind.png" "$C/usr/share/icons/hicolor/128x128/apps/os.kalango.Mind.png"
+  ln -s os.kalango.Mind.png "$C/usr/share/icons/hicolor/128x128/apps/kalango-mind.png"
+  # (GPL-3.0-or-later: a licença e o commit de que os binários vieram; o código-fonte é público, FONTE.txt, item 4)
+  d usr/share/doc/kalango/mind
+  for f in LICENSE NOTICE; do [ -f "$MIND/$f" ] && install -m 644 "$MIND/$f" "$C/usr/share/doc/kalango/mind/$f"; done
+  git -C "$MIND" rev-parse HEAD > "$C/usr/share/doc/kalango/mind/COMMIT" 2>/dev/null || echo desconhecido > "$C/usr/share/doc/kalango/mind/COMMIT"
 fi
 # ---- os dois repositórios privados (kalangoos/kalango-virtualdesk e kalangoos/kalango-fluxos), OPCIONAIS: entram só
 # quando os binários compilados estão ao lado (KALANGO_VIRTUALDESK_DIR / KALANGO_FLUXOS_DIR mudam onde). Sem eles a

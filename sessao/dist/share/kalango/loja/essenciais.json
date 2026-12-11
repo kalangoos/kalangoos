@@ -4,6 +4,7 @@
   {"id": "org.videolan.VLC", "categoria": "criacao", "local": ["vlc", "vlc_vlc"]},
   {"id": "com.termius.Termius", "categoria": "desenvolvimento", "local": ["termius-app_termius-app", "termius-app"]},
   {"id": "md.obsidian.Obsidian", "categoria": "produtividade", "local": ["obsidian_obsidian", "obsidian"]},
+  {"id": "os.kalango.Mind", "categoria": "produtividade", "local": ["os.kalango.Mind"]},
   {"id": "org.libreoffice.LibreOffice", "categoria": "produtividade", "local": ["libreoffice-startcenter"]},
   {"id": "org.mozilla.thunderbird", "categoria": "produtividade", "local": ["thunderbird", "thunderbird_thunderbird"]},
   {"id": "com.visualstudio.code", "categoria": "desenvolvimento", "local": ["code", "code_code"]},

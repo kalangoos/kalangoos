@@ -3,7 +3,9 @@
 
     testar-iso.py <serial.sock> ao-vivo           a sessão ao vivo: niri, shell e o instalador de pé, nada falhando
     testar-iso.py <serial.sock> instalar <plano>  roda o motor do instalador de verdade no disco da VM e desliga
-    testar-iso.py <serial.sock> instalado <usuário> <senha>   o sistema instalado: a sessão da conta criada de pé
+    testar-iso.py <serial.sock> instalado <usuário> <senha>   o sistema instalado: a sessão da conta criada de pé, os apps
+                                                  e o Kalango Mind (o serviço, o portão de confirmação e o app; a tela
+                                                  do app fica em mind-app.png, ao lado do console)
     testar-iso.py <serial.sock> iommu <usuário> <senha> <url>  gpu.iommu_ligar/desligar de um kalangod novo (baixado de
                                                   <url>) e, depois de cada reinício, a linha do kernel (imagem/testar-iommu.sh)
 
@@ -116,6 +118,19 @@ def session_up(c, user, seconds=240):
     return out
 
 
+CALL_KALANGOD = "KALANGOD=/usr/libexec/kalango/kalangod KALANGOD_SOCKET=/run/kalango/mcp.sock python3 /tmp/chamar-kalangod.py"
+
+
+def send_helper(c):
+    """Puts the MCP helper that the dev tests use (imagem/chamar-kalangod.py) in the VM's /tmp, sent in pieces: one console
+    line holds about 4 kB. With it, CALL_KALANGOD calls a kalangod tool as an agent and approves it as the person."""
+    helper = base64.b64encode(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chamar-kalangod.py"), "rb").read()).decode()
+    c.run(": > /tmp/chamar.b64")
+    for i in range(0, len(helper), 800):
+        c.run(f"printf %s {helper[i:i + 800]} >> /tmp/chamar.b64")
+    c.run("base64 -d /tmp/chamar.b64 > /tmp/chamar-kalangod.py")
+
+
 def optional_apps(c, user):
     """VirtualDesk and the agents service (kalango-fluxosd) are optional in the ISO (imagem/construir.sh): when they are
     in the installed system, check that they start; when they are not, say so and move on."""
@@ -123,13 +138,8 @@ def optional_apps(c, user):
     have, _ = c.run("for f in /usr/bin/kalango-virtualdesk /usr/lib/kalango/kalango-fluxosd; do test -x $f && echo $f; done")
     uid, _ = c.run(f"id -u {user}")
     runtime = f"/run/user/{uid.strip()}"
-    # (the MCP helper that the dev tests use, sent in pieces: one console line holds about 4 kB)
-    helper = base64.b64encode(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chamar-kalangod.py"), "rb").read()).decode()
-    c.run(": > /tmp/chamar.b64")
-    for i in range(0, len(helper), 800):
-        c.run(f"printf %s {helper[i:i + 800]} >> /tmp/chamar.b64")
-    c.run("base64 -d /tmp/chamar.b64 > /tmp/chamar-kalangod.py")
-    call = f"KALANGOD=/usr/libexec/kalango/kalangod KALANGOD_SOCKET=/run/kalango/mcp.sock python3 /tmp/chamar-kalangod.py"
+    send_helper(c)
+    call = CALL_KALANGOD
     if "/usr/bin/kalango-virtualdesk" in have:
         out, _ = c.run("ldd /usr/bin/kalango-virtualdesk | grep -c 'not found'; kalango-virtualdesk --version; "
                        "ls /usr/share/applications/os.kalango.VirtualDesk.desktop /usr/share/icons/hicolor/256x256/apps/os.kalango.VirtualDesk.png; "
@@ -194,8 +204,7 @@ def agents_guard(c, user):
     """The eBPF guard also covers the agents' cgroup under the person's own systemd manager (where kalango-fluxosd runs):
     a process started in that slice cannot open a protected folder (~/.ssh), the same process outside it can."""
     good = True
-    call = "KALANGOD=/usr/libexec/kalango/kalangod KALANGOD_SOCKET=/run/kalango/mcp.sock python3 /tmp/chamar-kalangod.py"
-    out, _ = c.run(f"{call} kernel.seguranca 2>&1", 90)
+    out, _ = c.run(f"{CALL_KALANGOD} kernel.seguranca 2>&1", 90)
     print("      kernel.seguranca: " + out.replace("\n", " ")[:300])
     flat = re.sub(r"\s+", "", out)
     if '"bpf_lsm_ativo":false' in flat:
@@ -241,6 +250,153 @@ def agents_guard(c, user):
     return good
 
 
+def screenshot(vm_dir, name):
+    """The VM's own screen (the QEMU monitor's screendump, never the host's display) in vm_dir/name.png; returns its path."""
+    path = os.path.join(vm_dir, name + ".png")
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(os.path.join(vm_dir, "monitor.sock"))
+    s.settimeout(10)
+    buf = b""
+    while b"(qemu)" not in buf:
+        buf += s.recv(4096)
+    s.send(f"screendump {path} -f png\n".encode())
+    time.sleep(3)
+    s.close()
+    return path
+
+
+def mind_up(c, user):
+    """Kalango Mind in a session: its socket is open from the start and the service answers the person's command line
+    through it (socket activation). Returns (good, the service's pid)."""
+    uid = c.run(f"id -u {user}")[0].strip()
+    sysd = f"XDG_RUNTIME_DIR=/run/user/{uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"
+    out, _ = c.run(f"{sysd} systemctl --user is-active kalango-knowd.socket kalango-knowd.service; stat -c '%a %U' /run/user/{uid}/kalango/know.sock")
+    lines = out.splitlines()
+    good = check(lines[:1] == ["active"] and lines[-1:] == [f"600 {user}"], "Mind: o soquete do serviço está aberto na sessão (só a pessoa o usa)", out)
+    print("      antes de qualquer pedido, o serviço está: " + (lines[1] if len(lines) > 1 else "?"))
+    out, code = c.run(f"XDG_RUNTIME_DIR=/run/user/{uid} kalango-mind --json status 2>&1")
+    pid = re.search(r'"pid":\s*(\d+)', out)
+    good &= check(code == 0 and '"via": "kalango-knowd"' in out and pid is not None, "Mind: o serviço responde à linha de comando da pessoa", out)
+    act, _ = c.run(f"{sysd} systemctl --user is-active kalango-knowd.service; {sysd} systemctl --user show kalango-knowd.service -p TriggeredBy -p MainPID")
+    good &= check(act.splitlines()[:1] == ["active"] and "TriggeredBy=kalango-knowd.socket" in act and pid is not None and f"MainPID={pid.group(1)}" in act,
+                  "Mind: o serviço subiu pela ativação do soquete e é o processo que respondeu", act)
+    return good, pid.group(1) if pid else ""
+
+
+def mind(c, user, vm_dir):
+    """Kalango Mind (kalangoos/kalango-mind at the release's MIND_REF; imagem/construir.sh): the service, the person's command
+    line and the app are in the system; the service starts on demand through its socket, outside the agents' slice and with
+    the plan's limits; the person remembers something and confirms it with the one-time code; an agent can neither read the
+    code, nor reach the service or its database, nor confirm (the gate: MIND_PROTECTED in kalangod, the eBPF guard, Landlock
+    and the service's own check of the caller's cgroup); and the app opens in the person's session."""
+    good = True
+    uid = c.run(f"id -u {user}")[0].strip()
+    rt = f"/run/user/{uid}"
+    sysd = f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus"
+    me = f"XDG_RUNTIME_DIR={rt}"
+    # ---- the files: the three programs, the units (the socket enabled for every session), the plan's limits, the launcher
+    # entry and its icon, and the commit the programs came from
+    files = ("/usr/bin/kalango-knowd /usr/bin/kalango-mind /usr/bin/kalango-mind-app /usr/lib/systemd/user/kalango-knowd.service "
+             "/usr/lib/systemd/user/kalango-knowd.socket /usr/lib/systemd/user/kalango-knowd.service.d/90-kalangoos.conf "
+             "/usr/share/applications/os.kalango.Mind.desktop /usr/share/icons/hicolor/128x128/apps/os.kalango.Mind.png "
+             "/usr/share/icons/hicolor/128x128/apps/kalango-mind.png /usr/share/doc/kalango/mind/LICENSE /usr/share/doc/kalango/mind/COMMIT")
+    out, _ = c.run(f"for f in {files}; do test -s $f || echo FALTA $f; done; readlink /usr/lib/systemd/user/sockets.target.wants/kalango-knowd.socket; "
+                   "ldd /usr/bin/kalango-knowd /usr/bin/kalango-mind /usr/bin/kalango-mind-app | grep -c 'not found'; "
+                   "kalango-knowd --version; echo commit $(cat /usr/share/doc/kalango/mind/COMMIT); grep -E '^(Exec|Icon|StartupWMClass)=' /usr/share/applications/os.kalango.Mind.desktop")
+    good &= check("FALTA" not in out and "../kalango-knowd.socket" in out and "\n0\n" in f"\n{out}\n" and "kalango-knowd 0." in out
+                  and "Exec=kalango-mind-app" in out and "StartupWMClass=os.kalango.Mind" in out,
+                  "Mind: os três programas (sem biblioteca faltando), as unidades com o soquete ligado, os limites, o atalho e o ícone", out)
+    # ---- the service, on demand
+    up, pid = mind_up(c, user)
+    good &= up
+    # (outside the agents' slice, which it refuses as callers; with the limits of the unit and of the plan, in the kernel too)
+    out, _ = c.run(f"{sysd} systemctl --user show kalango-knowd.service -p ControlGroup -p MemoryHigh -p MemoryMax -p CPUWeight -p IOWeight "
+                   f"-p Nice -p OOMScoreAdjust -p ManagedOOMMemoryPressure; cat /proc/{pid or 0}/oom_score_adj; "
+                   f"cg=$({sysd} systemctl --user show kalango-knowd.service -p ControlGroup --value); cat /sys/fs/cgroup$cg/memory.max /sys/fs/cgroup$cg/cpu.weight 2>&1")
+    want = ["/app.slice/kalango-knowd.service", "MemoryHigh=268435456", "MemoryMax=536870912", "CPUWeight=20", "IOWeight=20", "Nice=10",
+            "OOMScoreAdjust=500", "ManagedOOMMemoryPressure=kill"]
+    lines = out.splitlines()
+    good &= check(all(w in out for w in want) and "kalango-agentes" not in out and "500" in lines[-3:-2] and lines[-2:] == ["536870912", "20"],
+                  "Mind: o serviço roda fora da fatia dos agentes, com os limites do plano (memória, CPU, disco, OOM) valendo no cgroup", out)
+    ctl, _ = c.run(f"cat /sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/cgroup.controllers")
+    print("      controladores do cgroup que o gerenciador da pessoa recebe: " + ctl.strip())
+    rss, _ = c.run(f"ps -o rss= -p {pid or 0}")
+    kb = int(rss.strip()) if rss.strip().isdigit() else -1
+    print(f"      RAM do serviço (RSS) depois de responder: {kb / 1024:.1f} MB")
+    good &= check(0 < kb < 40 * 1024, "Mind: o serviço em repouso usa menos de 40 MB (o alvo do plano)", rss)
+    # ---- the person remembers something: it waits, pending, with a one-time code that only the person's session reads
+    out, code = c.run(f"{me} kalango-mind --json remember 'A reuniao de teste e as 10h' --about 'Reuniao de teste' 2>&1")
+    rev = re.search(r'"revisao":\s*"([^"]+)"', out)
+    token = f"{rt}/kalango/mind-confirm/{rev.group(1)}.token" if rev else f"{rt}/kalango/mind-confirm/nenhum.token"
+    good &= check(code == 0 and rev is not None and '"confirmado": false' in out, "Mind: lembrar cria um item pendente com um código de confirmação", out)
+    secret, code = c.run(f"stat -c '%a %U' {rt}/kalango/mind-confirm {token}; cat {token}")
+    lines = secret.splitlines()
+    good &= check(code == 0 and lines[:2] == [f"700 {user}", f"600 {user}"] and len(lines) == 3 and len(lines[2]) >= 32,
+                  "Mind: o código fica em %t/kalango/mind-confirm (pasta 700, arquivo 600) e a sessão da pessoa o lê", secret)
+    code_text = lines[2] if len(lines) == 3 else "\x00"
+    # ---- what an agent tries (each one must fail, and the code must never come back in what it gets)
+    time.sleep(16)  # (the eBPF guard learns new protected folders in the person's home every 15 s: the database folder is new)
+    lsm, _ = c.run("cat /sys/kernel/security/lsm")
+    agent = lambda cmd: c.run(f"{sysd} systemd-run --user --slice=kalango-agentes.slice --wait --pipe --quiet {cmd} 2>&1", 90)
+    denied = lambda o: "not permitted" in o or "negad" in o.lower() or "Operation" in o or "recus" in o.lower() or "refus" in o.lower()
+    if "bpf" in lsm.split(","):
+        out, code = agent(f"cat {token}")
+        good &= check(code != 0 and denied(out) and code_text not in out, "Mind: um processo de agente (fatia dos agentes) NÃO lê o código de confirmação (eBPF)", out)
+        out, code = agent("kalango-mind --json status")
+        good &= check(code != 0 and '"via": "kalango-knowd"' not in out, "Mind: um processo de agente NÃO fala com o serviço nem abre o banco por fora dele", out)
+        out, code = agent(f"sh -c 'kalango-mind --json confirmar {rev.group(1) if rev else 'nenhum'} < {token}'")
+        good &= check(code != 0 and '"confirmado": true' not in out, "Mind: um processo de agente NÃO confirma o item", out)
+        db = f"/home/{user}/.local/share/kalango/mind"
+        out1, code1 = agent(f"sh -c 'echo texto-forjado >> {db}/mind.db'")
+        out2, code2 = agent(f"sh -c 'echo texto-forjado > {db}/forjado.db'")
+        there, _ = c.run(f"grep -rl texto-forjado {db}; ls -l {db}")
+        good &= check(code1 != 0 and code2 != 0 and denied(out1 + out2) and f"{db}/" not in there,
+                      "Mind: um processo de agente NÃO escreve no banco nem grava arquivo com conteúdo na pasta dele (eBPF)", out1 + "\n" + out2 + "\n" + there)
+        # (what the guard does not see: it checks the opening of a file, so changing names and sizes in the folder goes past it)
+        c.run(f"echo sonda > {db}/sonda")
+        for what, cmd, gone in (("apagar", f"rm -f {db}/sonda", f"test -e {db}/sonda"),
+                                ("encurtar", f"truncate -s 0 {db}/sonda", f"test -s {db}/sonda"),
+                                ("renomear", f"mv {db}/sonda {db}/sonda2", f"test -e {db}/sonda")):
+            out, code = agent(cmd)
+            _, still = c.run(gone)
+            print(f"      pela fatia dos agentes, {what} um arquivo da pasta do Mind: " + ("negado" if code != 0 and still == 0 else "PASSOU (a guarda só vê a abertura de arquivos)"))
+            c.run(f"rm -f {db}/sonda {db}/sonda2; echo sonda > {db}/sonda")
+        c.run(f"rm -f {db}/sonda {db}/forjado.db")
+    else:
+        print("      (o kernel desta VM não tem o LSM bpf ativo: as tentativas pela fatia dos agentes não foram conferidas)")
+    # (and through kalangod, as the agents reach the system — even with the person approving each call)
+    send_helper(c)
+    out, code = c.run(f"{CALL_KALANGOD} arquivos.ler '{{\"caminho\": \"{token}\"}}' 2>&1", 90)
+    good &= check(code != 0 and code_text not in out, "Mind: a ferramenta de arquivos do kalangod NÃO lê o código, mesmo aprovada", out)
+    out, code = c.run(f"{CALL_KALANGOD} tarefas.executar '{{\"programa\": \"/usr/bin/cat\", \"argumentos\": [\"{token}\"]}}' 2>&1", 120)
+    good &= check(code_text not in out, "Mind: um comando de agente pelo kalangod NÃO lê o código, mesmo aprovado (Landlock e eBPF)", out)
+    out, code = c.run(f"{CALL_KALANGOD} tarefas.executar '{{\"programa\": \"/usr/bin/kalango-mind\", \"argumentos\": [\"--json\", \"stats\"]}}' 2>&1", 120)
+    good &= check('"confirmed"' not in out, "Mind: um comando de agente pelo kalangod NÃO alcança o serviço nem o banco", out)
+    out, _ = c.run(f"{me} kalango-mind --json stats")
+    good &= check('"confirmed": 0' in out and '"reviews_pending": 1' in out, "Mind: depois de tudo isso, nada foi confirmado (o item segue pendente)", out)
+    # ---- the person confirms, with the code read by the session
+    out, code = c.run(f"{me} kalango-mind --json confirmar {rev.group(1) if rev else 'nenhum'} < {token} 2>&1")
+    stats, _ = c.run(f"{me} kalango-mind --json stats; ls {rt}/kalango/mind-confirm/")
+    good &= check(code == 0 and '"confirmado": true' in out and '"confirmed": 1' in stats and ".token" not in stats,
+                  "Mind: a pessoa confirma com o código; o item fica confirmado e o código some", out + "\n" + stats)
+    # ---- the app, in the person's session, from its launcher entry
+    out, _ = c.run(f"export {me}; w=$(ls $XDG_RUNTIME_DIR | grep -m1 '^wayland-[0-9]*$'); "
+                   "(cd / && WAYLAND_DISPLAY=$w gio launch /usr/share/applications/os.kalango.Mind.desktop >/tmp/mind-app.log 2>&1 &); sleep 15; "
+                   "pgrep -u $(id -u) -x kalango-mind-ap >/dev/null && echo ABERTO; "
+                   f"NIRI_SOCKET=$(ls {rt}/niri.*.sock | head -1) niri msg windows | grep -i -A1 'os.kalango.Mind'; tail -3 /tmp/mind-app.log", 60)
+    good &= check("ABERTO" in out and "os.kalango.Mind" in out, "Mind: o app abre pelo atalho, na sessão da pessoa, e fica de pé", out)
+    try:
+        print("      a tela da VM com o app: " + screenshot(vm_dir, "mind-app"))
+    except OSError as e:
+        print(f"      (sem a foto da tela: o monitor do QEMU em {vm_dir} não respondeu: {e})")
+    c.run("pkill -u $(id -u) -x kalango-mind-ap")
+    # (what the app opens through the portal: its log in the system's Editor, a folder in Arquivos — never another system's app)
+    out, _ = c.run("LC_ALL=C XDG_CURRENT_DESKTOP=KalangoOS gio mime text/x-log | head -1; LC_ALL=C XDG_CURRENT_DESKTOP=KalangoOS gio mime inode/directory | head -1")
+    good &= check("os.kalango.Editor.desktop" in out and "os.kalango.Arquivos.desktop" in out,
+                  "Mind: um registro abre no Editor e uma pasta no Arquivos (kalangoos-mimeapps.list)", out)
+    return good
+
+
 def main():
     sock, mode = sys.argv[1], sys.argv[2]
     c = Console(sock)
@@ -262,6 +418,8 @@ def main():
         good &= check("ethernet:connected" in net, "a rede com fio conecta sozinha", net)
         good &= dns_works(c, "ao vivo")
         good &= system_modes(c)
+        # (Kalango Mind in the live session too: the socket and the service answering)
+        good &= mind_up(c, "kalango")[0]
     elif mode == "instalar":
         plan = sys.argv[3]
         password = sys.argv[4]
@@ -351,6 +509,7 @@ def main():
         good &= system_modes(c)
         good &= optional_apps(c, user)
         good &= agents_guard(c, user)
+        good &= mind(c, user, os.path.dirname(os.path.abspath(sock)))
         good &= embedded_models(c, user)
         top, _ = c.run("stat -c '%U:%G %a' /")
         good &= check(top.strip() == "root:root 755", "a raiz / é do root, com 755", top)
