@@ -418,7 +418,9 @@ fn after_something_was_read_what_the_agent_writes_with_its_own_words_is_asked_to
     let mut p: Value = serde_json::from_str(&std::fs::read_to_string(&perms).unwrap()).unwrap();
     p["ferramentas"]["arquivos.escrever"] = Value::from("livre");
     std::fs::write(&perms, p.to_string()).unwrap();
-    let ev = env.converse("Leia o arquivo ~/Documentos/recado.txt e salve um resumo dele em ~/resumo.txt.", "nao");
+    // (inside the agents' folders: a file directly in the home folder is asked by kalangod on the system's approval
+    // screen, with the exact content, and not by the conversation too)
+    let ev = env.converse("Leia o arquivo ~/Documentos/recado.txt e salve um resumo dele em ~/Documentos/resumo.txt.", "nao");
     assert!(of_type(&ev, "erro").is_empty(), "{ev:?}");
     let read = of_type(&ev, "ferramenta").iter().any(|c| c["nome"] == "arquivos.ler");
     let asked: Vec<&Value> = of_type(&ev, "pedido").into_iter().filter(|p| p["nome"] == "arquivos.escrever").collect();

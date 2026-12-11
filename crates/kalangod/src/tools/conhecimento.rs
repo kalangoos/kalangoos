@@ -514,7 +514,7 @@ fn propose(c: &Ctx, args: &Value) -> Result<Out, String> {
 }
 
 /// A proposal's id in the answer, at most (characters): the Mind's are short (`asr-…`, `prop-…`).
-const ID_MAX: usize = 80;
+const PROPOSAL_ID_MAX: usize = 80;
 
 /// What the agent gets back from a proposal, out of the service's answer: where it went (nothing an agent proposes is
 /// ever confirmed by it) and its id, bounded like every other field the service gives.
@@ -532,8 +532,8 @@ pub fn proposal_answer(v: &Value) -> (Value, &'static str) {
         ("na_fila", tr("proposed: it waits in Kalango Mind's review queue until the person confirms it"))
     };
     let externo = v["taint"].as_array().is_some_and(|t| !t.is_empty());
-    let id: String = v["id"].as_str().unwrap_or("").chars().take(ID_MAX + 1).collect();
-    (json!({"estado": state, "confirmado_por_voce": false, "externo": externo, "id": plain(&id, ID_MAX)}), summary)
+    let id: String = v["id"].as_str().unwrap_or("").chars().take(PROPOSAL_ID_MAX + 1).collect();
+    (json!({"estado": state, "confirmado_por_voce": false, "externo": externo, "id": plain(&id, PROPOSAL_ID_MAX)}), summary)
 }
 
 #[cfg(test)]
