@@ -449,7 +449,9 @@ jobs:
         run: |
           set -euo pipefail
           (cd apps/kalango-mind && cargo build --release --locked -p know-daemon -p know-cli -p know-app)
-          # (the crates and their licences, for the image's DEPENDENCIAS.txt: listed here, where they are downloaded)
+          # (the crates and their licences, for the image's DEPENDENCIAS.txt: listed here, where they are downloaded — the
+          # whole workspace's, which cargo metadata reads, not only the three binaries' that the build fetched)
+          (cd apps/kalango-mind && cargo fetch --locked --target x86_64-unknown-linux-gnu)
           imagem/lista-crates.sh apps/kalango-mind > apps/kalango-mind/target/release/DEPENDENCIAS.txt
           imagem/manifesto-pecas.sh gravar mind apps/kalango-mind/target/release/kalango-knowd \
             apps/kalango-mind/target/release/kalango-mind apps/kalango-mind/target/release/kalango-mind-app \
