@@ -90,6 +90,8 @@ mod configuracoes_privacidade;
 mod descrever;
 mod emoji;
 mod osd;
+#[cfg(test)]
+mod ouro_teste;
 mod osk;
 mod alertas;
 mod bluez_agent;
@@ -104,6 +106,7 @@ mod fluxo_internet;
 mod internet_modelo;
 mod tunel_agora;
 mod access_dialog;
+mod app_chooser;
 mod shutdown_screen;
 mod syntax;
 mod system_sounds;

@@ -327,11 +327,33 @@ pub fn fonte_display() -> &'static str {
     if e_claro() { "Ubuntu" } else { "URW Gothic" }
 }
 
+/// The dark sheet's token definitions for the light theme, where two tokens share a dark value: each of those gets
+/// its own light value by name (`k_mensagem` and `k_surface2` are both #22232B in the dark, white and #F7F7FA in the
+/// light), so a colour named by its token (`@k_surface2`) is that token's in the light theme too. The value-for-value
+/// swap cannot tell them apart: it gives a hex (#22232B) the first token's light value, as before.
+fn tokens_proprios(escuro: &str, claro: &str) -> String {
+    let claros = tokens(claro);
+    let mut vistos: HashMap<String, &str> = HashMap::new();
+    escuro
+        .lines()
+        .map(|l| {
+            let Some((nome, cor)) = tokens(l).into_iter().next() else { return l.to_string() };
+            let primeiro = *vistos.entry(cor.clone()).or_insert(nome);
+            match claros.iter().find(|(n, _)| *n == nome) {
+                Some((_, luz)) if primeiro != nome => format!("@define-color {nome} {luz};"),
+                _ => l.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The whole style sheet for this theme.
 pub fn css(t: &Tema, claro_agora: bool) -> String {
     let m = mapa(t, claro_agora);
     let estilo = if claro_agora { paineis_opacos(ESTILO) } else { ESTILO.to_string() };
-    let mut s = trocar_cores(&format!("{ESCURO}\n{estilo}"), &m);
+    let base = if claro_agora { tokens_proprios(ESCURO, CLARO) } else { ESCURO.to_string() };
+    let mut s = trocar_cores(&format!("{base}\n{estilo}"), &m);
     if claro_agora {
         s = fontes_claras(&s);
     }
@@ -616,6 +638,21 @@ mod fluxos_cores {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two tokens with one dark value (k_mensagem and k_surface2, #22232B): named, each is its own in the light theme
+    /// (the Mind card's review button, design "Memória · com o Kalango Mind · claro", is k_surface2's #F7F7FA); the hex
+    /// keeps the first one's light value, and the dark theme is as it was.
+    #[test]
+    fn a_token_named_is_its_own_in_the_light_theme() {
+        let t = Tema::default();
+        let light = css(&t, true);
+        assert!(light.contains("@define-color k_surface2 #F7F7FA;"), "k_surface2 in the light theme");
+        assert!(light.contains("@define-color k_mensagem #FFFFFF;"));
+        assert!(!light.contains("#22232B") && !light.contains("#22232b"));
+        let dark = css(&t, false);
+        assert!(dark.contains("@define-color k_surface2 #22232B;") && dark.contains("@define-color k_mensagem #22232B;"));
+        assert_eq!(mapa(&t, true).get("#22232B").map(String::as_str), Some("#FFFFFF"));
+    }
 
     #[test]
     fn the_light_theme_swaps_the_dark_tokens_for_the_light_ones() {

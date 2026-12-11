@@ -990,6 +990,14 @@ button.memoria-filtro:checked { background: @k_accent; border-color: @k_accent; 
 .memoria-info { padding: 12px 13px; }
 .memoria-info-valor { font-size: 12px; font-weight: 600; color: @k_text; }
 .memoria-chave { min-height: 48px; }
+/* design "Memória (o que o sistema sabe de você) · com o Kalango Mind": the Kalango Mind card after "Sessão" — 14 px in,
+   the icon (18 px) and name, the count on the right, what lives where, then "Abrir o Kalango Mind" and the review queue */
+.central-cartao.memoria-mind { padding: 14px; }
+.memoria-mind-nome { font-size: 13px; font-weight: 600; color: #E2E2E6; }
+.memoria-mind-selo { font-size: 11px; line-height: 13px; font-weight: 500; color: #B9BAC4; background: #24252D; border: 1px solid #26272F; border-radius: 4px; padding: 2px 6px; }
+.memoria-mind-texto { font-size: 12px; color: #B9BAC4; }
+button.wifi-botao.memoria-mind-fila { background: @k_surface2; }
+button.wifi-botao.memoria-mind-fila:hover { background: @k_raised; }
 
 /* ---- central de agentes · rotinas (quadro 55935) ---- */
 .rotinas-nova { background: @k_accent; color: @k_accent_fg; border: none; box-shadow: none; border-radius: 4px; padding: 6px 14px; min-height: 0; font-size: 13px; font-weight: 600; }
@@ -2147,6 +2155,23 @@ window.wifi-fundo.autenticacao.aberto { background: alpha(#0B0C10, 0.62); }
 button.permissao-negar { background: none; border: none; box-shadow: none; border-radius: 4px; padding: 0 16px; min-height: 32px; font-size: 12px; font-weight: 600; color: @k_muted; outline: 1.5px solid transparent; outline-offset: 2px; }
 button.permissao-negar:hover { background: alpha(@k_realce, 0.05); color: @k_text; }
 button.permissao-negar:focus-visible { outline-color: @k_accent; }
+/* design "Abrir com · portal do sistema (AppChooser)": the card is .wifi-cartao, 440 px; who asked (12 px, muted), the
+   title (16 px bold), what the file is; app rows of 44 px with the icon at 10 px and the text 12 px after it, the chosen
+   one in the accent at 14 %; "Procurar…" 40 px; the checkbox's box 18 px with the text 8 px after it */
+.abrir-com-pedido { font-size: 12px; color: #8E8F99; }
+.abrir-com-titulo { font-size: 16px; font-weight: 700; color: #E2E2E6; line-height: 19px; }
+.abrir-com-sub { font-size: 12px; color: #8E8F99; }
+button.abrir-com-app, button.abrir-com-procurar { all: unset; border-radius: 4px; padding: 0 10px; min-height: 44px; outline: 1.5px solid transparent; outline-offset: -1.5px; transition: background 120ms ease-out; }
+button.abrir-com-procurar { min-height: 40px; }
+button.abrir-com-app:hover, button.abrir-com-procurar:hover { background: alpha(#FFFFFF, 0.035); }
+button.abrir-com-app:checked { background: alpha(@k_accent, 0.14); }
+button.abrir-com-app:focus-visible, button.abrir-com-procurar:focus-visible { outline-color: @k_accent; }
+.abrir-com-nome { font-size: 13px; color: #E2E2E6; }
+.abrir-com-nota { font-size: 12px; color: #8E8F99; }
+checkbutton.abrir-com-lembrar { padding: 4px 6px 4px 4px; border-spacing: 0; font-size: 13px; color: #E2E2E6; border-radius: 4px; outline: 1.5px solid transparent; }
+checkbutton.abrir-com-lembrar:focus-visible { outline-color: @k_accent; }
+checkbutton.abrir-com-lembrar check { min-width: 16px; min-height: 16px; margin: 0 8px 0 0; padding: 0; border-radius: 4px; border: 1px solid #26272F; background: #24252D; box-shadow: none; -gtk-icon-source: none; color: #1C1D24; -gtk-icon-size: 12px; }
+checkbutton.abrir-com-lembrar check:checked { background: @k_accent; border-color: @k_accent; -gtk-icon-source: -gtk-icontheme("object-select-symbolic"); }
 
 /* Desligando: a tela escura com o símbolo e o que está sendo encerrado */
 window.desligando-fundo { background: @k_scrim; }

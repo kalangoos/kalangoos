@@ -1,8 +1,9 @@
 //! KalangoOS's portal backend (org.freedesktop.impl.portal.desktop.kalango): the FileChooser that every app's
 //! "Abrir" and "Salvar" goes through (designs "Abrir arquivo" and "Salvar como", the chooser in arquivos_seletor.rs),
 //! Access, the permission request of the Camera, Device and Location portals (design "Permissão de app",
-//! access_dialog.rs), and ScreenCast, the system's choice of what an app sees (design "Compartilhar tela",
-//! screen_share.rs).
+//! access_dialog.rs), ScreenCast, the system's choice of what an app sees (design "Compartilhar tela",
+//! screen_share.rs), and AppChooser, the "Abrir com" an app's file goes through when its type has more than one app
+//! (design "Abrir com · portal do sistema (AppChooser)", app_chooser.rs).
 //! xdg-desktop-portal picks it for the KalangoOS desktop (kalangoos-portals.conf); the other portals stay with the
 //! GTK backend. Apps reach it as the session sets them to (GDK_DEBUG=portals for GTK 4, GTK_USE_PORTAL=1 for GTK 3).
 
@@ -97,6 +98,17 @@ const XML: &str = r#"<node>
       <arg type="s" name="subtitle" direction="in"/><arg type="s" name="body" direction="in"/>
       <arg type="a{sv}" name="options" direction="in"/>
       <arg type="u" name="response" direction="out"/><arg type="a{sv}" name="results" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.freedesktop.impl.portal.AppChooser">
+    <method name="ChooseApplication">
+      <arg type="o" name="handle" direction="in"/><arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/><arg type="as" name="choices" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/><arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="UpdateChoices">
+      <arg type="o" name="handle" direction="in"/><arg type="as" name="choices" direction="in"/>
     </method>
   </interface>
 </node>"#;
@@ -305,6 +317,88 @@ fn access(params: &glib::Variant, inv: gio::DBusMethodInvocation, c: &gio::DBusC
     });
 }
 
+/// The asking app's icon: its desktop file's (without an id, the app of the window in focus, as `app_name`).
+fn app_icon(app_id: &str) -> Option<gio::Icon> {
+    let id = if app_id.is_empty() {
+        let s = crate::shell_atual()?;
+        let j = s.estado.janelas.borrow().values().find(|j| j.focada).cloned()?;
+        j.app_id
+    } else {
+        app_id.to_string()
+    };
+    gio::DesktopAppInfo::new(&format!("{id}.desktop")).and_then(|a| a.icon())
+}
+
+/// A token for the app that opens the file (xdg-activation), so its window may take the focus when it shows.
+fn activation_token(id: &str) -> Option<String> {
+    let info = gio::DesktopAppInfo::new(&format!("{id}.desktop"))?;
+    let ctx = gtk::gdk::Display::default()?.app_launch_context();
+    ctx.startup_notify_id(Some(&info), &[]).map(|t| t.to_string()).filter(|t| !t.is_empty())
+}
+
+/// AppChooser: which app opens a file (OpenURI asks when the type has more than one), in the system's "Abrir com"
+/// (app_chooser.rs). The answer is the app's desktop id; "Lembrar" is written before the answer goes, so the
+/// frontend's own count (it adds one to the same app) finds it there.
+fn choose_application(params: &glib::Variant, inv: gio::DBusMethodInvocation, c: &gio::DBusConnection) {
+    use crate::app_chooser::{self, Answer, Request};
+    let handle: String = params.child_value(0).get::<glib::variant::ObjectPath>().map(|p| p.as_str().to_string()).unwrap_or_default();
+    let app_id: String = params.child_value(1).get().unwrap_or_default();
+    let choices: Vec<String> = params.child_value(3).get().unwrap_or_default();
+    let opts = glib::VariantDict::new(Some(&params.child_value(4)));
+    let get_s = |k: &str| opts.lookup_value(k, None).and_then(|v| v.get::<String>()).filter(|s| !s.is_empty());
+    let uri = get_s("uri");
+    let file_name = get_s("filename")
+        .or_else(|| uri.as_deref().and_then(|u| gio::File::for_uri(u).basename()).map(|b| b.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let content_type = get_s("content_type").unwrap_or_default();
+    let req = Request {
+        app_id: app_id.clone(),
+        app: app_name(&app_id),
+        app_icon: app_icon(&app_id),
+        choices,
+        last_choice: get_s("last_choice"),
+        content_type: content_type.clone(),
+        file_name,
+        uri,
+    };
+    if debug() {
+        eprintln!("debug portal: ChooseApplication de «{}» ({content_type}, {} escolhas)", req.app, req.choices.len());
+    }
+    let reg = std::rc::Rc::new(RefCell::new(request_object(c, &handle, app_chooser::withdraw)));
+    let (c2, reg2) = (c.clone(), reg.clone());
+    app_chooser::ask(&handle, req, move |answer| {
+        if let Some(r) = reg2.borrow_mut().take() {
+            let _ = c2.unregister_object(r);
+        }
+        match answer {
+            Answer::Open { id, remember } => {
+                let d = glib::VariantDict::new(None);
+                d.insert_value("choice", &id.to_variant());
+                if let Some(t) = activation_token(&id) {
+                    d.insert_value("activation_token", &t.to_variant());
+                }
+                if remember {
+                    app_chooser::remember(&c2, &app_id, &content_type, &id, move || reply(inv, 0, d));
+                } else {
+                    reply(inv, 0, d);
+                }
+            }
+            Answer::Cancel => reply(inv, 1, glib::VariantDict::new(None)),
+        }
+    });
+}
+
+/// UpdateChoices: the frontend's list of apps changed while the chooser is open.
+fn update_choices(params: &glib::Variant, inv: gio::DBusMethodInvocation) {
+    let handle: String = params.child_value(0).get::<glib::variant::ObjectPath>().map(|p| p.as_str().to_string()).unwrap_or_default();
+    let choices: Vec<String> = params.child_value(1).get().unwrap_or_default();
+    if debug() {
+        eprintln!("debug portal: UpdateChoices ({} escolhas)", choices.len());
+    }
+    crate::app_chooser::update(&handle, &choices);
+    inv.return_value(None);
+}
+
 /// ScreenCast: the app's session, what it accepts, and the system's chooser at Start.
 fn screencast(method: &str, params: &glib::Variant, inv: gio::DBusMethodInvocation, c: &gio::DBusConnection) {
     use crate::screen_share;
@@ -477,24 +571,30 @@ pub fn start() {
     activation_environment(&c);
     let info = gio::DBusNodeInfo::for_xml(XML).expect("portal XML");
     for nome in ["org.freedesktop.impl.portal.FileChooser", "org.freedesktop.impl.portal.Access", "org.freedesktop.impl.portal.ScreenCast",
-        "org.freedesktop.impl.portal.Settings", "org.freedesktop.impl.portal.Print"] {
+        "org.freedesktop.impl.portal.Settings", "org.freedesktop.impl.portal.Print", "org.freedesktop.impl.portal.AppChooser"] {
         let iface = info.lookup_interface(nome).expect("portal interface");
         let c2 = c.clone();
-        let r = c.register_object(PATH, &iface).method_call(move |_, _, _, _, method, params, inv| match method {
-            "OpenFile" | "SaveFile" | "SaveFiles" => choose(method, &params, inv, &c2),
-            "AccessDialog" => access(&params, inv, &c2),
-            "CreateSession" | "SelectSources" | "Start" => screencast(method, &params, inv, &c2),
-            "ReadAll" | "Read" => settings(method, &params, inv),
-            "PreparePrint" => prepare_print(&params, inv),
-            "Print" => print(&params, inv, &c2),
-            _ => inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
-        }).property(|_, _, _, iface, prop| match (iface, prop) {
-            // a monitor or a window (no region: niri records outputs and windows); the cursor hidden or in the picture
-            (_, "AvailableSourceTypes") => 3u32.to_variant(),
-            (_, "AvailableCursorModes") => 3u32.to_variant(),
-            ("org.freedesktop.impl.portal.ScreenCast", "version") => 5u32.to_variant(),
-            _ => 1u32.to_variant(),
-        }).build();
+        let r = c
+            .register_object(PATH, &iface)
+            .method_call(move |_, _, _, _, method, params, inv| match method {
+                "OpenFile" | "SaveFile" | "SaveFiles" => choose(method, &params, inv, &c2),
+                "AccessDialog" => access(&params, inv, &c2),
+                "CreateSession" | "SelectSources" | "Start" => screencast(method, &params, inv, &c2),
+                "ReadAll" | "Read" => settings(method, &params, inv),
+                "PreparePrint" => prepare_print(&params, inv),
+                "Print" => print(&params, inv, &c2),
+                "ChooseApplication" => choose_application(&params, inv, &c2),
+                "UpdateChoices" => update_choices(&params, inv),
+                _ => inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
+            })
+            .property(|_, _, _, iface, prop| match (iface, prop) {
+                // a monitor or a window (no region: niri records outputs and windows); the cursor hidden or in the picture
+                (_, "AvailableSourceTypes") => 3u32.to_variant(),
+                (_, "AvailableCursorModes") => 3u32.to_variant(),
+                ("org.freedesktop.impl.portal.ScreenCast", "version") => 5u32.to_variant(),
+                _ => 1u32.to_variant(),
+            })
+            .build();
         if let Err(e) = r {
             eprintln!("kalango-shell: portal: {e}");
             return;

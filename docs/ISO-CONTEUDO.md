@@ -426,8 +426,10 @@ sem perguntar quando há um único app candidato para o tipo, ou depois de a pes
 (`open-uri.c` do xdg-desktop-portal 1.21); sem candidatos, ele perguntava sempre, com o diálogo do GTK, e o "Abrir com"
 dos apps ficava sem lista. Agora o `desktop-file-utils` vai na imagem (o gatilho dele refaz o índice a cada app
 instalado depois) e um passo da montagem o refaz depois da camada do KalangoOS. Uma pasta vai sempre para o app padrão
-(`inode/directory`, o Arquivos). Um tipo com mais de um app candidato (um texto, com outro editor instalado) volta a
-perguntar com o diálogo do GTK, até o KalangoOS ter o próprio (`AppChooser` no portal do shell, com desenho).
+(`inode/directory`, o Arquivos). Um tipo com mais de um app candidato (um texto, com outro editor instalado) pergunta
+com o "Abrir com" do KalangoOS (`AppChooser` no portal do shell, `app_chooser.rs`, desenho "Abrir com · portal do
+sistema"): o último app usado já marcado, ↑ ↓ e Enter, e "Lembrar para arquivos .md" grava o padrão do tipo no
+`mimeapps.list` e avisa o portal (tabela `desktop-used-apps`), que para de perguntar.
 
 ### 6.2 O que a VM provou (2026-12-11)
 
@@ -481,8 +483,8 @@ esteira as guarda quando a rodada falha.
   registro de exemplo.
 - Ao subir, o primeiro pedido de `Settings` ao portal chega antes de o shell oferecer o backend dele, e fica um aviso no
   diário do portal (o teste o conta no registro).
-- O portal pergunta com o diálogo do GTK quando um tipo de arquivo tem mais de um app (seção 6.1): o KalangoOS ainda não
-  tem o próprio `AppChooser` no portal do shell, e ele precisa de desenho antes.
+- O portal perguntava com o diálogo do GTK quando um tipo de arquivo tinha mais de um app (seção 6.1); desde então o
+  shell tem o próprio `AppChooser` (o "Abrir com" do KalangoOS), declarado no `kalango.portal` e no `kalangoos-portals.conf`.
 - O novo ambiente da sessão vale para todos os apps (o portal, e com ele o seletor e a captura de tela do KalangoOS): na VM
   só o Mind foi exercitado; do Remote e do Audio ela confere a presença e as bibliotecas.
 - O botão "Abrir o Kalango Mind" em Configurações › Agentes › Memória (seção 5.4 do `TELAS.md` do Mind) precisa do

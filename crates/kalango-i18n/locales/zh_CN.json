@@ -6406,5 +6406,16 @@
  "Mark this moment": "标记此刻",
  "Open Kalango Cast": "打开Kalango Cast",
  "Resume in Kalango Cast": "在Kalango Cast中继续",
- "Save the replay": "保存回放"
+ "Save the replay": "保存回放",
+ "the last one you used": "上次使用的",
+ "Remember for .{ext} files": "记住用于 .{ext} 文件",
+ "Remember for this kind of file": "记住用于此类文件",
+ "{app} wants to open a file": "{app} 想要打开一个文件",
+ "this file": "此文件",
+ "The facts with a source, the hypotheses and what you confirmed live in Kalango Mind. Only the memory's controls are here.": "有来源的事实、假设和你确认过的内容都在 Kalango Mind 里。这里只有记忆的控制项。",
+ "Open Kalango Mind": "打开 Kalango Mind",
+ "Kalango Mind is not installed. It keeps what your agents learn, with the source of each fact, and the hypotheses waiting for you.": "Kalango Mind 尚未安装。它保存你的代理学到的内容、每个事实的来源，以及等待你确认的假设。",
+ "Open the App Center": "打开应用中心",
+ "Review queue · {n}": "审核队列 · {n}",
+ "Review queue": "审核队列"
 }

@@ -62,16 +62,16 @@ fn sem_desktop(id: &str) -> String {
     id.trim_end_matches(".desktop").to_string()
 }
 
+/// An app from its desktop entry, with KalangoOS's own icon when it has an equivalent.
+pub fn from_info(info: gio::DesktopAppInfo) -> App {
+    let id = sem_desktop(info.id().as_deref().unwrap_or(""));
+    let icone_kalango = EQUIVALENTES.iter().find(|(_, ids)| ids.contains(&id.as_str())).map(|(k, _)| *k);
+    App { nome: info.display_name().to_string(), id, info, icone_kalango }
+}
+
 pub fn todos() -> Vec<App> {
-    let mut v: Vec<App> = gio::AppInfo::all().into_iter()
-        .filter(|a| a.should_show())
-        .filter_map(|a| a.downcast::<gio::DesktopAppInfo>().ok())
-        .map(|info| {
-            let id = sem_desktop(info.id().as_deref().unwrap_or(""));
-            let icone_kalango = EQUIVALENTES.iter().find(|(_, ids)| ids.contains(&id.as_str())).map(|(k, _)| *k);
-            App { nome: info.display_name().to_string(), id, info, icone_kalango }
-        })
-        .collect();
+    let mut v: Vec<App> =
+        gio::AppInfo::all().into_iter().filter(|a| a.should_show()).filter_map(|a| a.downcast::<gio::DesktopAppInfo>().ok()).map(from_info).collect();
     // the other system's apps that KalangoOS's own replace (GNOME's Calculator, Text Editor, Files, Settings…) are
     // not offered: the grid, the search and the dock show KalangoOS's
     let ids: Vec<String> = v.iter().map(|a| a.id.clone()).collect();
@@ -381,6 +381,37 @@ pub fn launch_info(info: &gio::DesktopAppInfo, files: &[gio::File]) -> Result<()
     info.launch(files, ctx.as_ref()).map_err(|e| e.to_string())
 }
 
+/// The command line that starts an app's program with arguments of its own: its Exec without the field codes
+/// (`%f`, `%U`…), then `args`, each quoted.
+pub fn command_with_args(exec: &str, args: &[&str]) -> Result<String, String> {
+    let argv = gtk::glib::shell_parse_argv(exec).map_err(|e| e.to_string())?;
+    let words: Vec<String> = argv
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .filter(|a| !(a.len() == 2 && a.starts_with('%')))
+        .chain(args.iter().map(|a| a.to_string()))
+        .collect();
+    if words.is_empty() {
+        return Err("no Exec".into());
+    }
+    Ok(words.iter().map(|w| gtk::glib::shell_quote(w).to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "))
+}
+
+/// Starts an app's program from its desktop entry with arguments of its own (a section of the app, for which the
+/// entry has no action), as `launch_info` does.
+pub fn launch_info_with_args(info: &gio::DesktopAppInfo, args: &[&str]) -> Result<(), String> {
+    let exec = info.commandline().ok_or_else(|| "no Exec".to_string())?;
+    let line = command_with_args(&exec.to_string_lossy(), args)?;
+    let app = gio::AppInfo::create_from_commandline(&line, Some(&info.name()), gio::AppInfoCreateFlags::NONE).map_err(|e| e.to_string())?;
+    let ctx = gtk::gdk::Display::default().map(|d| d.app_launch_context());
+    // (as launch_info: what the shell preloaded does not pass on)
+    if let Some(c) = &ctx {
+        c.unsetenv("LD_PRELOAD");
+        c.unsetenv("LD_AUDIT");
+    }
+    app.launch(&[], ctx.as_ref()).map_err(|e| e.to_string())
+}
+
 // ------------------------------------------------------------------ use (for "Sugeridos agora")
 
 fn use_file() -> PathBuf {
@@ -533,6 +564,20 @@ mod dock_recent_tests {
 }
 
 #[cfg(test)]
+mod command_tests {
+    use super::command_with_args;
+
+    #[test]
+    fn a_section_goes_after_the_program_without_field_codes() {
+        // (each word quoted as the shell reads it back)
+        assert_eq!(command_with_args("kalango-mind-app", &["--section", "review"]).unwrap(), "'kalango-mind-app' '--section' 'review'");
+        assert_eq!(command_with_args("\"/opt/a b/app\" %U", &["--x"]).unwrap(), "'/opt/a b/app' '--x'");
+        assert_eq!(command_with_args("env FOO=1 app %f", &[]).unwrap(), "'env' 'FOO=1' 'app'");
+        assert!(command_with_args("", &["--x"]).is_err());
+    }
+}
+
+#[cfg(test)]
 mod tests_substituidos {
     use super::substituido;
 
@@ -592,11 +637,13 @@ mod icon_tests {
             let from = src.find(name).unwrap_or_else(|| panic!("{name}"));
             &src[from..from + src[from..].find("\n}\n").expect("end of the function")]
         };
-        let start = body("pub fn launch_info");
-        let launch = start.find("info.launch(").expect("the launch");
-        for var in ["LD_PRELOAD", "LD_AUDIT"] {
-            let call = start.find(&format!("unsetenv(\"{var}\")")).unwrap_or_else(|| panic!("launch_info must unset {var}"));
-            assert!(call < launch, "{var} is unset before the app is launched");
+        for (name, call_launch) in [("pub fn launch_info(", "info.launch("), ("pub fn launch_info_with_args(", "app.launch(")] {
+            let start = body(name);
+            let launch = start.find(call_launch).expect("the launch");
+            for var in ["LD_PRELOAD", "LD_AUDIT"] {
+                let call = start.find(&format!("unsetenv(\"{var}\")")).unwrap_or_else(|| panic!("{name} must unset {var}"));
+                assert!(call < launch, "{var} is unset before the app is launched ({name})");
+            }
         }
         // every app the shell opens starts there: the creative apps too, once kalangod made their permissions again
         assert!(body("pub fn abrir").contains("launch_info(&app.info, &[])"));

@@ -84,6 +84,8 @@ fn svg_source(name: &str) -> &'static str {
         "sino-n" => include_str!("../assets/ui/sino-n.svg"),
         "sino-mudo-n" => include_str!("../assets/ui/sino-mudo-n.svg"),
         "apps-n" => include_str!("../assets/ui/apps-n.svg"),
+        // the Central de Apps' shop front (design "Abrir com · portal do sistema", icon/store)
+        "loja" => include_str!("../assets/ui/loja.svg"),
         "estrela-n" => include_str!("../assets/ui/estrela-n.svg"),
         "chevron-n" => include_str!("../assets/ui/chevron-n.svg"),
         "bateria-d" => include_str!("../assets/ui/bateria-d.svg"),

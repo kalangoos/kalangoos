@@ -206,6 +206,30 @@ pub fn open(shell: &Rc<Shell>, query: Option<String>) {
     }
 }
 
+/// Opens the store with a search and calls `closed` once its window is hidden again (the "Abrir com" card waits
+/// behind it for an app installed meanwhile).
+pub fn open_until_closed(shell: &Rc<Shell>, query: &str, closed: impl FnOnce() + 'static) {
+    open(shell, Some(query.to_string()));
+    let Some(s) = STORE.with(|s| s.borrow().clone()) else {
+        closed();
+        return;
+    };
+    let closed = RefCell::new(Some(closed));
+    let id: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+    let id2 = id.clone();
+    *id.borrow_mut() = Some(s.window.connect_visible_notify(move |w| {
+        if w.is_visible() {
+            return;
+        }
+        if let Some(h) = id2.borrow_mut().take() {
+            w.disconnect(h);
+        }
+        if let Some(f) = closed.borrow_mut().take() {
+            f();
+        }
+    }));
+}
+
 /// Opens it on a page ("apps", "agentes", "modelos", "atualizacoes").
 pub fn open_page(shell: &Rc<Shell>, page: &str) {
     open(shell, None);
