@@ -256,6 +256,41 @@ pub fn remember(c: &gio::DBusConnection, app_id: &str, content_type: &str, choic
     );
 }
 
+/// How the portal names the system's own programs when they ask it (the shell among them: xdg-desktop-portal finds no
+/// app id in `kalango-shell.service`), the entry their choices are kept under.
+const SYSTEM_ASKER: &str = "";
+
+/// What the portal remembers of the choices for files of `content_type` made in the shell's "Abrir com" (or with
+/// "Lembrar"): `then` gets it, or nothing remembered when the store has no entry or does not answer — and the portal
+/// asks, as before.
+pub fn remembered_choice(content_type: &str, then: impl FnOnce(crate::apps::Remembered) + 'static) {
+    let Ok(c) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return then(Default::default()) };
+    c.call(
+        Some(STORE.0),
+        STORE.1,
+        STORE.2,
+        "Lookup",
+        Some(&(USED_APPS_TABLE, content_type).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        1000,
+        gio::Cancellable::NONE,
+        move |r| {
+            // (no entry yet: the store answers NotFound)
+            then(r.ok().map(|v| remembered_in(&v, |id| gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_some())).unwrap_or_default())
+        },
+    );
+}
+
+/// The store's answer to `Lookup` (`(a{sas}v)`: the entries by asking app, and the type's data with "always-ask") read
+/// for the system's programs.
+pub fn remembered_in(reply: &glib::Variant, installed: impl Fn(&str) -> bool) -> crate::apps::Remembered {
+    let perms = reply.try_child_value(0).and_then(|p| p.get::<HashMap<String, Vec<String>>>()).and_then(|m| m.get(SYSTEM_ASKER).cloned());
+    let data = reply.try_child_value(1).and_then(|d| d.as_variant());
+    let always_ask = data.filter(|d| d.type_() == glib::VariantTy::VARDICT).and_then(|d| glib::VariantDict::new(Some(&d)).lookup::<bool>("always-ask").ok().flatten());
+    crate::apps::Remembered::from_store(perms.as_deref(), always_ask.unwrap_or(false), installed)
+}
+
 // ------------------------------------------------------------------------------------------- the card
 
 /// The card's widgets (built apart from its window: the tests draw it alone).
@@ -982,6 +1017,28 @@ mod tests {
         // the store's call: (s b s s as), no boxed variant inside
         let v = (USED_APPS_TABLE, true, "text/markdown", "", remembered_permission("b", &[])).to_variant();
         assert_eq!(v.type_().as_str(), "(sbssas)");
+    }
+
+    /// What "Lembrar" wrote is what the shell reads back before it opens a file (`apps::launch_file`): the system's
+    /// entry, not another app's, and the type's "always-ask".
+    #[test]
+    fn the_portals_memory_is_read_back_for_the_system() {
+        let reply = |perms: HashMap<String, Vec<String>>, data: glib::Variant| glib::Variant::tuple_from_iter([perms.to_variant(), glib::Variant::from_variant(&data)]);
+        let mut perms = HashMap::new();
+        perms.insert(SYSTEM_ASKER.to_string(), remembered_permission("os.kalango.Editor", &[]));
+        perms.insert("org.example.Other".to_string(), s(&["org.example.Viewer", "9", "3"]));
+        let none = glib::VariantDict::new(None).end();
+        let v = reply(perms.clone(), none.clone());
+        assert_eq!(v.type_().as_str(), "(a{sas}v)");
+        let r = remembered_in(&v, |_| true);
+        assert_eq!((r.app.as_deref(), r.count, r.threshold, r.always_ask), (Some("os.kalango.Editor"), 3, 3, false));
+        let d = glib::VariantDict::new(None);
+        d.insert("always-ask", true);
+        assert!(remembered_in(&reply(perms, d.end()), |_| true).always_ask);
+        // only another app's entry: nothing for the system
+        let mut other = HashMap::new();
+        other.insert("org.example.Other".to_string(), s(&["org.example.Viewer", "9", "3"]));
+        assert_eq!(remembered_in(&reply(other, none), |_| true), crate::apps::Remembered::default());
     }
 
     /// The card against the design's gold, dark then light (`testes/design/abrir-com-appchooser*.png`): each part

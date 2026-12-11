@@ -1188,6 +1188,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_screen_asks_no_portal_it_cannot_use() {
+        // nobody may inspect this screen (PR_SET_DUMPABLE=0) and the portal refuses every request of a process it cannot
+        // inspect: GTK's own reads at the start (settings, a monitor) were refused at every login. The unit turns them off,
+        let unit = include_str!("../dist/kalango-aprovacao.service");
+        assert!(unit.lines().any(|l| l == "Environment=GDK_DEBUG=no-portals"), "{unit}");
+        let code = include_str!("main.rs");
+        assert!(code.contains("libc::PR_SET_DUMPABLE, 0"));
+        // and nothing here needs one: the theme comes from the shell's file, and no dialog of GTK's that asks a portal
+        // (the names put together here, so that this test does not find itself)
+        assert!(code.contains("kalango/tema.json"));
+        for asks in [["File", "Dialog"], ["File", "Launcher"], ["Uri", "Launcher"], ["File", "Chooser"], ["show", "_uri"]].map(|p| p.concat()) {
+            assert!(!code.contains(&asks), "{asks} would go to a portal that refuses this screen");
+        }
+    }
+
+    #[test]
     fn a_folder_summary_reads_as_on_the_card() {
         assert_eq!(human_size(18_874_368), "18 MB");
         assert_eq!(human_size(1_503_238_553), "1.4 GB");

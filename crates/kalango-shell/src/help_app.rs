@@ -464,10 +464,11 @@ impl HelpApp {
             }
         });
         if let Some(url) = community {
-            let w = Rc::downgrade(self);
             comm_b.connect_clicked(move |_| {
-                if let Some(a) = w.upgrade() {
-                    gtk::UriLauncher::new(&url).launch(Some(&a.window), gio::Cancellable::NONE, |_| {});
+                // (the browser in a scope of its own, as every app the shell opens)
+                let ctx = gdk::Display::default().map(|d| d.app_launch_context());
+                if let Err(e) = crate::apps::open_uri(&url, ctx.as_ref().map(|c| c.upcast_ref())) {
+                    eprintln!("kalango-shell: ajuda: {url}: {e}");
                 }
             });
         }

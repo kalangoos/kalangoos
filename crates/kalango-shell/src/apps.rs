@@ -328,13 +328,18 @@ pub fn launch_with(info: &gio::AppInfo, files: &[gio::File], ctx: Option<&gio::A
         crate::criativos::open_creative(&id, files.to_vec());
         return Ok(());
     }
-    info.launch(files, ctx).map_err(|e| e.to_string())
+    scoped(ctx, |c| info.launch(files, c)).map_err(|e| e.to_string())
 }
 
 /// The creative app that opens this file by default, if it is one (a project file of a creative app, say).
 pub fn default_creative_for(file: &gio::File) -> Option<String> {
     let info = file.query_info("standard::content-type", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE).ok()?;
-    creative_of(&gio::AppInfo::default_for_type(&info.content_type()?, false)?)
+    creative_for_type(&info.content_type()?)
+}
+
+/// The creative app that opens files of this type by default, if it is one.
+fn creative_for_type(content_type: &str) -> Option<String> {
+    creative_of(&gio::AppInfo::default_for_type(content_type, false)?)
 }
 
 /// Opens a file with its default app: a creative app goes through kalangod first.
@@ -343,30 +348,146 @@ pub fn open_default(file: &gio::File, ctx: Option<&gio::AppLaunchContext>) -> Re
         crate::criativos::open_creative(&id, vec![file.clone()]);
         return Ok(());
     }
-    gio::AppInfo::launch_default_for_uri(&file.uri(), ctx).map_err(|e| e.to_string())
+    scoped(ctx, |c| gio::AppInfo::launch_default_for_uri(&file.uri(), c)).map_err(|e| e.to_string())
 }
 
-/// Opens a URI with its default app: a local file goes through `open_default` (a creative app is checked first).
+/// Opens a URI with its default app: a local file goes through `open_default` (a creative app is checked first). A link
+/// no installed app opens (a web page on a system with no browser yet) goes to the portal, whose "Abrir com" says so
+/// and offers the Central de Apps: GIO alone only fails, and the click did nothing.
 pub fn open_uri(uri: &str, ctx: Option<&gio::AppLaunchContext>) -> Result<(), String> {
     let f = gio::File::for_uri(uri);
     if f.is_native() {
         return open_default(&f, ctx);
     }
-    gio::AppInfo::launch_default_for_uri(uri, ctx).map_err(|e| e.to_string())
+    if no_app_opens(uri, |scheme| gio::AppInfo::default_for_uri_scheme(scheme).is_some()) {
+        let link = uri.to_string();
+        gtk::UriLauncher::new(uri).launch(None::<&gtk::Window>, None::<&gio::Cancellable>, move |r| {
+            if let Err(e) = r {
+                eprintln!("kalango-shell: abrir {link}: {e}");
+            }
+        });
+        return Ok(());
+    }
+    scoped(ctx, |c| gio::AppInfo::launch_default_for_uri(uri, c)).map_err(|e| e.to_string())
 }
 
-/// Opens a file as `gtk::FileLauncher` does (the app the person chose for its type, asking when there is none): a
-/// creative app goes through kalangod first.
+/// No app is the default for the link's scheme (`has_default(scheme)`): only the portal can do something with it.
+pub fn no_app_opens(uri: &str, has_default: impl Fn(&str) -> bool) -> bool {
+    gtk::glib::Uri::peek_scheme(uri).is_none_or(|s| !has_default(&s))
+}
+
+/// Opens a file as the portal would (the app of its type, asking with the system's "Abrir com" when there is a choice): a
+/// creative app goes through kalangod first. When the portal would not ask ([`opens_without_asking`], with what its
+/// permission store remembers of the person's choices) the app is started here, in a scope of its own like every app
+/// the shell opens; otherwise `gtk::FileLauncher` asks through the portal (and the app the portal starts after the
+/// question stays in the portal's cgroup, outside the systemd-oomd's watch).
 pub fn launch_file(file: &gio::File, parent: Option<&gtk::Window>) {
-    if let Some(id) = default_creative_for(file) {
-        crate::criativos::open_creative(&id, vec![file.clone()]);
-        return;
-    }
+    let (f, parent) = (file.clone(), parent.cloned());
+    // (the type read once and without holding the screen: a file on a slow or a network folder takes its time)
+    file.query_info_async("standard::content-type", gio::FileQueryInfoFlags::NONE, gtk::glib::Priority::DEFAULT, gio::Cancellable::NONE, move |r| {
+        let Some(content_type) = r.ok().and_then(|i| i.content_type()).map(|t| t.to_string()) else { return ask_the_portal(&f, parent.as_ref()) };
+        if let Some(id) = creative_for_type(&content_type) {
+            crate::criativos::open_creative(&id, vec![f]);
+            return;
+        }
+        let file = f;
+        crate::app_chooser::remembered_choice(&content_type.clone(), move |remembered| {
+            if let Some(info) = app_without_asking(&content_type, &remembered) {
+                // (the app the person chose may be a creative one, which kalangod checks before it opens)
+                if let Some(id) = creative_of(info.upcast_ref()) {
+                    crate::criativos::open_creative(&id, vec![file]);
+                    return;
+                }
+                match launch_info(&info, std::slice::from_ref(&file)) {
+                    Ok(()) => return,
+                    Err(e) => eprintln!("kalango-shell: abrir com {}: {e}", info.id().unwrap_or_default()),
+                }
+            }
+            ask_the_portal(&file, parent.as_ref());
+        });
+    });
+}
+
+/// The portal's way, with its "Abrir com" when the type has a choice.
+fn ask_the_portal(file: &gio::File, parent: Option<&gtk::Window>) {
     gtk::FileLauncher::new(Some(file)).launch(parent, None::<&gio::Cancellable>, |r| {
         if let Err(e) = r {
             eprintln!("kalango-shell: abrir: {e}");
         }
     });
+}
+
+/// The app the portal would open a file of this type with without asking, as a desktop entry: the candidates, the
+/// default and the fallback as `find_recommended_choices` of `open-uri.c` takes them.
+fn app_without_asking(content_type: &str, remembered: &Remembered) -> Option<gio::DesktopAppInfo> {
+    let plain = |i: &gio::AppInfo| i.id().map(|id| id.trim_end_matches(".desktop").to_string());
+    let mut infos = gio::AppInfo::recommended_for_type(content_type);
+    if infos.is_empty() {
+        infos = gio::AppInfo::all_for_type(content_type);
+    }
+    let candidates: Vec<String> = infos.iter().filter_map(plain).collect();
+    let default = gio::AppInfo::default_for_type(content_type, false).as_ref().and_then(plain);
+    let id = opens_without_asking(content_type, &candidates, default.as_deref(), remembered)?;
+    gio::DesktopAppInfo::new(&format!("{id}.desktop"))
+}
+
+/// What the portal's permission store keeps of the choices for a file type, for the system's own apps (table
+/// `desktop-used-apps`, the entry `[app, count, threshold]` that `parse_permissions` of `open-uri.c` reads, and the
+/// type's "always-ask"). `app` is only an app that is still installed, as the portal checks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Remembered {
+    pub app: Option<String>,
+    pub count: i32,
+    pub threshold: i32,
+    pub always_ask: bool,
+}
+
+/// The portal's threshold when an entry has none (`DEFAULT_THRESHOLD` of `open-uri.c`).
+pub const PORTAL_THRESHOLD: i32 = 3;
+
+impl Default for Remembered {
+    fn default() -> Self {
+        Remembered { app: None, count: 0, threshold: PORTAL_THRESHOLD, always_ask: false }
+    }
+}
+
+impl Remembered {
+    /// From the store's entry (`perms`, none when the type or the app has no entry), as `parse_permissions` reads it:
+    /// the count and the threshold as `atoi` takes them, a blank threshold the default.
+    pub fn from_store(perms: Option<&[String]>, always_ask: bool, installed: impl Fn(&str) -> bool) -> Remembered {
+        let atoi = |s: &str| {
+            let s = s.trim_start();
+            let end = s.char_indices().find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && (c == '-' || c == '+')))).map_or(s.len(), |(i, _)| i);
+            s[..end].parse::<i32>().unwrap_or(0)
+        };
+        let mut r = Remembered { always_ask, ..Remembered::default() };
+        if let Some([app, count, rest @ ..]) = perms {
+            r.app = Some(app.clone()).filter(|a| installed(a.as_str()));
+            r.count = atoi(count.as_str());
+            if let Some(t) = rest.first().filter(|t| !t.trim().is_empty()) {
+                r.threshold = atoi(t.as_str());
+            }
+        }
+        r
+    }
+}
+
+/// The app xdg-desktop-portal's OpenURI opens a local file of this type with, without its "Abrir com" (`open-uri.c`
+/// of xdg-desktop-portal 1.21, section 6.1 of ISO-CONTEUDO), or None when it asks: a folder goes to its default app, a
+/// type with one candidate app to it, and a type whose last chosen app was chosen as many times as the threshold (or
+/// remembered with "Lembrar") to that app; "always ask" (the type's, or a threshold of `i32::MAX`) always asks. A copy
+/// of that rule, read in its code: the tests check it against that reading, not against a portal that runs, and a new
+/// portal with another rule would make the two differ (the shell would then open a file the portal would ask about, or
+/// the other way round).
+pub fn opens_without_asking(content_type: &str, candidates: &[String], default: Option<&str>, remembered: &Remembered) -> Option<String> {
+    let use_default = content_type == "inode/directory";
+    let latest = remembered.app.as_deref();
+    let skip = (default.is_some() && use_default) || candidates.len() == 1 || (latest.is_some() && remembered.count >= remembered.threshold);
+    if !skip || remembered.always_ask || remembered.threshold == i32::MAX {
+        return None;
+    }
+    let app = default.filter(|_| use_default).or(latest).or(default).or(candidates.first().map(String::as_str));
+    app.map(str::to_string)
 }
 
 /// Starts an app from its desktop entry, with `files` if any, without what the shell itself preloads.
@@ -378,7 +499,179 @@ pub fn launch_info(info: &gio::DesktopAppInfo, files: &[gio::File]) -> Result<()
         c.unsetenv("LD_PRELOAD");
         c.unsetenv("LD_AUDIT");
     }
-    info.launch(files, ctx.as_ref()).map_err(|e| e.to_string())
+    scoped(ctx.as_ref().map(|c| c.upcast_ref()), |c| info.launch(files, c)).map_err(|e| e.to_string())
+}
+
+/// The app with this desktop id (with or without ".desktop"), as the launcher lists it.
+pub fn by_id(id: &str) -> Option<App> {
+    let id = id.trim_end_matches(".desktop");
+    todos().into_iter().find(|a| a.id == id)
+}
+
+/// Runs `launch` with `ctx` telling which process each app it starts is (its `launched` signal): each one goes to a
+/// scope of its own ([`move_to_app_scope`]). Without a context (no display) the app stays where it starts.
+fn scoped<T>(ctx: Option<&gio::AppLaunchContext>, launch: impl FnOnce(Option<&gio::AppLaunchContext>) -> T) -> T {
+    scoped_as(ctx, None, launch)
+}
+
+/// [`scoped`], with the scope named after `app_id` when the app launched has no id of its own (one made from a
+/// command line).
+fn scoped_as<T>(ctx: Option<&gio::AppLaunchContext>, app_id: Option<&str>, launch: impl FnOnce(Option<&gio::AppLaunchContext>) -> T) -> T {
+    // (a caller with no context of its own gets the display's: without one the app would get no scope)
+    let own = ctx.is_none().then(|| gtk::gdk::Display::default().map(|d| d.app_launch_context().upcast::<gio::AppLaunchContext>())).flatten();
+    let Some(c) = ctx.or(own.as_ref()) else { return launch(None) };
+    let named = app_id.map(str::to_string);
+    let handler = c.connect_launched(move |_, info, data| {
+        let pid = gtk::glib::VariantDict::new(Some(data)).lookup_value("pid", None).and_then(|v| v.get::<i32>()).filter(|p| *p > 0);
+        if let Some(pid) = pid {
+            let id = info.id().map(|i| i.to_string()).or_else(|| named.clone()).unwrap_or_else(|| "app".into());
+            move_to_app_scope(pid as u32, &id);
+        }
+    });
+    let r = launch(Some(c));
+    c.disconnect(handler);
+    r
+}
+
+/// Every app the shell opens goes to a scope of its own in the person's `app.slice`, named as the freedesktop
+/// convention asks (`app-<launcher>-<app id>-<pid>.scope`): the systemd-oomd watches that slice and, under memory
+/// pressure, ends only the app that causes it — never the shell (in `session.slice`, kalango-shell.service) with every
+/// app it opened, as when the apps lived in the shell's own cgroup. Asked to the person's systemd without waiting; a
+/// process that already ended (a launcher that hands the file to a running app) only leaves a line on stderr. Only
+/// the session's shell does it ([`session_shell`]).
+pub fn move_to_app_scope(pid: u32, app_id: &str) {
+    if !session_shell() {
+        return;
+    }
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return };
+    let unit = app_scope_name(app_id, pid);
+    bus.call(
+        Some("org.freedesktop.systemd1"),
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        Some(&app_scope_request(&unit, pid)),
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        5000,
+        gio::Cancellable::NONE,
+        move |r| {
+            if let Err(e) = r {
+                eprintln!("kalango-shell: escopo do app {unit}: {e}");
+            }
+        },
+    );
+}
+
+/// Whether this shell is the session's: kalango-shell.service under the person's systemd, as the image starts it. A
+/// shell of the development sessions (`sessao/rodar.sh`, `isolada.sh`, `testar.sh`) runs inside the developer's own
+/// session, whose systemd would take its apps out of that session and out of its memory cap: they stay where they are.
+fn session_shell() -> bool {
+    std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|c| runs_as_shell_service(&c))
+}
+
+/// `/proc/self/cgroup` says the process is in a unit `kalango-shell.service`.
+pub fn runs_as_shell_service(cgroup: &str) -> bool {
+    cgroup.lines().filter_map(|l| l.strip_prefix("0::")).any(|p| p.trim_end().ends_with("/kalango-shell.service"))
+}
+
+/// `app-kalango-<app id>-<pid>.scope`, the id escaped as systemd escapes it ([`app_scope_unit`]).
+pub fn app_scope_name(app_id: &str, pid: u32) -> String {
+    app_scope_unit(app_id, &pid.to_string())
+}
+
+/// `app-kalango-<app id>-<tail>.scope` (the tail: a pid, or a random token when the pid is not known yet), the id
+/// escaped as systemd escapes a unit name (`systemd-escape`: `-` is `\x2d`): xdg-desktop-portal reads the app's id
+/// back from this name, unescaped, and knows the app by it (its permissions, who asks in a dialog).
+fn app_scope_unit(app_id: &str, tail: &str) -> String {
+    let id = app_id.trim_end_matches(".desktop");
+    let id = if id.is_empty() { "app" } else { id };
+    let mut escaped = String::new();
+    for (i, b) in id.bytes().enumerate() {
+        if b.is_ascii_alphanumeric() || b == b':' || b == b'_' || (b == b'.' && i > 0) {
+            escaped.push(b as char);
+        } else {
+            escaped.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    format!("app-kalango-{escaped}-{tail}.scope")
+}
+
+/// `argv` started in a scope of its own in `app.slice` from its first instruction, for what the shell starts in a
+/// terminal tab (a shell, ssh): `systemd-run --user --scope` makes the scope and then becomes the program (the same
+/// process), so what the program starts at once — a shell's rc files, say — is in the scope too, which a move after
+/// the start would leave behind in the shell's cgroup. Only from the session's shell ([`session_shell`]) and with the
+/// person's systemd answering where systemd-run reaches it ([`user_manager_answers`]); otherwise, or without
+/// systemd-run, `argv` as it is: a systemd-run that cannot make the scope never starts the program.
+pub fn in_app_scope(app_id: &str, argv: Vec<String>) -> Vec<String> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    if argv.is_empty() || !session_shell() || !user_manager_answers(runtime.as_deref()) {
+        return argv;
+    }
+    let Some(run) = gtk::glib::find_program_in_path("systemd-run") else { return argv };
+    let unit = app_scope_unit(app_id, &gtk::glib::uuid_string_random().replace('-', ""));
+    scope_command(&run.to_string_lossy(), &unit, argv)
+}
+
+/// What a terminal tab spawns through VTE: [`in_app_scope`]'s command and the spawn flags. VTE puts each child in a
+/// scope of its own in the slice of the program that spawns it (`vte-spawn-<uuid>.scope`, systemd.cc): with the shell
+/// in `session.slice`, out of the systemd-oomd's watch. So when the command makes its own scope in `app.slice`, VTE's
+/// is left out — two scopes asked for the same process, the last one asked would win. Otherwise (a development
+/// session) VTE does as always.
+pub fn terminal_command(argv: Vec<String>) -> (Vec<String>, gtk::glib::SpawnFlags) {
+    let wrapped = in_app_scope("os.kalango.Terminal", argv.clone());
+    let own_scope = wrapped != argv;
+    (wrapped, vte_spawn_flags(own_scope))
+}
+
+/// The spawn flags of a tab: VTE's own scope left out when the tab makes its own (`VTE_SPAWN_NO_SYSTEMD_SCOPE`, which
+/// VTE reads from the spawn flags' high bits, vtepty.h).
+pub fn vte_spawn_flags(own_scope: bool) -> gtk::glib::SpawnFlags {
+    if own_scope {
+        gtk::glib::SpawnFlags::from_bits_retain(vte4::ffi::VTE_SPAWN_NO_SYSTEMD_SCOPE as u32)
+    } else {
+        gtk::glib::SpawnFlags::DEFAULT
+    }
+}
+
+/// The person's systemd listens where `systemd-run --user` reaches it first (`$XDG_RUNTIME_DIR/systemd/private`). The
+/// session's shell is a unit of that same systemd: once it is up, it stays up as long as the shell.
+pub fn user_manager_answers(runtime_dir: Option<&std::path::Path>) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    runtime_dir.and_then(|d| std::fs::metadata(d.join("systemd/private")).ok()).is_some_and(|m| m.file_type().is_socket())
+}
+
+/// A program the person sees as an app of its own (the mail app `xdg-email` opens, another system's tool), as a
+/// `Command` to add arguments to and start: in a scope of its own like a terminal tab ([`in_app_scope`]).
+pub fn app_command(app_id: &str, program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let argv = in_app_scope(app_id, vec![program.as_ref().to_string_lossy().into_owned()]);
+    let mut c = std::process::Command::new(&argv[0]);
+    c.args(&argv[1..]);
+    c
+}
+
+/// The command line of [`in_app_scope`]: the scope `unit` in `app.slice`, removed once the program ends (failed or
+/// not), nothing said on the tab, and the arguments as they are (systemd-run would expand `${…}` in them otherwise).
+pub fn scope_command(run: &str, unit: &str, argv: Vec<String>) -> Vec<String> {
+    let mut a: Vec<String> =
+        [run, "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--slice=app.slice"].map(String::from).into();
+    a.push(format!("--unit={unit}"));
+    a.push("--".into());
+    a.extend(argv);
+    a
+}
+
+/// The arguments of `StartTransientUnit` (`(ssa(sv)a(sa(sv)))`) for the scope of `pid` in `app.slice`, removed by
+/// systemd once the app ends (even when it failed).
+pub fn app_scope_request(unit: &str, pid: u32) -> gtk::glib::Variant {
+    use gtk::glib::Variant;
+    let props: Vec<(String, Variant)> = vec![
+        ("PIDs".into(), vec![pid].to_variant()),
+        ("Slice".into(), "app.slice".to_variant()),
+        ("CollectMode".into(), "inactive-or-failed".to_variant()),
+    ];
+    let aux: Vec<(String, Vec<(String, Variant)>)> = Vec::new();
+    (unit.to_string(), "fail".to_string(), props, aux).to_variant()
 }
 
 /// The command line that starts an app's program with arguments of its own: its Exec without the field codes
@@ -411,7 +704,8 @@ pub fn launch_info_with_args(info: &gio::DesktopAppInfo, args: &[&str]) -> Resul
         c.unsetenv("LD_PRELOAD");
         c.unsetenv("LD_AUDIT");
     }
-    app.launch(&[], ctx.as_ref()).map_err(|e| e.to_string())
+    // (in its scope like every app: the app made from the command line has no id, the entry's names the scope)
+    scoped_as(ctx.as_ref().map(|c| c.upcast_ref()), info.id().as_deref(), |c| app.launch(&[], c)).map_err(|e| e.to_string())
 }
 
 // ------------------------------------------------------------------ use (for "Sugeridos agora")
@@ -680,12 +974,43 @@ mod icon_tests {
         let opens = body(criativos, "fn check_before_opening");
         assert!(opens.contains("\"acao\": \"abrir\""), "{opens}");
         assert!(body(criativos, "pub fn refresh_permissions_at_start").contains("\"acao\": \"reaplicar\""));
-        for (f, check) in [("pub fn open_uri", "open_default(&f"), ("pub fn launch_file", "default_creative_for(file)")] {
+        for (f, check) in [
+            ("pub fn open_uri", "open_default(&f"),
+            ("pub fn launch_file", "creative_for_type(&content_type)"),
+            ("pub fn launch_file", "launch_info(&info"),
+        ] {
             let b = body(apps, f);
             assert!(b.contains(check), "{f}");
         }
+        // every launch gets a context, the display's when the caller has none: the scope comes from its `launched`
+        assert!(body(apps, "fn scoped<T>").contains("scoped_as(ctx, None, launch)"));
+        let sc = body(apps, "fn scoped_as<T>");
+        assert!(sc.contains("app_launch_context()") && sc.contains("connect_launched"), "{sc}");
+        // (the portal's "Abrir com" only where the portal would ask anyway: an app the portal starts stays in its cgroup)
+        let lf = body(apps, "pub fn launch_file");
+        let order = ["query_info_async(", "creative_for_type(", "remembered_choice(", "app_without_asking(", "creative_of(", "launch_info(&info", "ask_the_portal(&file"]
+            .map(|s| lf.find(s));
+        assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{lf}");
+        // (the file's type is read without holding the screen)
+        assert!(!lf.contains(".query_info(") && !lf.contains("default_creative_for("), "{lf}");
+        // a link no app opens goes to the portal (its "Abrir com" with the Central de Apps), not to GIO, which only fails
+        let ou = body(apps, "pub fn open_uri");
+        let order = ["open_default(&f", "no_app_opens(", "UriLauncher::new", "launch_default_for_uri("].map(|s| ou.find(s));
+        assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{ou}");
+        assert!(body(apps, "fn ask_the_portal").contains("FileLauncher::new"));
+        // every launch in this file goes through `scoped` (the portal's own launcher aside)
+        let code = &apps[..apps.find("\n#[cfg(test)]\n").unwrap()];
+        let launches: Vec<&str> = code.lines().filter(|l| l.contains(".launch(") || l.contains("launch_default_for_uri(")).collect();
+        assert!(launches.len() >= 5, "{launches:?}");
+        for l in launches {
+            assert!(
+                l.contains("scoped(") || l.contains("scoped_as(") || l.contains("FileLauncher::new") || l.contains("UriLauncher::new"),
+                "a launch outside its scope: {l}"
+            );
+        }
         // and no other source file of the shell starts an app, a launcher or a file's or a URI's default app by itself:
-        // every one goes through the helpers above (only the help's link to the community, a web page, uses UriLauncher)
+        // every one goes through the helpers above (GTK's launchers ask the portal, which starts the app in its own
+        // cgroup, outside its scope in app.slice)
         let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
         let mut seen = 0;
         while let Some(d) = dirs.pop() {
@@ -700,14 +1025,239 @@ mod icon_tests {
                 }
                 seen += 1;
                 let src = std::fs::read_to_string(&path).unwrap();
-                for bad in [".launch(&[", "launch_default_for_uri(", "launch_uris", "FileLauncher::new", "launch_default_for_uri_async"] {
-                    assert!(!src.contains(bad), "{} starts an app by itself ({bad}): use apps::launch_with, open_default, open_uri or launch_file", path.display());
-                }
-                if src.contains("UriLauncher::new") {
-                    assert!(path.ends_with("src/help_app.rs"), "{}: UriLauncher outside the help's web link", path.display());
+                for bad in
+                    [".launch(&[", "launch_default_for_uri(", "launch_uris", "FileLauncher::new", "launch_default_for_uri_async", "UriLauncher::new"]
+                {
+                    assert!(
+                        !src.contains(bad),
+                        "{} starts an app by itself ({bad}): use apps::launch_with, open_default, open_uri or launch_file",
+                        path.display()
+                    );
                 }
             }
         }
         assert!(seen > 100, "only {seen} files looked at");
+    }
+}
+
+#[cfg(test)]
+mod app_scope_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_sessions_shell_moves_its_apps() {
+        assert!(runs_as_shell_service("0::/user.slice/user-1000.slice/user@1000.service/session.slice/kalango-shell.service\n"));
+        // a development session: the shell in the developer's terminal or a scope of theirs
+        assert!(!runs_as_shell_service("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-x-1.scope\n"));
+        assert!(!runs_as_shell_service("0::/user.slice/user-1000.slice/session-2.scope\n"));
+        assert!(!runs_as_shell_service("0::/user.slice/user-1000.slice/user@1000.service/app.slice/kalango-shell.service.d\n"));
+        assert!(!runs_as_shell_service(""));
+        // this test's own process is not the session's shell
+        assert!(!session_shell());
+    }
+
+    #[test]
+    fn a_file_opens_here_only_where_the_portal_would_not_ask() {
+        let apps = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let nothing = Remembered::default();
+        let chosen = |app: &str, count: i32, threshold: i32| Remembered { app: Some(app.into()), count, threshold, always_ask: false };
+        let open = |ct: &str, c: &[&str], d: Option<&str>, r: &Remembered| opens_without_asking(ct, &apps(c), d, r);
+        // a folder: its default app, whatever was chosen before
+        assert_eq!(open("inode/directory", &["files", "other"], Some("files"), &chosen("other", 3, 3)).as_deref(), Some("files"));
+        // one candidate: it (the last chosen first, as the portal does)
+        assert_eq!(open("text/plain", &["editor"], Some("editor"), &nothing).as_deref(), Some("editor"));
+        assert_eq!(open("text/plain", &["editor"], None, &nothing).as_deref(), Some("editor"));
+        // two editors and no choice made, or one made fewer times than the threshold: the system's "Abrir com" asks
+        assert_eq!(open("text/plain", &["editor", "other"], Some("editor"), &nothing), None);
+        assert_eq!(open("text/plain", &["editor", "other"], Some("editor"), &chosen("other", 2, 3)), None);
+        // chosen as many times as the threshold ("Lembrar" writes it so): that app, not the type's default
+        assert_eq!(open("text/plain", &["editor", "other"], Some("editor"), &chosen("other", 3, 3)).as_deref(), Some("other"));
+        // "always ask", the type's or as a threshold: it asks even with one candidate
+        assert_eq!(open("text/plain", &["editor"], Some("editor"), &Remembered { always_ask: true, ..nothing.clone() }), None);
+        assert_eq!(open("text/plain", &["editor", "other"], None, &chosen("other", 5, i32::MAX)), None);
+        // no app at all: the portal asks too
+        assert_eq!(open("application/x-desconhecido", &[], None, &nothing), None);
+    }
+
+    #[test]
+    fn the_portals_memory_reads_as_open_uri_reads_it() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let all = |_: &str| true;
+        assert_eq!(Remembered::from_store(None, false, all), Remembered::default());
+        let r = Remembered::from_store(Some(&s(&["other", "3", "3"])), false, all);
+        assert_eq!(r, Remembered { app: Some("other".into()), count: 3, threshold: 3, always_ask: false });
+        // a blank or missing threshold is the default; atoi's reading of the numbers
+        assert_eq!(Remembered::from_store(Some(&s(&["other", "2", " "])), false, all).threshold, PORTAL_THRESHOLD);
+        assert_eq!(Remembered::from_store(Some(&s(&["other", "2"])), false, all).threshold, PORTAL_THRESHOLD);
+        assert_eq!(Remembered::from_store(Some(&s(&["other", " 4x", "x"])), true, all), Remembered { app: Some("other".into()), count: 4, threshold: 0, always_ask: true });
+        // an app no longer installed is no choice, as app_exists says in the portal
+        assert_eq!(Remembered::from_store(Some(&s(&["gone", "9", "3"])), false, |a| a != "gone").app, None);
+        // too short an entry: nothing remembered
+        assert_eq!(Remembered::from_store(Some(&s(&["other"])), false, all), Remembered::default());
+    }
+
+    #[test]
+    fn a_link_no_app_opens_goes_to_the_portal() {
+        let browser = |s: &str| matches!(s, "https" | "http" | "mailto");
+        assert!(!no_app_opens("https://kalangoos.com/comunidade", browser));
+        assert!(!no_app_opens("mailto:alguem@exemplo.com", browser));
+        // (no browser yet: the portal's "Abrir com", which offers the Central de Apps)
+        assert!(no_app_opens("https://kalangoos.com/comunidade", |_| false));
+        assert!(no_app_opens("magnet:?xt=urn:btih:0", browser));
+        assert!(no_app_opens("não é um link", browser));
+    }
+
+    #[test]
+    fn a_tab_outside_the_session_keeps_vtes_own_scope() {
+        // (a test is not kalango-shell.service: the command as it is, and VTE does as always)
+        let (argv, flags) = terminal_command(vec!["/bin/bash".into()]);
+        assert_eq!(argv, vec!["/bin/bash".to_string()]);
+        assert_eq!(flags, gtk::glib::SpawnFlags::DEFAULT);
+        assert_eq!(vte4::ffi::VTE_SPAWN_NO_SYSTEMD_SCOPE, 1 << 26, "vtepty.h's value");
+        // (in the session: the tab's own scope, and VTE's left out)
+        assert_eq!(vte_spawn_flags(true).bits(), 1 << 26);
+        assert_eq!(vte_spawn_flags(false), gtk::glib::SpawnFlags::DEFAULT);
+    }
+
+    #[test]
+    fn a_scope_is_asked_for_only_where_systemd_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!user_manager_answers(None));
+        assert!(!user_manager_answers(Some(dir.path())));
+        std::fs::create_dir(dir.path().join("systemd")).unwrap();
+        // a file where the socket should be is no systemd
+        std::fs::write(dir.path().join("systemd/private"), b"").unwrap();
+        assert!(!user_manager_answers(Some(dir.path())));
+        std::fs::remove_file(dir.path().join("systemd/private")).unwrap();
+        let _listening = std::os::unix::net::UnixListener::bind(dir.path().join("systemd/private")).unwrap();
+        assert!(user_manager_answers(Some(dir.path())));
+    }
+
+    /// Every program the shell starts for the person goes to a scope of its own: the terminal tabs and splits (the SFTP
+    /// helper aside: it lives as long as its tab's connection, a part of the tab), and the apps started by name.
+    #[test]
+    fn every_tab_and_every_app_by_name_starts_in_its_scope() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut spawns = 0;
+        for e in std::fs::read_dir(&src).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("terminal") || name == "terminal_sftp.rs" || !name.ends_with(".rs") {
+                continue;
+            }
+            let s = std::fs::read_to_string(e.path()).unwrap();
+            let code = &s[..s.find("\n#[cfg(test)]\n").unwrap_or(s.len())];
+            for (at, _) in code.match_indices(".spawn_async(") {
+                let fn_start = code[..at].rfind("fn ").unwrap();
+                let call = &code[at..at + code[at..].find("|| {}").unwrap()];
+                spawns += 1;
+                assert!(code[fn_start..at].contains("terminal_command("), "{name}: a spawn outside its scope at byte {at}");
+                // (VTE's own scope left out: it would ask for the same process, in the shell's slice)
+                assert!(call.contains(", flags,"), "{name}: a spawn with flags other than terminal_command's at byte {at}");
+            }
+        }
+        assert!(spawns >= 3, "only {spawns} spawns in the terminal");
+        let mut dirs = vec![src];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                // (this file: app_command itself, and these very words. The list is of the programs the shell starts
+                // by name today: it keeps those in their scopes, it cannot find a new one written another way)
+                if path.extension().is_none_or(|x| x != "rs") || path.ends_with("src/apps.rs") {
+                    continue;
+                }
+                let s = std::fs::read_to_string(&path).unwrap();
+                for app in [
+                    "Command::new(\"xdg-email\")",
+                    "Command::new(\"gnome-calendar\")",
+                    "Command::new(\"gnome-control-center\")",
+                    "Command::new(\"gnome-software\")",
+                    "Command::new(t)",
+                    "Command::new(&t)",
+                    "Command::new(&bin).spawn()",
+                ] {
+                    assert!(!s.contains(app), "{}: {app} starts an app outside a scope: apps::app_command", path.display());
+                }
+            }
+        }
+        assert!(include_str!("terminal_ssh.rs").contains("in_app_scope(\"os.kalango.Remote\""));
+    }
+
+    #[test]
+    fn a_terminal_tab_starts_inside_its_scope() {
+        let argv = vec!["/bin/bash".to_string(), "--rcfile".into(), "/x/${HOME}/bashrc".into()];
+        assert_eq!(
+            scope_command("/usr/bin/systemd-run", &app_scope_unit("os.kalango.Terminal", "abc123"), argv.clone()),
+            [
+                "/usr/bin/systemd-run",
+                "--user",
+                "--scope",
+                "--quiet",
+                "--collect",
+                "--expand-environment=no",
+                "--slice=app.slice",
+                "--unit=app-kalango-os.kalango.Terminal-abc123.scope",
+                "--",
+                "/bin/bash",
+                "--rcfile",
+                "/x/${HOME}/bashrc",
+            ]
+        );
+        // outside the session's shell (this test, a development session): as it is
+        assert_eq!(in_app_scope("os.kalango.Terminal", argv.clone()), argv);
+        assert!(in_app_scope("os.kalango.Terminal", Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn each_app_gets_a_scope_named_by_its_id_and_pid() {
+        assert_eq!(app_scope_name("os.kalango.Mind.desktop", 4242), "app-kalango-os.kalango.Mind-4242.scope");
+        assert_eq!(app_scope_name("org.mozilla.firefox", 7), "app-kalango-org.mozilla.firefox-7.scope");
+        // escaped as systemd-escape does: a '-' inside the id, spaces, '/', a leading '.', anything outside ASCII
+        assert_eq!(app_scope_name("google-chrome", 3), "app-kalango-google\\x2dchrome-3.scope");
+        assert_eq!(app_scope_name("meu app/ção", 9), "app-kalango-meu\\x20app\\x2f\\xc3\\xa7\\xc3\\xa3o-9.scope");
+        assert_eq!(app_scope_name(".x", 2), "app-kalango-\\x2ex-2.scope");
+        assert_eq!(app_scope_name("", 1), "app-kalango-app-1.scope");
+        // and read back as xdg-desktop-portal reads it (its expression for app-<launcher>-<id>-<random>.scope, then
+        // the unescape): the same id, hyphens included
+        for id in ["google-chrome", "os.kalango.Mind", "org.gnome.Evolution-alarm-notify", "meu app/ção"] {
+            for tail in ["4242".to_string(), gtk::glib::uuid_string_random().replace('-', "")] {
+                let unit = app_scope_unit(id, &tail);
+                let inner = unit.strip_prefix("app-kalango-").and_then(|u| u.strip_suffix(&format!("-{tail}.scope"))).unwrap();
+                assert!(!inner.contains('-'), "{unit}: the portal's expression would cut the id at a '-'");
+                let mut bytes = Vec::new();
+                let mut rest = inner.as_bytes();
+                while let Some((&b, tail)) = rest.split_first() {
+                    if b == b'\\' && tail.first() == Some(&b'x') {
+                        bytes.push(u8::from_str_radix(std::str::from_utf8(&tail[1..3]).unwrap(), 16).unwrap());
+                        rest = &tail[3..];
+                    } else {
+                        bytes.push(b);
+                        rest = tail;
+                    }
+                }
+                assert_eq!(String::from_utf8(bytes).unwrap(), id, "{unit}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_scope_request_has_systemds_signature_and_puts_the_pid_in_app_slice() {
+        let v = app_scope_request("app-kalango-x-5.scope", 5);
+        assert_eq!(v.type_().as_str(), "(ssa(sv)a(sa(sv)))");
+        assert_eq!(v.child_value(0).get::<String>().as_deref(), Some("app-kalango-x-5.scope"));
+        assert_eq!(v.child_value(1).get::<String>().as_deref(), Some("fail"));
+        let props = v.child_value(2);
+        let find = |k: &str| {
+            (0..props.n_children())
+                .map(|i| props.child_value(i))
+                .find(|p| p.child_value(0).get::<String>().as_deref() == Some(k))
+                .map(|p| p.child_value(1).as_variant().unwrap())
+        };
+        assert_eq!(find("PIDs").and_then(|v| v.get::<Vec<u32>>()), Some(vec![5]));
+        assert_eq!(find("Slice").and_then(|v| v.get::<String>()).as_deref(), Some("app.slice"));
+        assert_eq!(v.child_value(3).n_children(), 0);
     }
 }

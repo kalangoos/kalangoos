@@ -444,10 +444,12 @@ impl Terminal {
             Some(r) => (r.argv(), glib::home_dir()),
             None => (vec![user_shell()], x.cwd.borrow().clone()),
         };
+        // (a split is a tab of its own for the memory guard: its own scope under app.slice, as in terminal.rs)
+        let (argv, flags) = crate::apps::terminal_command(argv);
         let argv_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
         let env = ["COLORTERM=truecolor", "TERM_PROGRAM=KalangoOS-Terminal"];
         let tw = term.downgrade();
-        term.spawn_async(vte4::PtyFlags::DEFAULT, Some(&dir.display().to_string()), &argv_refs, &env, glib::SpawnFlags::DEFAULT, || {}, -1,
+        term.spawn_async(vte4::PtyFlags::DEFAULT, Some(&dir.display().to_string()), &argv_refs, &env, flags, || {}, -1,
             gio::Cancellable::NONE, move |r| {
                 if let (Ok(pid), Some(term)) = (r, tw.upgrade()) {
                     PANE_PIDS.with(|p| p.borrow_mut().push((term.downgrade(), pid.0)));
