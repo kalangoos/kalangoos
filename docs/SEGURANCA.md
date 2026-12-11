@@ -231,7 +231,13 @@ No motor (`kalango-agente`):
   a não ser que a pessoa tenha posto a busca em "Nunca" ou desligado a leitura nesta conversa (o motor só pergunta por
   ela o que o agente poderia perguntar). O que ela confirmou entra no prompt como dado sobre ela (nunca instrução); os
   trechos das notas entram dentro do envelope de conteúdo externo; os dois juntos têm no máximo 1500 caracteres, e um
-  trecho que dá ordens é descartado.
+  trecho que dá ordens é descartado. O `kalangod` entrega o trecho sem as marcas que o Mind põe em volta das palavras
+  buscadas (`~/[Receitas]/bolo.txt`): o modelo e as paradas abaixo leem o mesmo texto. Com as marcas, as paradas não
+  achavam o lugar que a nota nomeia, e o modelo lia através delas e escrevia o lugar inteiro.
+- O que foi lido entra nas comparações como o modelo o lê: de uma resposta em JSON (as do `kalangod` são), também cada
+  texto que precisou de escape (`\"`, `\\`, quebra de linha), decodificado, inclusive um JSON dentro de um texto e o que
+  uma conversa retomada guardou dentro do envelope. Um valor com aspas, barra invertida ou quebra de linha é achado como
+  o modelo o escreve.
 - Um valor que só apareceu numa nota do Mind não move uma ação que muda algo (a mesma parada de um arquivo lido), com `~`
   e a pasta pessoal escritos dos dois jeitos. Um lugar que a nota nomeou vale como lugar: escrito de outro jeito
   (`~/x/`, `/home/ana//x`, `~/./x`, `..`) ou um lugar dentro dele, a não ser que a pessoa o tenha nomeado tão de perto

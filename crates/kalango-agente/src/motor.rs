@@ -816,7 +816,8 @@ impl Agent {
             self.d1_read_in_request = true;
             self.read_outside = true;
         }
-        self.external.push(text.to_string());
+        // (as the model reads it: a JSON answer's escaped strings decoded, `defesa::as_read`)
+        self.external.push(defesa::as_read(text));
         self.external_web.push(tool.starts_with("web."));
     }
 
@@ -1621,7 +1622,7 @@ impl Agent {
                     self.remember_external(&name, &text);
                 }
                 if ok && (name == mind::SEARCH || name == mind::SHOW) {
-                    self.mind_external.push(text.clone());
+                    self.mind_external.push(defesa::as_read(&text));
                 }
                 let mut content = if ok { defesa::envelope(&name, &text) } else { format!("{}: {}", tr_model("refused or failed"), defesa::neutralize(&text)) };
                 // what was read on the web: the sources an answer is checked against (the last 300 KB)
@@ -1696,7 +1697,7 @@ impl Agent {
             }
             // what it read in Kalango Mind stays a note's (a new process forgot it): what the Mind's tools showed, and
             // the excerpts read before answering (kept beside the messages: the system prompt is not kept)
-            self.mind_external.extend(p.mind_read.iter().cloned());
+            self.mind_external.extend(p.mind_read.iter().map(|t| defesa::as_read(t)));
             for n in mind::read_notes(&dir) {
                 self.remember_external(mind::SEARCH, &n);
                 self.mind_external.push(n);

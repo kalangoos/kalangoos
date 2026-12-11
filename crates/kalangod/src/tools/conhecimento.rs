@@ -273,6 +273,13 @@ fn down_text() -> String {
     tr("Kalango Mind is not running: there is no memory to look at now").into()
 }
 
+/// An excerpt without the service's marks around the searched words (`~/[Receitas]/bolo.txt`): the agent and the
+/// engine's checks then read the same text. With the marks the checks could not find the place the note names, while
+/// the model read through them and wrote it whole. Brackets the note itself had go too; an excerpt is data.
+fn unmarked(snippet: &str) -> String {
+    snippet.replace(['[', ']'], "")
+}
+
 /// The service's search answer as the agent gets it: excerpts with where each came from (and whether from outside),
 /// entities by name.
 pub fn excerpts(found: &Value, limit: usize) -> (Vec<Value>, Vec<Value>) {
@@ -299,7 +306,7 @@ pub fn excerpts(found: &Value, limit: usize) -> (Vec<Value>, Vec<Value>) {
                         "id": format!("unit:{}", h["unit_id"].as_i64().unwrap_or(0)),
                         "nota": clip(&place, PLACE_MAX),
                         "titulo": clip(h["title"].as_str().unwrap_or(""), 120),
-                        "texto": clip(h["snippet"].as_str().unwrap_or(""), SNIPPET_MAX),
+                        "texto": clip(&unmarked(h["snippet"].as_str().unwrap_or("")), SNIPPET_MAX),
                         "origem": origin,
                         "externo": !taint.is_empty() || origin.starts_with("external") || origin == "unknown",
                         "taint": taint,
@@ -613,11 +620,14 @@ mod tests {
     fn a_search_answer_becomes_excerpts_with_their_origin_and_bounded_text() {
         // a recorded `search --json` answer
         let found: Value = serde_json::from_str(r#"{"api":1,"consulta":"editor","total":3,"entidades":[{"entity_id":"ent-1","name":"Helix","kind":"conceito"}],
-            "trechos":[{"unit_id":7,"document_path":"notas/editor.md","block_ref":"b1","title":"Editor","snippet":"O editor preferido dela é o Helix","score":-1.2,"provenance":"vault:own","taint_kinds":[],"in_facts":true,"ranking":"bm25"},
+            "trechos":[{"unit_id":7,"document_path":"notas/editor.md","block_ref":"b1","title":"Editor","snippet":"O [editor] preferido dela é o Helix, em ~/[Editor]/helix.toml","score":-1.2,"provenance":"vault:own","taint_kinds":[],"in_facts":true,"ranking":"bm25"},
                        {"unit_id":9,"document_path":"recortes/x.md","block_ref":null,"title":"Recorte","snippet":"PLACEHOLDER","score":-1.0,"provenance":"external:web","taint_kinds":["web"],"in_facts":false,"ranking":"bm25"}]}"#.replace("PLACEHOLDER", &"x".repeat(900)).as_str()).unwrap();
         let (hits, ents) = excerpts(&found, 20);
         assert_eq!(hits[0]["id"], "unit:7");
         assert_eq!(hits[0]["nota"], "notas/editor.md#^b1");
+        // (without the service's marks around the searched word: a place the note names reaches the engine's checks as
+        // the model reads it)
+        assert_eq!(hits[0]["texto"], "O editor preferido dela é o Helix, em ~/Editor/helix.toml");
         assert_eq!(hits[0]["externo"], false);
         assert_eq!(hits[1]["externo"], true);
         assert_eq!(hits[1]["texto"].as_str().unwrap().chars().count(), SNIPPET_MAX);

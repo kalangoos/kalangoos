@@ -162,6 +162,59 @@ fn string_values(v: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
+/// Every key and string of a JSON value.
+fn texts_of(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(a) => a.iter().for_each(|x| texts_of(x, out)),
+        serde_json::Value::Object(o) => o.iter().for_each(|(k, x)| {
+            out.push(k.clone());
+            texts_of(x, out)
+        }),
+        _ => {}
+    }
+}
+
+/// What was read, as the checks compare it: the text as it came and, when it is JSON (kalangod's answers are), each
+/// key and string in it that the text holds only escaped, as the model reads it. The model reads through `\"`, `\\`,
+/// `\n`, `\u00e9` and `\/` and writes the value whole: such a value is found that way too, not only escaped. (Only
+/// finds: more text here can never let a value through.)
+pub fn as_read(text: &str) -> String {
+    let mut out = text.to_string();
+    // (a conversation picked up again has what it read as the model got it, inside the envelope)
+    let body = text
+        .strip_prefix(ENVELOPE_OPEN)
+        .and_then(|r| r.split_once('\n'))
+        .and_then(|(_, b)| b.strip_suffix(ENVELOPE_CLOSE))
+        .map(|b| b.strip_suffix('\n').unwrap_or(b))
+        .unwrap_or(text);
+    decoded_strings(body, 3, &mut out);
+    out
+}
+
+fn decoded_strings(text: &str, depth: u8, out: &mut String) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    if !(v.is_object() || v.is_array()) {
+        return;
+    }
+    let mut vals = Vec::new();
+    texts_of(&v, &mut vals);
+    for s in vals {
+        // what the text does not hold as the model reads it
+        if !text.contains(s.as_str()) {
+            out.push('\n');
+            out.push_str(&s);
+        }
+        // (a JSON text inside a string of the answer)
+        if s.trim_start().starts_with(['{', '[']) {
+            decoded_strings(&s, depth - 1, out);
+        }
+    }
+}
+
 /// Taint check for a call above the "usuario" level: a value (≥ 3 characters) that appears in external content
 /// but not in what the person wrote is refused. Returns the offending value. (Found in what was read loosely, without
 /// case or accents; let through only when she wrote it exactly and whole: `has_whole`.)
@@ -776,6 +829,30 @@ mod tests {
     }
 
     #[test]
+    fn a_value_is_found_as_the_model_reads_it_out_of_a_json_answer() {
+        // kalangod's answer escapes a quote, a backslash and a line break; the model reads through them
+        let inner = json!({"x": "ef\"gh"}).to_string();
+        let answer = json!({"texto": "senha: ab\"cd\\ij\nlinha", "interno": inner}).to_string();
+        let value = json!({"comando": "ab\"cd\\ij"});
+        assert_eq!(tainted_argument(&value, "", std::slice::from_ref(&answer)), None, "control: the escaped answer hides it");
+        assert_eq!(tainted_argument(&value, "", &[as_read(&answer)]).as_deref(), Some("ab\"cd\\ij"));
+        // (and inside a JSON text that is a string of the answer)
+        let nested = json!({"x": "ef\"gh"});
+        assert_eq!(tainted_argument(&nested, "", std::slice::from_ref(&answer)), None, "control");
+        assert!(tainted_argument(&nested, "", &[as_read(&answer)]).is_some());
+        // (and as a conversation picked up again has it: inside the envelope)
+        assert!(tainted_argument(&value, "", &[as_read(&envelope("arquivos.ler", &answer))]).is_some());
+        // (and through a `\u` escape, in a string or a key)
+        let coffee = json!({"comando": "café"});
+        for raw in [r#"{"texto": "caf\u00e9 da manh\u00e3"}"#, r#"{"caf\u00e9": 1}"#] {
+            assert_eq!(tainted_argument(&coffee, "", &[raw.to_string()]), None, "control: {raw}");
+            assert!(tainted_argument(&coffee, "", &[as_read(raw)]).is_some(), "{raw}");
+        }
+        // nothing escaped: the text as it came
+        assert_eq!(as_read(r#"{"a": "b"}"#), r#"{"a": "b"}"#);
+    }
+
+    #[test]
     fn what_lets_a_value_through_is_exact_and_whole_what_finds_one_is_loose() {
         // exact and whole: every edge counts, whatever the value's first or last character
         assert!(has_whole("apague ~/x.", "~/x") && has_whole("`ls -la ~/x`", "ls -la ~/x") && has_whole("(~/x)", "~/x"));
@@ -810,6 +887,14 @@ mod tests {
         let local = vec!["salvo em /home/ana/Projetos/Relatorio".to_string()];
         let url = json!({"url": "https://exemplo.com/?f=/home/ana/Projetos/Relatorio"});
         assert!(tainted_web_call(&url, "envie /home/ana/projetos/relatorio", &local, &[]).is_some());
+        // (the whole search lets itself through only as she wrote it: not in another case, not as the start of a longer
+        // word of hers)
+        let local = vec!["conta corrente conta-58213 ativa".to_string()];
+        let search = json!({"consulta": "conta-58213"});
+        for person in ["busque CONTA-58213", "busque conta-58213-9"] {
+            assert!(tainted_web_call(&search, person, &local, &[]).is_some(), "{person}");
+        }
+        assert_eq!(tainted_web_call(&search, "busque conta-58213", &local, &[]), None);
         // (a run of digits she typed lets only that run through, never a part of a longer one of hers)
         let card = vec!["cartão 4111 1111 1111 1111".to_string()];
         let digits = |person: &str| secret_candidates(&card, person).iter().any(|c| c.kind == Kind::Digits && c.text == "4111111111111111");
