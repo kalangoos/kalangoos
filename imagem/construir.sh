@@ -125,6 +125,14 @@ chmod 755 "$C/usr/bin/niri"
 install -m 755 "$DEPS/src/niri/resources/niri-session" "$C/usr/bin/niri-session"
 cp "$DEPS/src/niri/resources/niri.service" "$DEPS/src/niri/resources/niri-shutdown.target" "$C/usr/lib/systemd/user/"
 sed -i 's#^ExecStart=niri --session#ExecStart=/usr/bin/niri --session#' "$C/usr/lib/systemd/user/niri.service"
+# (o niri --session põe XDG_CURRENT_DESKTOP=niri no ambiente do systemd da pessoa antes de avisar que subiu: o shell, o
+# portal e o que o D-Bus ativa nasciam com "niri", e o portal não lia o kalangoos-portals.conf — ficava sem o seletor de
+# arquivos do KalangoOS e sem o Settings — nem a lista de apps do KalangoOS, kalangoos-mimeapps.list. Logo depois de o
+# niri subir, e antes da sessão gráfica (graphical-session.target, que sobe o shell), o nome volta a ser o do KalangoOS, o
+# mesmo do environment do niri.kdl. O "-": se faltar o comando, a sessão sobe assim mesmo, como antes)
+d usr/lib/systemd/user/niri.service.d
+printf '[Service]\nExecStartPost=-/usr/bin/dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP=KalangoOS\n' \
+  > "$C/usr/lib/systemd/user/niri.service.d/90-kalangoos.conf"
 for b in kalango-shell kalango-aprovacao kalangod kalango-agente kalango-entrada kalango-instalador kalango-tela; do
   install -m 755 "target/release/$b" "$C/usr/libexec/kalango/$b"
 done
@@ -331,15 +339,18 @@ DESK
   ln -s ../kalango-knowd.socket "$C/usr/lib/systemd/user/sockets.target.wants/kalango-knowd.socket"
   d usr/lib/systemd/user/kalango-knowd.service.d
   install -m 644 imagem/mind/kalango-knowd-limites.conf "$C/usr/lib/systemd/user/kalango-knowd.service.d/90-kalangoos.conf"
+  # (o soquete só nas contas de gente: a tela de entrada e os outros usuários do sistema não ganham um banco do Mind)
+  d usr/lib/systemd/user/kalango-knowd.socket.d
+  install -m 644 imagem/mind/kalango-knowd-socket.conf "$C/usr/lib/systemd/user/kalango-knowd.socket.d/90-kalangoos.conf"
+  # (a pasta do banco já nasce com a conta: a guarda do kernel do kalangod a conhece desde o começo da sessão, em vez de
+  # aprendê-la até 15 s depois de o serviço criá-la; nada mais muda, o serviço usa a que encontrar)
+  install -d -m 700 "$C/etc/skel/.local/share/kalango/mind"
   # (o atalho no lançador; o ícone com os dois nomes: o do atalho e o que a janela do app pede, "kalango-mind")
   install -m 644 imagem/mind/os.kalango.Mind.desktop "$C/usr/share/applications/os.kalango.Mind.desktop"
   d usr/share/icons/hicolor/128x128/apps
   install -m 644 "$MIND/crates/know-app/assets/icone-kalango-mind.png" "$C/usr/share/icons/hicolor/128x128/apps/os.kalango.Mind.png"
   ln -s os.kalango.Mind.png "$C/usr/share/icons/hicolor/128x128/apps/kalango-mind.png"
-  # (GPL-3.0-or-later: a licença e o commit de que os binários vieram; o código-fonte é público, FONTE.txt, item 4)
-  d usr/share/doc/kalango/mind
-  for f in LICENSE NOTICE; do [ -f "$MIND/$f" ] && install -m 644 "$MIND/$f" "$C/usr/share/doc/kalango/mind/$f"; done
-  git -C "$MIND" rev-parse HEAD > "$C/usr/share/doc/kalango/mind/COMMIT" 2>/dev/null || echo desconhecido > "$C/usr/share/doc/kalango/mind/COMMIT"
+  # (a licença, o NOTICE, as crates e o commit: inventario, abaixo)
 fi
 # ---- os dois repositórios privados (kalangoos/kalango-virtualdesk e kalangoos/kalango-fluxos), OPCIONAIS: entram só
 # quando os binários compilados estão ao lado (KALANGO_VIRTUALDESK_DIR / KALANGO_FLUXOS_DIR mudam onde). Sem eles a
@@ -361,12 +372,11 @@ aviso_ou_erro() {  # aviso_ou_erro TEXTO: aviso; na ISO publicável, erro
 # dele, a lista das crates de que foi feito com a licença de cada uma, e o commit de que o binário veio)
 inventario() {  # inventario PASTA-DO-APP DESTINO-NA-CAMADA BINÁRIO
   d "$2"
-  # (só as crates do alvo do binário: sem --filter-platform, o cargo pede metadados de todas as plataformas, que numa
-  # máquina nova não estão baixados e o --offline falha)
-  if ! (cd "$1" && cargo metadata --format-version 1 --locked --offline --filter-platform x86_64-unknown-linux-gnu 2>/dev/null) | python3 -I -c '
-import json, sys
-for p in sorted(json.load(sys.stdin)["packages"], key=lambda p: (p["name"], p["version"])):
-    print(p["name"], p["version"], p.get("license") or "(sem licença declarada)")' > "$C/$2/DEPENDENCIAS.txt"; then
+  # (a lista que o job que compilou o app gravou ao lado dos binários, onde as crates estavam baixadas: a CI monta a
+  # imagem noutra máquina, sem elas)
+  if [ -s "$(dirname "$3")/DEPENDENCIAS.txt" ]; then
+    install -m 644 "$(dirname "$3")/DEPENDENCIAS.txt" "$C/$2/DEPENDENCIAS.txt"
+  elif ! imagem/lista-crates.sh "$1" > "$C/$2/DEPENDENCIAS.txt"; then
     echo "(a lista de dependências não pôde ser gerada nesta construção: cargo metadata falhou)" > "$C/$2/DEPENDENCIAS.txt"
     aviso_ou_erro "$1: sem a lista de dependências (cargo metadata --locked --offline --filter-platform x86_64-unknown-linux-gnu falhou)"
   fi
@@ -383,6 +393,9 @@ for p in sorted(json.load(sys.stdin)["packages"], key=lambda p: (p["name"], p["v
   fi
   return 0
 }
+# (Kalango Mind, GPL-3.0-or-later: a licença, o NOTICE, as crates e o commit de que os binários vieram; o código-fonte é
+# público, FONTE.txt, item 4)
+[ "${KALANGO_IMAGEM_SEM_APPS:-0}" = 1 ] || inventario "$MIND" usr/share/doc/kalango/mind "$MIND/target/release/kalango-knowd"
 if quer KALANGO_IMAGEM_VIRTUALDESK "$VDESK/target/release/kalango-virtualdesk" "o Kalango VirtualDesk"; then
   install -m 755 "$VDESK/target/release/kalango-virtualdesk" "$C/usr/bin/kalango-virtualdesk"
   sed "s|^Exec=.*|Exec=kalango-virtualdesk|" "$VDESK/dist/os.kalango.VirtualDesk.desktop" > "$C/usr/share/applications/os.kalango.VirtualDesk.desktop"
@@ -438,6 +451,10 @@ printf 'network:\n  version: 2\n  renderer: NetworkManager\n' > "$C/etc/netplan/
 chmod 600 "$C/etc/netplan/01-network-manager-all.yaml"
 # os arquivos do sistema que a sessão espera (portais, aplicativos, catálogos de agentes e da loja, manual)
 d usr/share; cp -r sessao/dist/share/. "$C/usr/share/"
+# (sem os links da sessão de desenvolvimento para os arquivos do próprio sistema: gtk.portal e gnome-keyring.portal
+# apontam para /usr/share/xdg-desktop-portal/portals/, e na imagem esse é o lugar deles; copiados, trocavam o arquivo
+# do pacote por um link para si mesmo, e o portal ficava sem o GTK e sem a configuração do KalangoOS)
+find "$C/usr/share/xdg-desktop-portal/portals" -maxdepth 1 -type l -lname '/*' -delete
 d etc/xdg; cp -r sessao/dist/etc/xdg/. "$C/etc/xdg/"
 cp wallpapers/sdrustos-16x9-4k.png "$C/usr/share/kalango/papeis-de-parede/padrao.png"
 cp wallpapers/sdrustos-16x9-4k.png "$C/usr/share/kalango/papel-de-parede.png"

@@ -412,11 +412,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # key: the pinned commit + the build environment + the month (GTK 4 comes from the Ubuntu archive at build time)
+      # key: the pinned commit + the build environment and the crate list's script + the month (GTK 4 comes from the
+      # Ubuntu archive at build time)
       - name: Chave do cache
         id: chave
         env:
-          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml') }}
+          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml', 'imagem/lista-crates.sh') }}
         run: echo "chave=mind-${MIND_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -432,6 +433,7 @@ jobs:
             apps/kalango-mind/target/release/kalango-knowd
             apps/kalango-mind/target/release/kalango-mind
             apps/kalango-mind/target/release/kalango-mind-app
+            apps/kalango-mind/target/release/DEPENDENCIAS.txt
             pecas-manifesto/mind.txt
           key: ${{ steps.chave.outputs.chave }}
       - uses: ./.github/actions/preparar
@@ -447,8 +449,11 @@ jobs:
         run: |
           set -euo pipefail
           (cd apps/kalango-mind && cargo build --release --locked -p know-daemon -p know-cli -p know-app)
+          # (the crates and their licences, for the image's DEPENDENCIAS.txt: listed here, where they are downloaded)
+          imagem/lista-crates.sh apps/kalango-mind > apps/kalango-mind/target/release/DEPENDENCIAS.txt
           imagem/manifesto-pecas.sh gravar mind apps/kalango-mind/target/release/kalango-knowd \
-            apps/kalango-mind/target/release/kalango-mind apps/kalango-mind/target/release/kalango-mind-app
+            apps/kalango-mind/target/release/kalango-mind apps/kalango-mind/target/release/kalango-mind-app \
+            apps/kalango-mind/target/release/DEPENDENCIAS.txt
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir mind
 
@@ -621,6 +626,7 @@ jobs:
             apps/kalango-mind/target/release/kalango-knowd
             apps/kalango-mind/target/release/kalango-mind
             apps/kalango-mind/target/release/kalango-mind-app
+            apps/kalango-mind/target/release/DEPENDENCIAS.txt
             pecas-manifesto/mind.txt
           key: ${{ needs.mind.outputs.chave }}
           fail-on-cache-miss: true
