@@ -6409,7 +6409,7 @@
  "Save the replay": "リプレイを保存",
  "the last one you used": "前回使ったアプリ",
  "Remember for .{ext} files": ".{ext} ファイルに記憶する",
- "Remember for this kind of file": "この種類のファイルに記憶する",
+ "Remember for “{kind}” files": "「{kind}」ファイルに記憶する",
  "{app} wants to open a file": "{app} がファイルを開こうとしています",
  "this file": "このファイル",
  "The facts with a source, the hypotheses and what you confirmed live in Kalango Mind. Only the memory's controls are here.": "出典のある事実、仮説、あなたが確認したことは Kalango Mind にあります。ここにはメモリーの設定だけがあります。",

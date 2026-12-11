@@ -332,14 +332,6 @@
 "fill": "#E7E7EE"
 },
 {
-"name": "icon/check",
-"type": "vector",
-"x": 29.0,
-"y": 313.25,
-"w": 10.0,
-"h": 7.5
-},
-{
 "name": "Rótulo",
 "type": "text",
 "x": 51.0,

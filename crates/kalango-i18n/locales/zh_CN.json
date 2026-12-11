@@ -6409,7 +6409,7 @@
  "Save the replay": "保存回放",
  "the last one you used": "上次使用的",
  "Remember for .{ext} files": "记住用于 .{ext} 文件",
- "Remember for this kind of file": "记住用于此类文件",
+ "Remember for “{kind}” files": "记住用于“{kind}”文件",
  "{app} wants to open a file": "{app} 想要打开一个文件",
  "this file": "此文件",
  "The facts with a source, the hypotheses and what you confirmed live in Kalango Mind. Only the memory's controls are here.": "有来源的事实、假设和你确认过的内容都在 Kalango Mind 里。这里只有记忆的控制项。",

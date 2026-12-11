@@ -402,7 +402,9 @@ pub fn command_with_args(exec: &str, args: &[&str]) -> Result<String, String> {
 pub fn launch_info_with_args(info: &gio::DesktopAppInfo, args: &[&str]) -> Result<(), String> {
     let exec = info.commandline().ok_or_else(|| "no Exec".to_string())?;
     let line = command_with_args(&exec.to_string_lossy(), args)?;
-    let app = gio::AppInfo::create_from_commandline(&line, Some(&info.name()), gio::AppInfoCreateFlags::NONE).map_err(|e| e.to_string())?;
+    // (the entry's startup notification kept: the launch context gives the app its activation token)
+    let flags = if info.boolean("StartupNotify") { gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION } else { gio::AppInfoCreateFlags::NONE };
+    let app = gio::AppInfo::create_from_commandline(&line, Some(&info.name()), flags).map_err(|e| e.to_string())?;
     let ctx = gtk::gdk::Display::default().map(|d| d.app_launch_context());
     // (as launch_info: what the shell preloaded does not pass on)
     if let Some(c) = &ctx {

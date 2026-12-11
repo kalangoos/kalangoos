@@ -6409,7 +6409,7 @@
  "Save the replay": "Сохранить повтор",
  "the last one you used": "последнее, которым вы пользовались",
  "Remember for .{ext} files": "Запомнить для файлов .{ext}",
- "Remember for this kind of file": "Запомнить для этого типа файлов",
+ "Remember for “{kind}” files": "Запомнить для файлов «{kind}»",
  "{app} wants to open a file": "{app} хочет открыть файл",
  "this file": "этот файл",
  "The facts with a source, the hypotheses and what you confirmed live in Kalango Mind. Only the memory's controls are here.": "Факты с источником, гипотезы и то, что вы подтвердили, хранятся в Kalango Mind. Здесь только настройки памяти.",

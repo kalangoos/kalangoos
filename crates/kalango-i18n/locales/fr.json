@@ -6409,7 +6409,7 @@
  "Save the replay": "Enregistrer le replay",
  "the last one you used": "le dernier que vous avez utilisé",
  "Remember for .{ext} files": "Retenir pour les fichiers .{ext}",
- "Remember for this kind of file": "Retenir pour ce type de fichier",
+ "Remember for “{kind}” files": "Retenir pour les fichiers « {kind} »",
  "{app} wants to open a file": "{app} veut ouvrir un fichier",
  "this file": "ce fichier",
  "The facts with a source, the hypotheses and what you confirmed live in Kalango Mind. Only the memory's controls are here.": "Les faits sourcés, les hypothèses et ce que vous avez confirmé sont dans Kalango Mind. Ici, il n'y a que les réglages de la mémoire.",

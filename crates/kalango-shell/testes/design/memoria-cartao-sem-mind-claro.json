@@ -1,0 +1,96 @@
+{
+"variant": "memoria-cartao-sem-mind-claro",
+"node_id": 612845,
+"w": 492.0,
+"h": 132.0,
+"nodes": [
+{
+"name": "Kalango Mind",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 492.0,
+"h": 132.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 15.0,
+"y": 15.0,
+"w": 462.0,
+"h": 18.0
+},
+{
+"name": "glifo · memória",
+"type": "frame",
+"x": 15.0,
+"y": 15.0,
+"w": 18.0,
+"h": 18.0
+},
+{
+"name": "icon/brain",
+"type": "vector",
+"x": 17.45,
+"y": 18.2,
+"w": 13.11,
+"h": 11.66
+},
+{
+"name": "Agentes › Memória",
+"type": "text",
+"x": 41.0,
+"y": 16.5,
+"w": 81.0,
+"h": 15.0,
+"fill": "#322153",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 130.0,
+"y": 23.5,
+"w": 347.0,
+"h": 1.0
+},
+{
+"name": "O Kalango Mind não está instalado",
+"type": "text",
+"x": 15.0,
+"y": 43.0,
+"w": 462.0,
+"h": 28.0,
+"fill": "#3D3D4D",
+"text": "O Kalango Mind não está instalado. Ele guarda o que os seus agentes aprendem, com a fonte de cada fato, e as hipóteses que esperam por você."
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 15.0,
+"y": 81.0,
+"w": 462.0,
+"h": 36.0
+},
+{
+"name": "botão · Abrir a Central de Apps",
+"type": "instance",
+"x": 15.0,
+"y": 81.0,
+"w": 157.0,
+"h": 36.0,
+"fill": "#34CB79"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 31.0,
+"y": 92.0,
+"w": 125.0,
+"h": 14.0,
+"fill": "#FFFFFF",
+"text": "Abrir a Central de Apps"
+}
+]
+}

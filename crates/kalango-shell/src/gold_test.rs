@@ -10,7 +10,16 @@
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+
+/// The person's own files a test of these screens could touch by mistake (the default apps, the portal's permission
+/// store, the Mind's store), with when each last changed: the same at the test's end, or it leaked.
+static REAL_FILES: Mutex<Vec<(PathBuf, Option<SystemTime>)>> = Mutex::new(Vec::new());
+
+fn when_changed(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
 
 /// Straight (not premultiplied) RGBA pixels.
 pub struct Image {
@@ -82,6 +91,11 @@ pub fn isolated(name: &str) -> Option<PathBuf> {
         "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n<include ignore_missing=\"yes\">/etc/fonts/fonts.conf</include>\n{}<cachedir>{}</cachedir>\n</fontconfig>\n",
         inter.map(|d| format!("<dir>{}</dir>\n", d.display())).unwrap_or_default(), dir.join("fc").display());
     std::fs::write(dir.join("fonts.conf"), fonts).ok()?;
+    // (the person's home, before the test's takes its place)
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        let files = [".config/mimeapps.list", ".local/share/applications/mimeapps.list", ".local/share/flatpak/db", ".local/share/kalango/mind"];
+        *REAL_FILES.lock().unwrap() = files.iter().map(|f| (home.join(f), when_changed(&home.join(f)))).collect();
+    }
     // (GTK has not started in this process yet: one GTK test per process)
     for (k, v) in [
         ("LANGUAGE", "pt_BR".into()),
@@ -273,6 +287,23 @@ pub fn side_by_side(a: &Image, b: &Image, bg: [u8; 3], path: &Path) {
 }
 
 /// Where the captures go: `$KALANGO_CAPTURAS`, or the test's own folder.
+/// The test's folders taken away at its end, after checking nothing of the person's changed; its captures stay (in `KALANGO_CAPTURAS`, or in the test's own
+/// `capturas`, the only thing then left of it).
+pub fn clean(dir: &Path) {
+    for (p, before) in REAL_FILES.lock().unwrap().iter() {
+        assert_eq!(when_changed(p), *before, "the test touched the person's {}", p.display());
+    }
+    let own = std::env::var_os("KALANGO_CAPTURAS").is_none();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if !(own && e.file_name() == "capturas") {
+            let _ = std::fs::remove_dir_all(e.path()).or_else(|_| std::fs::remove_file(e.path()));
+        }
+    }
+    if !own {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
 pub fn captures(dir: &Path) -> PathBuf {
     std::env::var_os("KALANGO_CAPTURAS").map(PathBuf::from).unwrap_or_else(|| dir.join("capturas"))
 }

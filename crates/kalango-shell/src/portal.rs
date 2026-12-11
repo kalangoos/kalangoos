@@ -158,7 +158,22 @@ fn filter_variant(f: &Filtro) -> glib::Variant {
 
 /// (ua{sv}): built from its parts — a tuple holding a Variant would box it as "v".
 fn reply(inv: gio::DBusMethodInvocation, response: u32, results: glib::VariantDict) {
-    inv.return_value(Some(&glib::Variant::tuple_from_iter([response.to_variant(), results.end()])));
+    inv.return_value(Some(&reply_value(response, results)));
+}
+
+fn reply_value(response: u32, results: glib::VariantDict) -> glib::Variant {
+    glib::Variant::tuple_from_iter([response.to_variant(), results.end()])
+}
+
+/// ChooseApplication's results: the app chosen (a desktop id without ".desktop") and, when there is one, the token
+/// that lets it take the focus.
+fn chosen(id: &str, token: Option<String>) -> glib::VariantDict {
+    let d = glib::VariantDict::new(None);
+    d.insert_value("choice", &id.to_variant());
+    if let Some(t) = token {
+        d.insert_value("activation_token", &t.to_variant());
+    }
+    d
 }
 
 fn choose(method: &str, params: &glib::Variant, inv: gio::DBusMethodInvocation, c: &gio::DBusConnection) {
@@ -364,7 +379,8 @@ fn choose_application(params: &glib::Variant, inv: gio::DBusMethodInvocation, c:
     if debug() {
         eprintln!("debug portal: ChooseApplication de «{}» ({content_type}, {} escolhas)", req.app, req.choices.len());
     }
-    let reg = std::rc::Rc::new(RefCell::new(request_object(c, &handle, app_chooser::withdraw)));
+    let h = handle.clone();
+    let reg = std::rc::Rc::new(RefCell::new(request_object(c, &handle, move || app_chooser::withdraw(&h))));
     let (c2, reg2) = (c.clone(), reg.clone());
     app_chooser::ask(&handle, req, move |answer| {
         if let Some(r) = reg2.borrow_mut().take() {
@@ -372,11 +388,7 @@ fn choose_application(params: &glib::Variant, inv: gio::DBusMethodInvocation, c:
         }
         match answer {
             Answer::Open { id, remember } => {
-                let d = glib::VariantDict::new(None);
-                d.insert_value("choice", &id.to_variant());
-                if let Some(t) = activation_token(&id) {
-                    d.insert_value("activation_token", &t.to_variant());
-                }
+                let d = chosen(&id, activation_token(&id));
                 if remember {
                     app_chooser::remember(&c2, &app_id, &content_type, &id, move || reply(inv, 0, d));
                 } else {
@@ -570,8 +582,14 @@ pub fn start() {
     let Ok(c) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return };
     activation_environment(&c);
     let info = gio::DBusNodeInfo::for_xml(XML).expect("portal XML");
-    for nome in ["org.freedesktop.impl.portal.FileChooser", "org.freedesktop.impl.portal.Access", "org.freedesktop.impl.portal.ScreenCast",
-        "org.freedesktop.impl.portal.Settings", "org.freedesktop.impl.portal.Print", "org.freedesktop.impl.portal.AppChooser"] {
+    for nome in [
+        "org.freedesktop.impl.portal.FileChooser",
+        "org.freedesktop.impl.portal.Access",
+        "org.freedesktop.impl.portal.ScreenCast",
+        "org.freedesktop.impl.portal.Settings",
+        "org.freedesktop.impl.portal.Print",
+        "org.freedesktop.impl.portal.AppChooser",
+    ] {
         let iface = info.lookup_interface(nome).expect("portal interface");
         let c2 = c.clone();
         let r = c
@@ -623,5 +641,19 @@ mod tests {
         d.insert_value("uris", &vec!["file:///tmp/a"].to_variant());
         let v = glib::Variant::tuple_from_iter([0u32.to_variant(), d.end()]);
         assert_eq!(v.type_().as_str(), "(ua{sv})");
+    }
+
+    /// ChooseApplication's answer as the portal reads it: (ua{sv}) with the app in "choice" (a string, no ".desktop").
+    #[test]
+    fn the_chosen_app_is_answered_as_the_portal_reads_it() {
+        let v = reply_value(0, chosen("os.kalango.Editor", Some("tok".into())));
+        assert_eq!(v.type_().as_str(), "(ua{sv})");
+        assert_eq!(v.child_value(0).get::<u32>(), Some(0));
+        let results = glib::VariantDict::new(Some(&v.child_value(1)));
+        assert_eq!(results.lookup_value("choice", None).and_then(|c| c.get::<String>()).as_deref(), Some("os.kalango.Editor"));
+        assert_eq!(results.lookup_value("activation_token", None).and_then(|c| c.get::<String>()).as_deref(), Some("tok"));
+        let v = reply_value(0, chosen("firefox", None));
+        assert!(glib::VariantDict::new(Some(&v.child_value(1))).lookup_value("activation_token", None).is_none());
+        assert_eq!(reply_value(1, glib::VariantDict::new(None)).type_().as_str(), "(ua{sv})");
     }
 }

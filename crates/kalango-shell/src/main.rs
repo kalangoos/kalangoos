@@ -91,7 +91,7 @@ mod descrever;
 mod emoji;
 mod osd;
 #[cfg(test)]
-mod ouro_teste;
+mod gold_test;
 mod osk;
 mod alertas;
 mod bluez_agent;

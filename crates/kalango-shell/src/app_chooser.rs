@@ -17,7 +17,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use kalango_i18n::{tr, trf};
 use kalango_movimento::Animavel;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -108,11 +108,41 @@ pub fn extension(name: &str) -> Option<String> {
     (!stem.is_empty() && !ext.is_empty() && ext.len() <= 12 && ext.chars().all(|c| c.is_alphanumeric())).then(|| ext.to_lowercase())
 }
 
-pub fn remember_label(ext: Option<&str>) -> String {
-    match ext {
-        Some(e) => trf("Remember for .{ext} files", &[("ext", e.to_string())]),
-        None => tr("Remember for this kind of file").to_string(),
+/// What "Lembrar" says, from the type it saves (the request's `content_type`): "Lembrar para arquivos .md" only when
+/// the file's name gives exactly that type, otherwise the type's own name. None for a link scheme
+/// (`x-scheme-handler/…`) or without a type: an app may send "foto.png" with `x-scheme-handler/https`, and a box
+/// saying ".png" would change the app of every https link.
+pub fn remember_label(content_type: &str, name_gives_the_type: bool, ext: Option<&str>, description: &str) -> Option<String> {
+    if content_type.is_empty() || content_type.starts_with("x-scheme-handler/") {
+        return None;
     }
+    match ext.filter(|_| name_gives_the_type) {
+        Some(e) => Some(trf("Remember for .{ext} files", &[("ext", e.to_string())])),
+        None => (!description.trim().is_empty()).then(|| trf("Remember for “{kind}” files", &[("kind", description.trim().to_string())])),
+    }
+}
+
+/// The same, with what GIO says of the file's extension and of the type: the label names the extension only when the
+/// extension alone gives the type that is saved (a `backup.tar.gz`, a compressed tar, is not every `.gz` file).
+fn remember_label_for(content_type: &str, file_name: &str) -> Option<String> {
+    if content_type.is_empty() {
+        return None;
+    }
+    let name = Path::new(file_name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = extension(&name);
+    let gives = ext.as_ref().is_some_and(|e| gio::content_type_equals(&type_of_name(&format!("x.{e}")), content_type));
+    remember_label(content_type, gives, ext.as_deref(), &gio::content_type_get_description(content_type))
+}
+
+/// GIO's type for a file's name alone. (gio-rs 0.20 hands GIO an empty buffer, never "no data": GIO then sniffs an
+/// empty file, and where two types share the extension, as with .png or .html, it answers "application/x-zerosize".)
+fn type_of_name(name: &str) -> String {
+    use glib::translate::from_glib_full;
+    let Ok(name) = std::ffi::CString::new(name) else { return String::new() };
+    // SAFETY: a NUL-terminated name, no data (NULL and 0) and no "uncertain" out-parameter, all of which GIO accepts;
+    // the string it returns is ours to free, which from_glib_full does
+    let t: glib::GString = unsafe { from_glib_full(gio::ffi::g_content_type_guess(name.as_ptr(), std::ptr::null(), 0, std::ptr::null_mut())) };
+    t.to_string()
 }
 
 /// What the file is: its type, its size and its folder ("Texto em Markdown · 4 KB · Trabalho/"), what is known.
@@ -232,6 +262,8 @@ pub fn remember(c: &gio::DBusConnection, app_id: &str, content_type: &str, choic
 pub(crate) struct Card {
     pub root: gtk::Box,
     requester_icon: gtk::Image,
+    /// (an app with no icon the theme has: the apps glyph)
+    requester_glyph: gtk::Image,
     requester: gtk::Label,
     title: gtk::Label,
     summary: gtk::Label,
@@ -244,6 +276,8 @@ pub(crate) struct Card {
     open: gtk::Button,
     content_type: RefCell<String>,
     last: RefCell<Option<String>>,
+    /// counts the requests shown (the file's size, read away from the screen, goes only to the one that asked it)
+    shown: Cell<u64>,
     /// a row double-clicked (or Enter): open with it
     on_open: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -270,6 +304,9 @@ impl Card {
         requester_icon.set_pixel_size(16);
         requester_icon.set_valign(Align::Center);
         head.append(&requester_icon);
+        let requester_glyph = ui_icon("apps-n", "#8E8F99", 16);
+        requester_glyph.set_valign(Align::Center);
+        head.append(&requester_glyph);
         let requester = line("", "abrir-com-pedido");
         head.append(&requester);
         root.append(&head);
@@ -319,6 +356,7 @@ impl Card {
         Rc::new(Card {
             root,
             requester_icon,
+            requester_glyph,
             requester,
             title,
             summary,
@@ -331,6 +369,7 @@ impl Card {
             open,
             content_type: RefCell::default(),
             last: RefCell::default(),
+            shown: Cell::new(0),
             on_open: RefCell::default(),
         })
     }
@@ -340,29 +379,49 @@ impl Card {
         let app = if req.app.trim().is_empty() { tr("An app").to_string() } else { req.app.clone() };
         // (an icon the theme has: a name it lacks would draw the "missing" picture)
         let theme = gdk::Display::default().map(|d| gtk::IconTheme::for_display(&d));
-        match req.app_icon.as_ref().filter(|i| theme.as_ref().is_some_and(|t| t.has_gicon(*i))) {
-            Some(i) => self.requester_icon.set_from_gicon(i),
-            None => self.requester_icon.set_icon_name(Some("application-x-executable")),
+        let icon = req.app_icon.as_ref().filter(|i| theme.as_ref().is_some_and(|t| t.has_gicon(*i)));
+        if let Some(i) = icon {
+            self.requester_icon.set_from_gicon(i);
         }
+        self.requester_icon.set_visible(icon.is_some());
+        self.requester_glyph.set_visible(icon.is_none());
         self.requester.set_text(&trf("{app} wants to open a file", &[("app", app)]));
         let name = if req.file_name.is_empty() { tr("this file").to_string() } else { req.file_name.clone() };
         self.title.set_text(&trf("How to open “{name}”?", &[("name", name)]));
         let description = if req.content_type.is_empty() { String::new() } else { gio::content_type_get_description(&req.content_type).to_string() };
-        let file = req.uri.as_deref().map(gio::File::for_uri);
-        let size = file.as_ref().and_then(|f| f.path()).and_then(|p| std::fs::metadata(p).ok()).filter(|m| m.is_file()).map(|m| m.len());
         let folder = req.uri.as_deref().and_then(folder_of);
-        let s = summary(&description, size, folder.as_deref());
-        self.summary.set_text(&s);
-        self.summary.set_visible(!s.is_empty());
+        self.show_summary(&description, None, folder.as_deref());
+        // the size from the file system away from the screen (a slow disk or a network folder never holds the card)
+        let shown = self.shown.get() + 1;
+        self.shown.set(shown);
+        if let Some(path) = req.uri.as_deref().and_then(|u| gio::File::for_uri(u).path()) {
+            let w = Rc::downgrade(self);
+            crate::lateral::em_segundo_plano(
+                move || std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len()),
+                move |size| {
+                    if let Some(c) = w.upgrade().filter(|c| c.shown.get() == shown && size.is_some()) {
+                        c.show_summary(&description, size, folder.as_deref());
+                    }
+                },
+            );
+        }
         *self.content_type.borrow_mut() = req.content_type.clone();
         *self.last.borrow_mut() = req.last_choice.as_deref().map(desktop_id);
-        self.remember.set_label(Some(&remember_label(extension(&req.file_name).as_deref())));
+        // (what the box says and what it saves come from the same type: no label, no box)
+        let label = remember_label_for(&req.content_type, &req.file_name);
+        self.remember.set_label(label.as_deref());
         self.remember.set_active(false);
-        self.remember.set_visible(!req.content_type.is_empty());
+        self.remember.set_visible(label.is_some());
         // a new request starts on its first app, not on the one picked in the last
         self.rows.borrow_mut().clear();
         self.set_choices(&req.choices);
         self.scroller.vadjustment().set_value(0.0);
+    }
+
+    fn show_summary(&self, description: &str, size: Option<u64>, folder: Option<&str>) {
+        let s = summary(description, size, folder);
+        self.summary.set_text(&s);
+        self.summary.set_visible(!s.is_empty());
     }
 
     /// The apps (again, for UpdateChoices): the one chosen stays chosen when it is still there.
@@ -480,7 +539,12 @@ struct Dialog {
     away: Cell<bool>,
     /// who asked (the card goes over its window)
     app_id: RefCell<String>,
+    /// requests that came while one was open, in order: each is shown when the one before it is answered
+    waiting: RefCell<VecDeque<Waiting>>,
 }
+
+/// A request waiting for its turn: its handle, what it asks and who gets the answer.
+type Waiting = (String, Request, Done);
 
 thread_local! {
     static DIALOG: RefCell<Option<Rc<Dialog>>> = const { RefCell::new(None) };
@@ -508,6 +572,7 @@ fn dialog() -> Option<Rc<Dialog>> {
         handle: RefCell::default(),
         away: Cell::new(false),
         app_id: RefCell::default(),
+        waiting: RefCell::default(),
     });
     let w = Rc::downgrade(&d);
     *d.card.on_open.borrow_mut() = Some(Rc::new(move || {
@@ -533,8 +598,8 @@ fn dialog() -> Option<Rc<Dialog>> {
             d.look_in_the_store();
         }
     });
-    for (nome, b) in [("abrir com abrir", &d.card.open), ("abrir com cancelar", &d.card.cancel), ("abrir com procurar", &d.card.search)] {
-        crate::central::posicao_debug_sempre(nome, b.upcast_ref());
+    for (label, b) in [("abrir com abrir", &d.card.open), ("abrir com cancelar", &d.card.cancel), ("abrir com procurar", &d.card.search)] {
+        crate::central::posicao_debug_sempre(label, b.upcast_ref());
     }
     crate::central::posicao_debug_sempre("abrir com lembrar", d.card.remember.upcast_ref());
     // ↑ ↓ choose, Enter opens (on a button: that button), Esc cancels
@@ -593,8 +658,25 @@ impl Dialog {
         }
         self.handle.borrow_mut().clear();
         self.away.set(false);
-        self.close();
+        // the next request waiting takes the card; with none, it closes
+        let next = self.waiting.borrow_mut().pop_front();
+        match next {
+            Some((handle, req, next_done)) => self.start(&handle, req, next_done),
+            None => self.close(),
+        }
         done(a);
+    }
+
+    fn start(self: &Rc<Self>, handle: &str, req: Request, done: Done) {
+        if debug() {
+            eprintln!("debug abrir com: «{}» pede um app para {} ({}, {} escolhas)", req.app, req.file_name, req.content_type, req.choices.len());
+        }
+        *self.handle.borrow_mut() = handle.to_string();
+        *self.app_id.borrow_mut() = req.app_id.clone();
+        self.away.set(false);
+        self.card.fill(&req);
+        *self.done.borrow_mut() = Some(done);
+        self.show();
     }
 
     fn close(self: &Rc<Self>) {
@@ -609,6 +691,13 @@ impl Dialog {
     }
 
     fn show(self: &Rc<Self>) {
+        // on the output of the window that asked (the card goes over it); with none in view, where niri puts it
+        let output = parent_window(&self.app_id.borrow()).and_then(|(_, o)| o);
+        let monitor = output.and_then(|o| {
+            let ms = gdk::Display::default()?.monitors();
+            (0..ms.n_items()).filter_map(|i| ms.item(i).and_downcast::<gdk::Monitor>()).find(|m| m.connector().is_some_and(|c| c == o))
+        });
+        self.window.set_monitor(monitor.as_ref());
         self.place_once_sized();
         self.window.present();
         crate::superficies::take_keyboard(&self.window);
@@ -629,7 +718,7 @@ impl Dialog {
             }
             // (the card's own height: the motion wrapper's measure counts its margins, the last request's place)
             let height = f64::from(d.card.root.measure(Orientation::Vertical, CARD_WIDTH).1);
-            match parent_tile(&d.app_id.borrow()).map(|t| card_place(t, (f64::from(CARD_WIDTH), height), screen)) {
+            match parent_window(&d.app_id.borrow()).map(|(t, _)| card_place(t, (f64::from(CARD_WIDTH), height), screen)) {
                 Some((x, y)) => {
                     d.motion.set_halign(Align::Start);
                     d.motion.set_valign(Align::Start);
@@ -670,9 +759,9 @@ impl Dialog {
     }
 }
 
-/// The asking app's window as niri shows it (x, y, width, height of its tile, logical pixels on the output): the one of
-/// that app in view, the focused one first; without an app id, the window in focus.
-fn parent_tile(app_id: &str) -> Option<(f64, f64, f64, f64)> {
+/// The asking app's window as niri shows it: its tile (x, y, width, height, logical pixels on its output) and that
+/// output's name. The one of that app in view, the focused one first; without an app id, the window in focus.
+fn parent_window(app_id: &str) -> Option<((f64, f64, f64, f64), Option<String>)> {
     let s = crate::shell_atual()?;
     let windows = s.estado.janelas.borrow();
     let w = windows
@@ -680,7 +769,8 @@ fn parent_tile(app_id: &str) -> Option<(f64, f64, f64, f64)> {
         .filter(|j| !j.minimizada && j.pos.is_some() && if app_id.is_empty() { j.focada } else { j.app_id == app_id })
         .max_by_key(|j| (j.focada, j.foco_em))?;
     let (x, y) = w.pos?;
-    Some((x, y, w.tile.0, w.tile.1))
+    let output = w.espaco.and_then(|e| s.estado.espacos.borrow().iter().find(|x| x.id == e).map(|x| x.saida.clone()));
+    Some(((x, y, w.tile.0, w.tile.1), output))
 }
 
 /// Where the card's corner goes: its middle on the window's, inside the screen (8 px from its edges).
@@ -689,38 +779,45 @@ pub fn card_place((x, y, w, h): (f64, f64, f64, f64), (cw, ch): (f64, f64), (sw,
     (fit(x + (w - cw) / 2.0, cw, sw), fit(y + (h - ch) / 2.0, ch, sh))
 }
 
-/// Asks; `done` gets the answer (one request at a time: an earlier one still open is answered "cancel").
+/// Asks; `done` gets the answer. One request at a time: one that comes while another is open waits for its turn.
 pub fn ask(handle: &str, req: Request, done: impl FnOnce(Answer) + 'static) {
     let Some(d) = dialog() else {
         done(Answer::Cancel);
         return;
     };
-    if let Some(before) = d.done.borrow_mut().take() {
-        before(Answer::Cancel);
+    if d.done.borrow().is_some() {
+        if debug() {
+            eprintln!("debug abrir com: «{}» espera a vez ({} antes)", req.app, d.waiting.borrow().len() + 1);
+        }
+        d.waiting.borrow_mut().push_back((handle.to_string(), req, Box::new(done)));
+        return;
     }
-    if debug() {
-        eprintln!("debug abrir com: «{}» pede um app para {} ({}, {} escolhas)", req.app, req.file_name, req.content_type, req.choices.len());
-    }
-    *d.handle.borrow_mut() = handle.to_string();
-    *d.app_id.borrow_mut() = req.app_id.clone();
-    d.away.set(false);
-    d.card.fill(&req);
-    *d.done.borrow_mut() = Some(Box::new(done));
-    d.show();
+    d.start(handle, req, Box::new(done));
 }
 
-/// UpdateChoices: the portal's list changed while the card is open (an app installed or removed).
+/// UpdateChoices: the portal's list changed while the request is open (an app installed or removed).
 pub fn update(handle: &str, choices: &[String]) {
     let Some(d) = DIALOG.with(|d| d.borrow().clone()) else { return };
     if d.done.borrow().is_some() && *d.handle.borrow() == handle {
         d.card.set_choices(choices);
+    } else if let Some((_, req, _)) = d.waiting.borrow_mut().iter_mut().find(|(h, ..)| h == handle) {
+        req.choices = choices.to_vec();
     }
 }
 
-/// Closes a request still open (the app gave up): answered "cancel".
-pub fn withdraw() {
-    if let Some(d) = DIALOG.with(|d| d.borrow().clone()) {
+/// Closes a request still open (the app gave up, or left): answered "cancel"; one still waiting leaves the line.
+pub fn withdraw(handle: &str) {
+    let Some(d) = DIALOG.with(|d| d.borrow().clone()) else { return };
+    if d.done.borrow().is_some() && *d.handle.borrow() == handle {
         d.answer(Answer::Cancel);
+        return;
+    }
+    let gone = {
+        let mut w = d.waiting.borrow_mut();
+        w.iter().position(|(h, ..)| h == handle).and_then(|i| w.remove(i))
+    };
+    if let Some((.., done)) = gone {
+        done(Answer::Cancel);
     }
 }
 
@@ -760,7 +857,32 @@ mod tests {
         assert_eq!(extension(".bashrc"), None);
         assert_eq!(extension("LEIA-ME"), None);
         assert_eq!(extension("a.com espaço"), None);
-        assert!(remember_label(Some("md")).contains(".md"));
+    }
+
+    #[test]
+    fn remember_says_the_type_it_saves() {
+        let ext = |e: &str| Some(trf("Remember for .{ext} files", &[("ext", e.to_string())]));
+        let kind = |k: &str| Some(trf("Remember for “{kind}” files", &[("kind", k.to_string())]));
+        // the name gives the type: its extension
+        assert_eq!(remember_label("text/markdown", true, Some("md"), "Markdown document"), ext("md"));
+        // a name of another type, or none: the type's own name, never the name's extension
+        assert_eq!(remember_label("text/html", false, Some("png"), "HTML document"), kind("HTML document"));
+        assert_eq!(remember_label("text/plain", true, None, "Plain text document"), kind("Plain text document"));
+        // a link scheme, no type, or a type with no name: no box
+        assert_eq!(remember_label("x-scheme-handler/https", true, Some("png"), "https"), None);
+        assert_eq!(remember_label("", true, Some("png"), ""), None);
+        assert_eq!(remember_label("text/html", false, Some("png"), " "), None);
+        // with GIO: "foto.png" sent as a link or as HTML never says ".png"
+        assert_eq!(remember_label_for("x-scheme-handler/https", "foto.png"), None);
+        assert_eq!(remember_label_for("text/html", "foto.png"), kind(gio::content_type_get_description("text/html").as_str()));
+        assert_eq!(remember_label_for("image/png", "/a/foto.PNG"), ext("png"));
+        // (extensions two types share: the name alone gives the first, never "an empty file")
+        assert_eq!(type_of_name("x.png"), "image/png");
+        assert_eq!(remember_label_for("text/html", "pagina.html"), ext("html"));
+        assert_eq!(remember_label_for("text/markdown", "Orla · reunião 18-11.md"), ext("md"));
+        // a compressed tar is not every ".gz" file: the type's name
+        let tar = "application/x-compressed-tar";
+        assert_eq!(remember_label_for(tar, "backup.tar.gz"), kind(gio::content_type_get_description(tar).as_str()));
     }
 
     #[test]
@@ -865,7 +987,7 @@ mod tests {
     /// and the answer is the chosen app. The icon of who asked is masked (the test has no Kalango Mind icon).
     #[test]
     fn the_card_matches_the_design() {
-        use crate::ouro_teste as o;
+        use crate::gold_test as o;
         let Some(dir) = o::isolated("abrir-com") else {
             eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
             return;
@@ -930,7 +1052,9 @@ mod tests {
                 got.0 == want.0 && f64::from(got.1.abs_diff(want.1)) <= if light { tol } else { 0.0 },
                 format!("{variant}: the card's size {got:?}, in the design {want:?}"),
             );
-            at("quem pede (ícone)", card.requester_icon.upcast_ref(), "app/Kalango Mind", "frame", true);
+            // (no app icon in the test's theme: the apps glyph in its place)
+            assert!(card.requester_glyph.is_visible() && !card.requester_icon.is_visible());
+            at("quem pede (ícone)", card.requester_glyph.upcast_ref(), "app/Kalango Mind", "frame", true);
             at("quem pede", card.requester.upcast_ref(), "quem pede", "text", false);
             at("título", card.title.upcast_ref(), "Como abrir “dados.csv”?", "text", false);
             at("tipo, tamanho e pasta", card.summary.upcast_ref(), "Tabela separada por vírgulas · 2,1 MB · ", "text", false);
@@ -982,6 +1106,58 @@ mod tests {
             uri: None,
         });
         assert_eq!(card.answer(), Some(Answer::Open { id: "os.kalango.Editor".into(), remember: false }));
-        let _ = std::fs::remove_dir_all(dir.join("fc"));
+        // a picture's name sent as an https link: no box (it would change the app of every link), and no "remember"
+        card.remember.set_active(true);
+        card.fill(&Request {
+            app_id: String::new(),
+            app: "Kalango Mind".into(),
+            app_icon: None,
+            choices: s(&["firefox"]),
+            last_choice: None,
+            content_type: "x-scheme-handler/https".into(),
+            file_name: "foto.png".into(),
+            uri: None,
+        });
+        card.remember.set_active(true);
+        assert!(!card.remember.is_visible());
+        assert_eq!(card.answer(), Some(Answer::Open { id: "firefox".into(), remember: false }));
+        // requests at once: each waits for its turn (one coming never answers another), UpdateChoices reaches one
+        // waiting, and one withdrawn (its app gone) leaves the line answered "cancel"
+        let app = gtk::Application::new(Some("os.kalango.TesteAbrirCom"), gio::ApplicationFlags::NON_UNIQUE);
+        app.register(gio::Cancellable::NONE).unwrap();
+        let answers: Rc<RefCell<Vec<(u8, Answer)>>> = Rc::default();
+        for (n, handle) in [(1u8, "/r/1"), (2, "/r/2"), (3, "/r/3")] {
+            let a = answers.clone();
+            let req = Request {
+                app_id: String::new(),
+                app: "Kalango Mind".into(),
+                app_icon: None,
+                choices: s(&["firefox", "os.kalango.Terminal", "os.kalango.Editor"]),
+                last_choice: Some("os.kalango.Editor".into()),
+                content_type: "text/markdown".into(),
+                file_name: format!("nota {n}.md"),
+                uri: None,
+            };
+            ask(handle, req, move |x| a.borrow_mut().push((n, x)));
+        }
+        o::run(300);
+        let d = DIALOG.with(|d| d.borrow().clone()).expect("the chooser's window");
+        assert!(answers.borrow().is_empty(), "a request answered by another coming: {:?}", answers.borrow());
+        assert_eq!(*d.handle.borrow(), "/r/1");
+        update("/r/2", &s(&["os.kalango.Terminal"]));
+        withdraw("/r/3");
+        assert_eq!(*answers.borrow(), [(3, Answer::Cancel)]);
+        d.open();
+        assert_eq!(answers.borrow()[1], (1, Answer::Open { id: "os.kalango.Editor".into(), remember: false }));
+        // the next one on the card, with the list UpdateChoices gave it
+        assert_eq!(*d.handle.borrow(), "/r/2");
+        assert_eq!(d.card.rows.borrow().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["os.kalango.Terminal"]);
+        withdraw("/r/1");
+        assert_eq!(answers.borrow().len(), 2, "an old handle closed the open request");
+        withdraw("/r/2");
+        assert_eq!(answers.borrow()[2], (2, Answer::Cancel));
+        assert!(d.done.borrow().is_none() && d.waiting.borrow().is_empty());
+        o::run(400);
+        o::clean(&dir);
     }
 }
