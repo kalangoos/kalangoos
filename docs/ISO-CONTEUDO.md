@@ -487,5 +487,5 @@ esteira as guarda quando a rodada falha.
   shell tem o próprio `AppChooser` (o "Abrir com" do KalangoOS), declarado no `kalango.portal` e no `kalangoos-portals.conf`.
 - O novo ambiente da sessão vale para todos os apps (o portal, e com ele o seletor e a captura de tela do KalangoOS): na VM
   só o Mind foi exercitado; do Remote e do Audio ela confere a presença e as bibliotecas.
-- O botão "Abrir o Kalango Mind" em Configurações › Agentes › Memória (seção 5.4 do `TELAS.md` do Mind) precisa do
-  desenho no Design System antes do código.
+- O botão "Abrir o Kalango Mind" (seção 5.4 do `TELAS.md` do Mind) está no cartão do Mind na Central › Memória,
+  desenhado na página 17 do Design System; sem o app instalado, o cartão diz isso e oferece a Central de Apps.

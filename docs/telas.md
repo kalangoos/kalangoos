@@ -2,7 +2,7 @@
 
 Inventário gerado de `design/KalangoOS-DesignSystem.figcraft` (quadros de nível superior com 300 px ou mais).
 Situação: **feita** (implementada e comparada com o design), **parcial**, **—** (ainda não).
-Total: 210 quadros em 24 páginas.
+Total: 216 quadros em 24 páginas.
 
 ## 00 · Capa (1)
 

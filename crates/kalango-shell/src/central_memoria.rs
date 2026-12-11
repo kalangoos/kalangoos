@@ -183,7 +183,7 @@ impl Memoria {
         l.set_hexpand(true);
         anon.append(&l);
         painel.append(&anon);
-        let mind = MindCard::new(Rc::downgrade(shell));
+        let mind = MindCard::new(Rc::downgrade(shell), compacta);
         mind.root.set_margin_top(12);
         painel.append(&mind.root);
         let espaco = caixa(Orientation::Vertical, 0, "");
@@ -552,13 +552,23 @@ pub(crate) fn mind_numbers(json: &str) -> Option<(u64, u64)> {
     Some((v["assertions"].as_u64()?, v["reviews_pending"].as_u64().unwrap_or(0)))
 }
 
-/// "1 102": thousands apart by a no-break space, as the card writes its count.
+/// "1 102" (the design's, in Portuguese), "1,102" in English, "1.102" in German: thousands as the language writes them.
 pub(crate) fn grouped(n: u64) -> String {
+    grouped_in(n, kalango_i18n::active_locale())
+}
+
+pub(crate) fn grouped_in(n: u64, locale: Option<&str>) -> String {
+    let lang = locale.unwrap_or("en").split(['_', '-']).next().unwrap_or("en");
+    let sep = match lang {
+        "de" | "es" | "it" => '.',
+        "pt" | "fr" | "ru" => '\u{a0}',
+        _ => ',',
+    };
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('\u{a0}');
+            out.push(sep);
         }
         out.push(c);
     }
@@ -648,11 +658,14 @@ struct MindCard {
     open: gtk::Button,
     queue: gtk::Button,
     installed: Cell<bool>,
+    /// Which read of the numbers counts: the last one asked (an older one coming back later is dropped).
+    reading: Cell<u64>,
     shell: Weak<Shell>,
 }
 
 impl MindCard {
-    fn new(shell: Weak<Shell>) -> Rc<MindCard> {
+    /// `narrow`: in the narrow panel (340 px), the buttons one under the other.
+    fn new(shell: Weak<Shell>, narrow: bool) -> Rc<MindCard> {
         let root = caixa(Orientation::Vertical, 10, "central-cartao");
         root.add_css_class("memoria-mind");
         let head = caixa(Orientation::Horizontal, 8, "");
@@ -684,19 +697,24 @@ impl MindCard {
         text.set_max_width_chars(24);
         text.set_hexpand(true);
         root.append(&text);
-        let buttons = caixa(Orientation::Horizontal, 8, "");
+        // side by side as the design draws them; on the narrow panel one under the other (side by side they are wider than
+        // its 267 px for them, and would widen it). In the wide one (about 400 px) the longest pair of the 8 languages,
+        // French and Russian, is about 305
+        let buttons = caixa(if narrow { Orientation::Vertical } else { Orientation::Horizontal }, 8, "");
         let open = gtk::Button::with_label("");
         open.add_css_class("wifi-botao");
         open.add_css_class("principal");
-        buttons.append(&open);
         let queue = gtk::Button::with_label("");
         queue.add_css_class("wifi-botao");
         queue.add_css_class("memoria-mind-fila");
-        buttons.append(&queue);
+        for b in [&open, &queue] {
+            b.set_halign(Align::Start);
+            buttons.append(b);
+        }
         root.append(&buttons);
         crate::central::posicao_debug_sempre("memoria abrir o mind", open.upcast_ref());
         crate::central::posicao_debug_sempre("memoria fila do mind", queue.upcast_ref());
-        let c = Rc::new(MindCard { root, icon, glyph, count, text, open, queue, installed: Cell::new(false), shell });
+        let c = Rc::new(MindCard { root, icon, glyph, count, text, open, queue, installed: Cell::new(false), reading: Cell::new(0), shell });
         let w = Rc::downgrade(&c);
         c.open.connect_clicked(move |_| {
             if let Some(c) = w.upgrade() {
@@ -715,6 +733,8 @@ impl MindCard {
     /// Whether the app is there (it can be installed or removed while the page is open), and its numbers (on entering
     /// the page: the Central built for another page reads nothing).
     fn refresh(self: &Rc<Self>) {
+        let reading = self.reading.get() + 1;
+        self.reading.set(reading);
         let info = gio::DesktopAppInfo::new(MIND_DESKTOP);
         let installed = info.is_some();
         self.installed.set(installed);
@@ -743,7 +763,7 @@ impl MindCard {
         }
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(read_mind_numbers, move |n| {
-            if let Some(c) = w.upgrade() {
+            if let Some(c) = w.upgrade().filter(|c| c.reading.get() == reading) {
                 c.show_numbers(n);
             }
         });
@@ -846,9 +866,12 @@ mod tests {
         assert_eq!(mind_numbers(json), Some((1102, 9)));
         assert_eq!(mind_numbers(r#"{"assertions": 3}"#), Some((3, 0)));
         assert_eq!(mind_numbers("kalango-mind: o serviço não respondeu"), None);
-        assert_eq!(grouped(1102), "1\u{a0}102");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1_234_567), "1\u{a0}234\u{a0}567");
+        assert_eq!(grouped_in(1102, Some("pt_BR")), "1\u{a0}102");
+        assert_eq!(grouped_in(999, Some("pt_BR")), "999");
+        assert_eq!(grouped_in(1_234_567, Some("pt_BR")), "1\u{a0}234\u{a0}567");
+        assert_eq!(grouped_in(1102, None), "1,102");
+        assert_eq!(grouped_in(1102, Some("de")), "1.102");
+        assert_eq!(grouped_in(1102, Some("zh_CN")), "1,102");
     }
 
     #[test]
@@ -908,7 +931,7 @@ mod tests {
         // (the image's entry, with a program that exists anywhere: the test opens nothing)
         let text = include_str!("../../../imagem/mind/os.kalango.Mind.desktop").replace("Exec=kalango-mind-app", "Exec=true");
         std::fs::write(&entry, text).unwrap();
-        let card = MindCard::new(Weak::new());
+        let card = MindCard::new(Weak::new(), false);
         card.refresh();
         card.root.set_size_request(492, -1);
         // (its own height, not the window's: the window keeps the size of the card's first, taller state)
@@ -918,7 +941,9 @@ mod tests {
         window.set_child(Some(&card.root));
         window.present();
         o::run(1500);
-        // (the test has no Mind service: its read came back with no numbers; the design's, as the service would give)
+        // (the test has no Mind service: its read comes back with no numbers; the design's, as the service would give, and
+        // a read still on its way dropped)
+        card.reading.set(card.reading.get() + 1);
         card.show_numbers(Some((1102, 9)));
         o::run(300);
         assert!(card.installed.get());
@@ -996,6 +1021,22 @@ mod tests {
         // one item: said in the singular
         card.show_numbers(Some((1, 0)));
         assert_eq!(card.count.text(), "1 item");
+        // the narrow panel (340 px: 297 inside its padding and border): the buttons one under the other, the card no wider
+        // than that even at its natural width (the panel's box gives it its natural width when there is room)
+        let narrow = MindCard::new(Weak::new(), true);
+        narrow.refresh();
+        narrow.reading.set(narrow.reading.get() + 1);
+        narrow.show_numbers(Some((1102, 9)));
+        let narrow_window = gtk::Window::new();
+        narrow_window.set_decorated(false);
+        narrow_window.set_child(Some(&narrow.root));
+        narrow_window.present();
+        o::run(500);
+        let (min, natural, _, _) = narrow.root.measure(Orientation::Horizontal, -1);
+        assert!(natural <= 297, "the narrow card asks {min}..{natural} px: it must fit the panel");
+        let (open_at, queue_at) = (o::bounds(&narrow.open, &narrow.root), o::bounds(&narrow.queue, &narrow.root));
+        assert!(queue_at.1 >= open_at.1 + open_at.3, "the review button under the open one: {open_at:?} {queue_at:?}");
+        narrow_window.close();
         // the app removed while the page is open: the card says so and offers the Central de Apps (design "Memória · sem
         // o Kalango Mind"), light first (the theme the test is in), then dark; the memory's glyph is ours: not masked
         std::fs::remove_file(&entry).unwrap();
