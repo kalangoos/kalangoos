@@ -1466,7 +1466,20 @@ fn main() {
             let _ = std::io::stdout().flush();
         }
     };
-    if let cli::Cmd::Ask(request) = &cmd {
+    let asked = match &cmd {
+        cli::Cmd::Ask(request) => Some(request.clone()),
+        // (a program's request: what it says came from elsewhere is not her words, `request::from_parts`)
+        cli::Cmd::AskParts(json) => {
+            let parsed = serde_json::from_str::<serde_json::Value>(json).ok();
+            let Some(r) = parsed.as_ref().and_then(request::from_parts).filter(|r| !r.text.trim().is_empty()) else {
+                fail(tr("the request's parts are not valid").to_string());
+            };
+            agent.pasted.pending = r.pasted;
+            Some(r.text)
+        }
+        _ => None,
+    };
+    if let Some(request) = &asked {
         if let Err(e) = agent.ask(request, &emit, &mut confirm) {
             fail(e);
         }

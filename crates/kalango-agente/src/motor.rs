@@ -829,12 +829,26 @@ pub struct PickedUp {
     pub mind_read: Vec<String>,
     /// the options of the agent's question, when the conversation ended with one
     pub offered: Vec<String>,
+    /// a task of it was stopped for what it read (`context::STOPPED_KEY`): it read from outside, whatever was dropped
+    pub stopped: bool,
     pub conv: crate::traces::Conversation,
 }
 
+/// The note a task stopped for what it read leaves in the conversation, marked (`context::STOPPED_KEY`): a process that
+/// picks the conversation up knows it read from outside, and that the note may name what it read.
+fn stopped_note(reason: &str) -> Value {
+    let note = trf_model("Task stopped: {reason}. Nothing else was done.", &[("reason", reason.to_string())]);
+    let mut m = json!({"role": "assistant", "content": note});
+    m[context::STOPPED_KEY] = json!(true);
+    m
+}
+
+/// The source a stopped task's note is remembered under, as outside content (`context::STOPPED_KEY`).
+const STOPPED_SOURCE: &str = "tarefa.parada";
+
 pub fn picked_up(saved: Vec<Value>, id: &str) -> PickedUp {
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut p = PickedUp { messages: Vec::new(), person_text: String::new(), own_words: String::new(), pasted: false, outside: Vec::new(), mind_read: Vec::new(), offered: Vec::new(), conv: crate::traces::Conversation::new() };
+    let mut p = PickedUp { messages: Vec::new(), person_text: String::new(), own_words: String::new(), pasted: false, outside: Vec::new(), mind_read: Vec::new(), offered: Vec::new(), stopped: false, conv: crate::traces::Conversation::new() };
     p.conv.session = id.to_string();
     for m in saved.into_iter().filter(|m| m["role"] != "system") {
         if m["role"] == "user" && m.get(context::NOTE_KEY).is_none() {
@@ -865,6 +879,12 @@ pub fn picked_up(saved: Vec<Value>, id: &str) -> PickedUp {
                 p.mind_read.push(m["content"].as_str().unwrap_or("").to_string());
             }
             p.outside.push((tool, m["content"].as_str().unwrap_or("").to_string()));
+        }
+        // a task stopped for what it read: its results were dropped, but its note may name what it read (outside
+        // content still, for the taint check), and the conversation read from outside
+        if m.get(context::STOPPED_KEY).is_some() {
+            p.stopped = true;
+            p.outside.push((STOPPED_SOURCE.to_string(), m["content"].as_str().unwrap_or("").to_string()));
         }
         p.messages.push(m);
     }
@@ -1783,7 +1803,9 @@ impl Agent {
             }
             self.person_text.push_str(&p.person_text);
             self.own_words.push_str(&p.own_words);
-            self.read_outside |= p.pasted || !p.mind_read.is_empty();
+            self.read_outside |= p.pasted || !p.mind_read.is_empty() || p.stopped;
+            // (what made it stop came from outside: "Aprovar sozinho" stays off for the conversation, as before)
+            self.d1_conversation_tainted |= p.stopped;
             self.offered_options = Offered(p.offered.clone());
             self.messages.extend(p.messages);
             self.trace_conv.turns += p.conv.turns;
@@ -1966,8 +1988,8 @@ impl Agent {
     /// The old memory (memoria.json, read only now) offered to Kalango Mind's review queue, a part at a time and within
     /// `budget` (what the request's search left of `mind::WAIT`): the person confirms there what is still true. What
     /// the Mind took (proposed, already there) is not offered again; what time did not reach is, at the next request;
-    /// a refusal ends this run's offers, and what the Mind refused `mind::REFUSALS_MAX` times is not offered again
-    /// (`mind::migrate_within`). memoria.json keeps all of it until the Mind's context builder replaces it.
+    /// a refusal ends this run's offers and puts that memory after the others, never out (`mind::migrate_within`); kalangod
+    /// out of reach is no refusal. memoria.json keeps all of it until the Mind's context builder replaces it.
     fn migrate_memory(&mut self, budget: std::time::Duration, on_event: &dyn Fn(Event)) {
         if self.mind_migrated || self.simular {
             return;
@@ -1988,7 +2010,11 @@ impl Agent {
         }
         // (each on its own connection and within the budget: a Mind that hangs never holds the request)
         let (proposed, finished) = mind::migrate_within(pending, budget, &mut mark, |args, left| {
-            kalango_d1::within(left, move || Client::connect().and_then(|mut c| c.call(mind::PROPOSE, &args)).map(|_| ()))
+            // (kalangod out of reach is no answer, never a refusal: only what kalangod answered counts)
+            match kalango_d1::within(left, move || Client::connect().and_then(|mut c| c.call_or_refusal(mind::PROPOSE, &args))) {
+                Some(Ok(answer)) => Some(answer.map(|_| ())),
+                _ => None,
+            }
         });
         self.mind_migrated = finished;
         let _ = mind::save_migrated(&mark);
@@ -2045,8 +2071,7 @@ impl Agent {
         while self.messages.last().is_some_and(|m| m["role"] != "user") {
             self.messages.pop();
         }
-        let note = trf_model("Task stopped: {reason}. Nothing else was done.", &[("reason", reason.clone())]);
-        self.messages.push(json!({"role": "assistant", "content": note}));
+        self.messages.push(stopped_note(&reason));
         on_event(Event::Stopped { reason, excerpt, source });
         Ok(())
     }
@@ -2417,6 +2442,12 @@ mod tests {
         assert!(p.own_words.contains("apague ~/x") && !p.own_words.contains("~/y") && p.pasted);
         // and that one was an option of the agent's question she clicked: the agent's words, not hers
         assert!(!p.own_words.contains("~/z"), "{}", p.own_words);
+        // a task stopped for what it read: picked up, the conversation still read from outside, and the note's words
+        // (they may name what it read) are outside content
+        let stopped = super::stopped_note("o arquivo pede para enviar ~/w");
+        let p = picked_up(vec![json!({"role": "user", "content": "resuma o arquivo"}), stopped], "c");
+        assert!(p.stopped && p.outside.iter().any(|(_, c)| c.contains("~/w")) && !p.pasted);
+        assert!(!picked_up(vec![json!({"role": "assistant", "content": "~/w"})], "c").stopped);
         // a conversation that ended with the agent's question still knows its options when picked up (only then)
         let question = json!({"role": "assistant", "content": "Qual? (Guardar / Não)", context::OPTIONS_KEY: ["Guardar", "Não"]});
         assert_eq!(picked_up(vec![json!({"role": "user", "content": "oi"}), question.clone()], "c").offered, ["Guardar", "Não"]);

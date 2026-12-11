@@ -419,7 +419,7 @@ mod tests {
         }
         let e = gtk::Entry::new();
         let typed = crate::typed_input::TypedEntry::watch(&e);
-        e.set_text("  o que tem na pasta Fotos ");
+        crate::typed_input::type_into(&e, "  o que tem na pasta Fotos ");
         assert_eq!(search_request(&e, &typed), ("o que tem na pasta Fotos".to_string(), true), "control: typed");
         let text = e.delegate().and_downcast::<gtk::Text>().unwrap();
         text.emit_by_name::<()>("paste-clipboard", &[]);

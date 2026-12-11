@@ -300,7 +300,8 @@ impl VoiceMode {
         let text = self.text.borrow().clone();
         self.close();
         if let Some(s) = self.shell.borrow().upgrade() {
-            s.comando().abrir(&text);
+            // (her dictation: still her words in the bar)
+            s.comando().abrir_com(&text, true);
         }
     }
 

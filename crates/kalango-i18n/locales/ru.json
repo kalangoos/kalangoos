@@ -6437,5 +6437,6 @@
  "what a proposal is about is a name: it cannot start with a dash": "то, о чём предложение, — это имя: оно не может начинаться с дефиса",
  "Kalango Mind: {n} results": "Kalango Mind: {n} результатов",
  "Kalango Mind: showed a note": "Kalango Mind: показана заметка",
- "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "«{value}» написали не вы, а этот разговор читал содержимое извне: проверьте, прежде чем разрешить"
+ "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "«{value}» написали не вы, а этот разговор читал содержимое извне: проверьте, прежде чем разрешить",
+ "the request's parts are not valid": "части запроса недействительны"
 }

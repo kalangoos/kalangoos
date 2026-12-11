@@ -396,7 +396,8 @@ fn ask_widget(shell: &Rc<Shell>) -> gtk::Box {
                     e2.set_placeholder_text(Some(tr("What do you want to do?")));
                     if let Ok(t) = r {
                         if !t.trim().is_empty() {
-                            e2.set_text(t.trim());
+                            // (what she said: her words, as what she types)
+                            crate::typed_input::set_text_hers(&e2, t.trim());
                             e2.set_position(-1);
                         }
                     }

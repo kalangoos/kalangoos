@@ -56,6 +56,9 @@ pub const OPTIONS_KEY: &str = "opcoes_da_pergunta";
 /// On a request with pasted text: the parts the person typed herself around it (her own words still; kept with the
 /// conversation, so later turns still know).
 pub const TYPED_KEY: &str = "partes_digitadas";
+/// On the note of a task stopped for what it read (an order hidden in a file, a page, a note): what it read came from
+/// outside, and the note may name it (kept with the conversation, so a process that picks it up still knows).
+pub const STOPPED_KEY: &str = "parada_pelo_que_leu";
 /// Characters per token for estimates (LFM3 on Portuguese and JSON is ~2.6–3.4; the model's own count decides near
 /// the budget).
 pub const CHARS_PER_TOKEN: f64 = 2.8;
@@ -213,6 +216,7 @@ fn clean(m: &Value) -> Value {
         o.remove(CHOSEN_KEY);
         o.remove(OPTIONS_KEY);
         o.remove(TYPED_KEY);
+        o.remove(STOPPED_KEY);
     }
     m
 }

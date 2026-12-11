@@ -6437,5 +6437,6 @@
  "what a proposal is about is a name: it cannot start with a dash": "aquello de lo que trata una propuesta es un nombre: no puede empezar con un guion",
  "Kalango Mind: {n} results": "Kalango Mind: {n} resultados",
  "Kalango Mind: showed a note": "Kalango Mind: mostró una nota",
- "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "“{value}” no es algo que hayas escrito, y esta conversación leyó contenido de fuera: revísalo antes de permitirlo"
+ "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "“{value}” no es algo que hayas escrito, y esta conversación leyó contenido de fuera: revísalo antes de permitirlo",
+ "the request's parts are not valid": "las partes del pedido no son válidas"
 }

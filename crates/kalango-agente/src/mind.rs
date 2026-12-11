@@ -26,9 +26,6 @@ pub const WAIT: Duration = Duration::from_millis(1_500);
 const NOTES_MAX: u64 = 4;
 /// Old memories proposed in one run (the rest the next time).
 pub const MIGRATE_MAX: usize = 50;
-/// An old memory the Mind refused this many times (in as many runs) is not offered again: one the person turned down
-/// never settles otherwise, and it would keep the ones after it from being offered. (memoria.json still has it.)
-pub const REFUSALS_MAX: u32 = 3;
 /// A proposal, at most (characters): kalangod and the Mind say the same.
 pub const PROPOSAL_MAX: usize = 300;
 
@@ -439,7 +436,7 @@ pub fn save_notes(conversation: &std::path::Path, notes: &[String]) -> Result<()
 }
 
 /// Where the migration of the old memory stands (`memoria-migrada.json`): the ids no longer offered (the Mind took
-/// them, or refused them `REFUSALS_MAX` times) and how many times the Mind refused each of the others.
+/// them) and how many times each of the others was refused (it goes after the ones refused less).
 #[derive(Debug, Default, PartialEq)]
 pub struct Migrated {
     pub done: BTreeSet<u64>,
@@ -493,12 +490,14 @@ pub fn to_migrate(m: &Memoria, done: &BTreeSet<u64>) -> Vec<(u64, Value)> {
         .collect()
 }
 
-/// Offers the old memories (`to_migrate`) with `propose` until `budget` runs out, and marks done what the Mind took.
-/// What the time did not reach (a slow Mind, no answer) is left for the next request: the request never waits more
-/// than `budget` for it. A refusal ends the run (a full queue refuses them all) and is counted: what the Mind refused
-/// `REFUSALS_MAX` times is done, so one she turned down never keeps the rest from being offered. `propose` gets the
-/// arguments and the time left; `None` is no answer in time. Returns how many were proposed and whether this run is
-/// over (all offered, or a refusal): else the next request goes on.
+/// Offers the old memories (`to_migrate`) with `propose` until `budget` runs out, and marks done what the Mind took:
+/// only that. What the time did not reach (a slow Mind, no answer, kalangod out of reach) is left for the next request,
+/// uncounted: the request never waits more than `budget` for it. A refusal ends the run (a full queue refuses them all)
+/// and is counted, never marked done: a refusal does not say why (her queue full, the Mind stopped behind kalangod, or
+/// this memory), and a memory is never left out for it. The ones refused less go first, so one refused again and again
+/// never keeps the rest from being offered. `propose` gets the arguments and the time left; `None` is no answer.
+/// Returns how many were proposed and whether this run is over (all offered, or a refusal): else the next request goes
+/// on.
 pub fn migrate_within(
     pending: Vec<(u64, Value)>,
     budget: Duration,
@@ -507,6 +506,8 @@ pub fn migrate_within(
 ) -> (usize, bool) {
     let deadline = std::time::Instant::now() + budget;
     let mut proposed = 0;
+    let mut pending = pending;
+    pending.sort_by_key(|(id, _)| mark.refused.get(id).copied().unwrap_or(0));
     for (id, args) in pending {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
@@ -520,11 +521,7 @@ pub fn migrate_within(
             }
             Some(Err(_)) => {
                 let n = mark.refused.entry(id).or_insert(0);
-                *n += 1;
-                if *n >= REFUSALS_MAX {
-                    mark.refused.remove(&id);
-                    mark.done.insert(id);
-                }
+                *n = n.saturating_add(1);
                 return (proposed, true);
             }
             None => return (proposed, false),
@@ -562,13 +559,19 @@ mod tests {
         let ((n, over), tried) = run(&mut mark, "");
         assert_eq!((n, over, tried.len()), (1, true, 2));
         assert_eq!((mark.done.clone(), mark.refused.clone()), (BTreeSet::from([1]), [(2, 1)].into()));
-        // refused REFUSALS_MAX times: never offered again, and the ones after it go
-        for _ in 1..REFUSALS_MAX {
+        // refused: offered after the ones refused less, so the rest go; and never marked done, however many times (a
+        // refusal does not say why: her queue full, the Mind stopped behind kalangod)
+        let ((n, over), tried) = run(&mut mark, "");
+        assert_eq!((n, over, tried.last().map(String::as_str)), (3, true, Some("lembrança 2")));
+        for _ in 0..10 {
             run(&mut mark, "");
         }
-        assert!(mark.done.contains(&2) && mark.refused.is_empty(), "{mark:?}");
-        assert_eq!(run(&mut mark, "").0, (3, true));
-        assert_eq!(mark.done, BTreeSet::from([1, 2, 3, 4, 5]));
+        assert_eq!(mark.done, BTreeSet::from([1, 3, 4, 5]), "{mark:?}");
+        assert_eq!(mark.refused.get(&2), Some(&12));
+        // no answer (kalangod out of reach, a slow Mind) is never counted as a refusal
+        let mut lost = Migrated::default();
+        run(&mut lost, "lembrança 1");
+        assert!(lost.refused.is_empty() && lost.done.is_empty(), "{lost:?}");
         // the mark keeps both across runs
         let saved = Migrated { done: BTreeSet::from([7]), refused: [(9, 2)].into() };
         assert_eq!(Migrated::from_json(&serde_json::from_str(&saved.to_json().to_string()).unwrap()), saved);

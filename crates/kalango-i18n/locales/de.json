@@ -6437,5 +6437,6 @@
  "what a proposal is about is a name: it cannot start with a dash": "Worum es in einem Vorschlag geht, ist ein Name: Er darf nicht mit einem Bindestrich beginnen",
  "Kalango Mind: {n} results": "Kalango Mind: {n} Ergebnisse",
  "Kalango Mind: showed a note": "Kalango Mind: eine Notiz angezeigt",
- "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "„{value}“ haben Sie nicht geschrieben, und dieses Gespräch hat Inhalte von außen gelesen: Prüfen Sie es, bevor Sie es erlauben"
+ "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "„{value}“ haben Sie nicht geschrieben, und dieses Gespräch hat Inhalte von außen gelesen: Prüfen Sie es, bevor Sie es erlauben",
+ "the request's parts are not valid": "die Teile der Anfrage sind ungültig"
 }

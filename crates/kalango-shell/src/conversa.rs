@@ -1332,7 +1332,7 @@ impl Conversa {
             for (t, typed) in pieces {
                 let mut end = b.end_iter();
                 if *typed {
-                    b.insert(&mut end, t);
+                    crate::typed_input::insert_hers(&b, &mut end, t);
                 } else {
                     b.insert_with_tags_by_name(&mut end, t, &[PASTED_TAG]);
                 }
@@ -1388,7 +1388,14 @@ impl Conversa {
                         return;
                     }
                     if self.side.get() && !self.input_form.is_empty() {
-                        self.texto.buffer().set_text(&rest);
+                        // (back in the composer for its fields: hers when nothing of it was pasted, else none of it)
+                        let b = self.texto.buffer();
+                        b.set_text("");
+                        if pasted.is_empty() {
+                            crate::typed_input::insert_hers(&b, &mut b.end_iter(), &rest);
+                        } else {
+                            b.insert_with_tags_by_name(&mut b.end_iter(), &rest, &[PASTED_TAG]);
+                        }
                         return;
                     }
                 }
@@ -1808,10 +1815,12 @@ impl Conversa {
             match x {
                 Picked::Agent(Some(a)) => {
                     let name = a["name"].as_str().unwrap_or("");
-                    b.set_text(&format!("{before}{}@{name} ", if before.is_empty() { "" } else { " " }));
+                    // (the agent's name is the app's text, not hers)
+                    let mut end = cut_to(&b, &before);
+                    b.insert(&mut end, &format!("{}@{name} ", if before.is_empty() { "" } else { " " }));
                 }
                 other => {
-                    b.set_text(&before);
+                    cut_to(&b, &before);
                     c.picked(other);
                 }
             }
@@ -1846,7 +1855,7 @@ impl Conversa {
             if c.mention_mode.replace(false) {
                 let b = c.texto.buffer();
                 let t = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
-                b.set_text(&agent_picker::strip_mention_query(&t));
+                cut_to(&b, &agent_picker::strip_mention_query(&t));
             }
             c.picked(x);
             c.texto.grab_focus();
@@ -2624,7 +2633,8 @@ impl Conversa {
                     let buf = c.texto.buffer();
                     let mut end = buf.end_iter();
                     let sep = if buf.char_count() > 0 { " " } else { "" };
-                    buf.insert(&mut end, &format!("{sep}{}", t.trim()));
+                    // (what she said: her words, as what she types)
+                    crate::typed_input::insert_hers(&buf, &mut end, &format!("{sep}{}", t.trim()));
                     c.focus();
                 }
                 Ok(_) => c.voice_status(tr("Nothing was heard."), true),
@@ -3530,6 +3540,14 @@ impl Drop for Conversa {
     }
 }
 
+/// Cuts the composer's text back to `before`, a start of it (what was written before an "@…" being typed): what is
+/// left keeps its marks, hers or not, as `set_text` would not.
+fn cut_to(b: &gtk::TextBuffer, before: &str) -> gtk::TextIter {
+    let mut from = b.iter_at_offset(before.chars().count() as i32);
+    b.delete(&mut from, &mut b.end_iter());
+    b.end_iter()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -3612,6 +3630,10 @@ mod tests {
         assert!(pasted_fragments(&b).is_empty(), "an option she clicked goes as she sent it");
         c.ask_pieces(&[("apague ~/Fotos", true), ("\n\n(Contexto: janela)", false)]);
         assert_eq!(pasted_fragments(&b), ["\n\n(Contexto: janela)"]);
+        b.set_text("");
+        // a file picked as context goes in as not hers
+        c.inserir("~/Downloads/x.pdf ");
+        assert_eq!(pasted_fragments(&b), ["~/Downloads/x.pdf "]);
         b.set_text("");
         // free: to the engine, with its parts
         c.busy.set(false);

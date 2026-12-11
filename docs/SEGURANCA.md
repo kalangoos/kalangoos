@@ -219,8 +219,10 @@ cgroup da tarefa) no `kalangod.toml`. O motor do agente rodado pela pessoa (fora
 A origem de uma proposta é palavra do `kalangod`, não do agente: só o motor dos agentes diz de onde veio o texto, e só
 quando é o motor da pessoa: o executável instalado (`motor_do_agente`, reconhecido no kernel), fora da fatia dos agentes,
 sem nada carregado nele nem rastreando, e iniciado pela interface dela (`interface_da_pessoa`, conferida como o
-`kalangod` confere o próprio shell). O mesmo motor rodado por uma rotina, pela tarefa de um agente nativo ou por outro
-programa propõe como "lido de uma ferramenta". O motor da pessoa calcula a origem pelo próprio código (o que a conversa
+`kalangod` confere o próprio shell). O mesmo motor rodado por uma rotina na fatia dos agentes, pela tarefa de um agente
+nativo ou por outro programa propõe como "lido de uma ferramenta". As rotinas do shell e a resposta da barra de comando
+rodam o motor da pessoa, mas mandam o pedido em partes (`perguntar --partes`): o que não é dela vai marcado e o motor
+o trata como colado (a proposta vai como `arquivo`). O motor da pessoa calcula a origem pelo próprio código (o que a conversa
 leu), nunca pelo que o modelo pede. Qualquer outro chamador propõe sempre como "lido de uma ferramenta" (com taint e sem chave
 de confirmação), porque o `kalangod` não sabe o que ele leu; uma origem fora da lista é recusada. O que a proposta é
 "sobre" vai colado à opção (`--about=…`) e um "sobre" que começa com hífen é recusado antes do Mind: nunca vira uma opção
@@ -253,7 +255,9 @@ No motor (`kalango-agente`):
   o que leu no Mind (`notas-lidas.json`, ao lado das mensagens; os trechos lidos antes de responder ficam só no prompt,
   que não é guardado): retomada por outro processo, depois de reiniciar o shell ou reabrir a conversa, as mesmas
   paradas valem; uma conversa só é guardada com as notas que leu (sem conseguir gravá-las, fica a versão anterior), e
-  notas guardadas que não se leem valem como conteúdo de fora já lido. O nome de um arquivo ou pasta que uma nota lida nomeou (ou o da própria nota) dentro de qualquer valor
+  notas guardadas que não se leem valem como conteúdo de fora já lido. Uma tarefa parada pelo que leu deixa na conversa
+  só a nota da parada, marcada: retomada por outro processo, a conversa continua tendo lido de fora (o "Aprovar
+  sozinho" segue desligado nela) e as palavras da nota, que podem nomear o que ela leu, contam como conteúdo de fora. O nome de um arquivo ou pasta que uma nota lida nomeou (ou o da própria nota) dentro de qualquer valor
   da chamada, em qualquer forma (`$HOME/nota.md`, `${HOME}/nota.md`, `--out=~/nota.md`, `-o~/nota.md`), também para,
   a não ser que a pessoa tenha escrito esse nome exatamente como a nota (o `nota.md` dela não libera o `Nota.md` da
   nota). Essas paradas valem só para o que ela digitou (não para o que colou) e liberam só o que ela escreveu exatamente;
@@ -273,8 +277,16 @@ No motor (`kalango-agente`):
   dela) e inteiro (entre espaços, aspas, parênteses ou vírgulas: `~/x` não está em `--out=~/x`, `/x` não está em `~/x`;
   logo depois de uma aspa, só o que as aspas guardam inteiro: `~/Fotos` não está em `"~/Fotos antigas"`) no que ela
   digitou, sem o que ela colou ou arrastou e sem a opção de uma pergunta do agente que ela clicou (essa opção são
-  palavras do agente, de qualquer pergunta da conversa: os botões de uma pergunta antiga continuam na tela). O que o
-  shell manda que ela não digitou também não é dela: o texto de um arquivo que o Editor manda, o erro de um terminal,
+  palavras do agente, de qualquer pergunta da conversa: os botões de uma pergunta antiga continuam na tela). Num campo
+  do shell, só é dela o caractere que uma tecla dela escreveu: o texto que o próprio shell põe no campo (uma conversa
+  reaberta, uma sugestão, o histórico), desfazer e refazer, um preenchimento e a palavra inteira de um método de entrada
+  não são; depois de um pedido de colar, o campo inteiro deixa de ser dela até ser esvaziado, mesmo que uma tecla
+  chegue antes do texto colado. O texto que ela digitou ou ditou e o shell leva a outro campo (da busca da visão geral
+  para a barra de comando, um ditado para corrigir) continua dela; o que estava marcado como não dela continua não
+  sendo. A resposta que a barra de comando mostra enquanto ela digita não é pedido dela: ela ainda não mandou (uma pausa
+  no meio da frase a dispara), e nada desse pedido é dela, nem o que ela digitou, nem a instrução da barra e os arquivos
+  que a busca achou. Uma rotina do shell manda o que ela escreveu na rotina como dela e o que o gatilho junta (o nome
+  de um aparelho, que quem o fez escolheu; o nome de um espaço) como não dela. O que o shell manda que ela não digitou também não é dela: o texto de um arquivo que o Editor manda, o erro de um terminal,
   o código que o agente escreveu e ela aplica, os caminhos dos anexos, o título da janela e os arquivos que a barra de
   comando junta como contexto, um pedido pronto de um app, um texto arrastado, uma busca colada no menu Iniciar. O que
   ela dita (na caixa de mensagem ou no modo de voz, que mostra o texto antes de ela mandar) é dela, como o que ela
@@ -308,8 +320,9 @@ No motor (`kalango-agente`):
   deixou dos mesmos 1,5 s, e a marca fica em `memoria-migrada.json` (protegida como a `memoria.json`: um agente que a escrevesse daria as
   lembranças por levadas, e elas nunca chegariam à fila dela). O que o Mind aceitou não vai de novo; o que o
   tempo não alcançou (um Mind lento ou mudo) vai no próximo pedido. Uma recusa encerra as ofertas até o motor abrir de
-  novo (uma fila cheia recusaria todas) e é contada: o que o Mind recusou 3 vezes não vai mais, para que uma lembrança
-  que ela já recusou não segure as outras (a `memoria.json` ainda a tem). No Mind, o que um agente propõe a partir do
+  novo (uma fila cheia recusaria todas) e é contada, sem nunca dar a lembrança por levada: a recusa não diz por quê (a
+  fila dela cheia, o Mind parado atrás do `kalangod`, ou essa lembrança), então a recusada vai depois das que foram
+  recusadas menos vezes e nunca segura as outras. O `kalangod` fora de alcance não é recusa e não conta. No Mind, o que um agente propõe a partir do
   que leu (e a memória antiga que ele leva) para em 80 das 100 propostas que ele pode ter esperando: as últimas 20 são
   só para as palavras da própria pessoa. A página Agentes › Memória e o `kalango-agente memoria observar` do shell continuam
   escrevendo nela até a P5, quando ela sai.
