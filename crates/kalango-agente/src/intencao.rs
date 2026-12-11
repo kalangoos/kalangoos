@@ -66,10 +66,43 @@ pub fn kept_text(request: &str, max: usize) -> Option<String> {
         w == "que" || w == "that"
     })?;
     let rest = tokens[at + 1..].join(" ");
-    let first = rest.split(['.', '!', '?', ';', '\n']).next().unwrap_or("").trim();
+    let first = first_sentence(&rest).trim().trim_end_matches(['.', '!', '?', ';', ':', ',']).trim_end();
     let mut c = first.chars();
     let text: String = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
     (!text.is_empty() && text.chars().count() <= max).then_some(text)
+}
+
+/// The first sentence of a text: up to a `.`, `!`, `?` or `;` that ends one (followed by a space or the end), so a
+/// number (`2.5 mg`), an address (`ana@exemplo.com`), a version or a site is never cut, nor an abbreviation
+/// (`Dr. Silva`, `Av. Paulista`). What is kept as the person's word must be all of what she said.
+fn first_sentence(text: &str) -> &str {
+    const SHORT: &[&str] = &[
+        "dr", "dra", "sr", "sra", "srta", "prof", "profa", "av", "r", "n", "no", "nº", "etc", "mr", "mrs", "ms", "st", "jr", "vs",
+        "ex", "p", "pag", "pág", "tel", "cel", "sto", "sta", "eng", "adv", "dept", "depto", "apt", "apto", "ap", "cia", "ltda",
+        "e.g", "i.e", "obs", "min", "máx", "max", "aprox",
+    ];
+    let mut start_of_word = 0;
+    for (i, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            start_of_word = i + ch.len_utf8();
+        }
+        if ch == '\n' {
+            return &text[..i];
+        }
+        if !['.', '!', '?', ';'].contains(&ch) {
+            continue;
+        }
+        let after = &text[i + ch.len_utf8()..];
+        if !(after.is_empty() || after.starts_with(char::is_whitespace)) {
+            continue;
+        }
+        let word = text[start_of_word..i].trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        if ch == '.' && SHORT.contains(&word.as_str()) && !after.trim().is_empty() {
+            continue;
+        }
+        return &text[..i];
+    }
+    text
 }
 
 /// What the rules say: `Some(true)` it is a flow request, `Some(false)` it is not, None they cannot tell.
@@ -430,6 +463,14 @@ mod tests {
         assert_eq!(kept_text("Lembre que eu prefiro respostas curtas", 10), None);
         assert_eq!(kept_text("Quero um fluxo", 300), None);
         assert_eq!(kept_text("— Lembre, que: meu editor é o Helix!", 300).as_deref(), Some("Meu editor é o Helix"));
+        // what she said is kept whole: a number, an address, a site or an abbreviation never ends the sentence
+        assert_eq!(kept_text("Lembre que a dose do remédio é 2.5 mg", 300).as_deref(), Some("A dose do remédio é 2.5 mg"));
+        assert_eq!(kept_text("Lembre que meu e-mail é ana@exemplo.com.", 300).as_deref(), Some("Meu e-mail é ana@exemplo.com"));
+        assert_eq!(kept_text("Lembre que o site é exemplo.com.br e a versão é 1.2.3", 300).as_deref(), Some("O site é exemplo.com.br e a versão é 1.2.3"));
+        assert_eq!(kept_text("Lembre que meu médico é o Dr. Silva. E veja a agenda", 300).as_deref(), Some("Meu médico é o Dr. Silva"));
+        assert_eq!(kept_text("Lembre que eu moro na Av. Paulista, 1000", 300).as_deref(), Some("Eu moro na Av. Paulista, 1000"));
+        assert_eq!(kept_text("Lembre que eu acordo às 6h30! Obrigado", 300).as_deref(), Some("Eu acordo às 6h30"));
+        assert_eq!(kept_text("Lembre que o PIN é 4821; e me diga as horas", 300).as_deref(), Some("O PIN é 4821"));
         assert!(!keeps("Note that the report is late, send it to Ana"));
     }
 

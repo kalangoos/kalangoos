@@ -195,7 +195,9 @@ Testes (`crates/kalangod`): `agent_file_tools_cannot_reach_the_mind_confirmation
 
 O agente lê e propõe pelo `kalangod`, nunca direto no soquete do Mind (`%t/kalango/know.sock`, que a caixa de areia não
 concede). O `kalangod` fala com o Mind como o usuário que chamou (um auxiliar com o uid e o gid dele, quando o `kalangod` é
-root) e põe no pedido o nome do agente tirado do kernel (o executável do motor, ou a regra do chamador; nunca um argumento).
+root) e põe no pedido o nome do agente tirado do kernel (o executável do motor fora da fatia dos agentes, ou a regra do
+chamador; nunca um argumento). O motor rodado dentro da fatia, por uma rotina ou pela tarefa de um agente nativo, é esse
+chamador: não vê o escopo do motor.
 O Mind só estreita com esse nome: o agente vê o escopo `pessoal` e o do próprio agente, até a sensibilidade `pessoal`, e o
 filtro roda no SQL.
 
@@ -215,6 +217,11 @@ de confirmação), porque o `kalangod` não sabe o que ele leu; uma origem fora 
 "sobre" vai colado à opção (`--about=…`) e um "sobre" que começa com hífen é recusado antes do Mind: nunca vira uma opção
 do `kalango-knowd`; o texto vai depois de `--`.
 
+O que o `kalangod` devolve do Mind tem limite em cada campo (o lugar da nota, as marcas, a origem, os ids), além do total.
+A linha do tempo, que qualquer agente da pessoa lê (`linha_do_tempo.listar`), guarda das chamadas `conhecimento.*` só
+a forma: quais campos e quantos caracteres, nunca a busca (o pedido dela, nas palavras dela), o texto proposto ou o id
+de uma nota (o lugar dela no cofre). O resumo diz quantos resultados, nunca as palavras.
+
 No motor (`kalango-agente`):
 
 - Antes de responder, o motor busca no Mind (no máximo 1,5 s; parado ou mudo, responde sem memória e avisa a pessoa),
@@ -223,23 +230,27 @@ No motor (`kalango-agente`):
   trechos das notas entram dentro do envelope de conteúdo externo; os dois juntos têm no máximo 1500 caracteres, e um
   trecho que dá ordens é descartado.
 - Um valor que só apareceu numa nota do Mind não move uma ação que muda algo (a mesma parada de um arquivo lido), com `~`
-  e a pasta pessoal escritos dos dois jeitos. Nem uma leitura: um lugar ou dado que só uma nota nomeou (um caminho, um
+  e a pasta pessoal escritos dos dois jeitos. Um lugar que a nota nomeou vale como lugar: escrito de outro jeito
+  (`~/x/`, `/home/ana//x`, `~/./x`, `..`) ou um lugar dentro dele, a não ser que a pessoa o tenha nomeado tão de perto
+  quanto a nota (uma nota que nomeia a pasta pessoal ou acima dela não para tudo o que há nela). Nem uma leitura: um lugar ou dado que só uma nota nomeou (um caminho, um
   endereço, um número) não abre pasta nem página; a chamada é recusada antes do `kalangod` e o modelo é lembrado de que
   nota é dado e de pedir à pessoa. Palavras comuns de uma nota podem formar uma busca. Uma conversa guardada leva junto
   o que leu no Mind (`notas-lidas.json`, ao lado das mensagens; os trechos lidos antes de responder ficam só no prompt,
   que não é guardado): retomada por outro processo, depois de reiniciar o shell ou reabrir a conversa, as mesmas
   paradas valem.
 - O que o agente aprende vira `conhecimento.propor`. Quando a pessoa pede às claras para guardar ("lembre que…"), o
-  próprio motor propõe a primeira frase dela, com as palavras dela, e o modelo só responde (o modelo pequeno às vezes
+  próprio motor propõe a primeira frase dela, com as palavras dela (a frase só termina num ponto seguido de espaço ou
+  do fim: um número como `2.5 mg`, um e-mail, um site ou `Dr.` não a cortam), e o modelo só responde (o modelo pequeno às vezes
   chamava outra ferramenta ou escrevia outra frase); uma frase longa demais fica com o modelo, que tem de propor antes de
   qualquer outra coisa. Só esse caminho do motor manda a proposta como da pessoa (e não quando parte do pedido foi
   colada). Uma frase que o modelo escreveu nunca é palavra dela: o motor guarda, no começo de cada pedido, quanto
   conteúdo de fora a conversa já tinha lido; se o pedido leu algo de fora (arquivo, página ou nota do próprio Mind), a
   proposta vai como `web` ou `arquivo`; senão, como o que a conversa leu antes, ou como do agente (`ferramenta`). Todas
   vão com taint, e a pessoa guarda uma dizendo ela mesma. A `memoria.json` antiga é só de leitura para o agente: na
-  primeira conversa com o Mind no ar, o conteúdo dela vai uma vez para a fila de revisão como sugestão (nenhuma como
-  palavra da pessoa: o motor antigo as escrevia; o que veio de arquivo vai como arquivo), e a marca fica em
-  `memoria-migrada.json`. A página Agentes › Memória e o `kalango-agente memoria observar` do shell continuam
+  primeira conversa com o Mind no ar, o conteúdo dela vai para a fila de revisão como sugestão (nenhuma como
+  palavra da pessoa: o motor antigo as escrevia; o que veio de arquivo vai como arquivo), dentro dos mesmos 1,5 s, e
+  a marca fica em `memoria-migrada.json` só para o que o Mind aceitou: o que ele recusou, perdeu ou não respondeu a
+  tempo vai de novo no próximo pedido. A página Agentes › Memória e o `kalango-agente memoria observar` do shell continuam
   escrevendo nela até a P5, quando ela sai.
 
 Provas: `crates/kalangod/tests/conhecimento.rs` (contrato gravado, sempre na CI; o Mind real com `--ignored`) e

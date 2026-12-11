@@ -30,6 +30,8 @@ pub const PROPOSAL_MAX: usize = 300;
 /// Any text value of `conhecimento.ver`, at most (characters), and the whole answer (bytes).
 const SHOW_TEXT_MAX: usize = 2_000;
 const SHOW_MAX: usize = 32 * 1024;
+/// A note's place (its path and block) in a search result, at most.
+const PLACE_MAX: usize = 300;
 /// Items of a list or an object in what the agent is shown, at most; and a key's characters.
 const ITEMS_MAX: usize = 100;
 const KEY_MAX: usize = 64;
@@ -89,10 +91,16 @@ pub fn tools() -> Vec<Tool> {
 /// The agent the service is told about: the agents' engine by its installed program (`motor_do_agente`), else the
 /// caller's rule. Only what the kernel says about the caller (its program, its cgroup) picks it, never an argument.
 pub fn agent_id(c: &Ctx) -> String {
-    if crate::d1_marks::is_engine(&c.peer.exe, &c.cfg.motor_do_agente) {
+    if is_free_engine(c.peer, &c.cfg.motor_do_agente) {
         return "kalango-agente".into();
     }
     plain_id(&c.rule.name)
+}
+
+/// The installed engine, outside the agents' slice. Run inside it (by a routine of `kalango-fluxosd` or a native
+/// agent's task) it is that caller and its rule: it never borrows the engine's own scope in the Mind, nor its word.
+pub fn is_free_engine(p: &Peer, engines: &[PathBuf]) -> bool {
+    crate::d1_marks::is_engine(&p.exe, engines) && !p.cgroup.contains("/kalango-agentes.slice")
 }
 
 /// A rule's name as an agent id the service accepts: lowercase letters, digits, `.`, `_` and `-`, starting with a
@@ -279,11 +287,17 @@ pub fn excerpts(found: &Value, limit: usize) -> (Vec<Value>, Vec<Value>) {
                         (Some(p), None) => p.to_string(),
                         _ => String::new(),
                     };
-                    let taint: Vec<Value> = h["taint_kinds"].as_array().cloned().unwrap_or_default();
-                    let origin = h["provenance"].as_str().unwrap_or("unknown");
+                    let taint: Vec<Value> = h["taint_kinds"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .take(8)
+                        .map(|t| Value::String(clip(t.as_str().unwrap_or("?"), 40)))
+                        .collect();
+                    let origin = clip(h["provenance"].as_str().unwrap_or("unknown"), 40);
                     json!({
                         "id": format!("unit:{}", h["unit_id"].as_i64().unwrap_or(0)),
-                        "nota": place,
+                        "nota": clip(&place, PLACE_MAX),
                         "titulo": clip(h["title"].as_str().unwrap_or(""), 120),
                         "texto": clip(h["snippet"].as_str().unwrap_or(""), SNIPPET_MAX),
                         "origem": origin,
@@ -301,7 +315,7 @@ pub fn excerpts(found: &Value, limit: usize) -> (Vec<Value>, Vec<Value>) {
                 .take(limit)
                 .map(|e| {
                     json!({
-                        "id": e["entity_id"], "nome": clip(e["name"].as_str().unwrap_or(""), 120), "tipo": e["kind"],
+                        "id": clip(e["entity_id"].as_str().unwrap_or(""), ID_MAX), "nome": clip(e["name"].as_str().unwrap_or(""), 120), "tipo": clip(e["kind"].as_str().unwrap_or(""), 40),
                     })
                 })
                 .collect()
@@ -320,7 +334,8 @@ pub fn confirmed(central: &Value) -> Vec<Value> {
                 .take(MEMORY_MAX)
                 .map(|i| {
                     json!({
-                        "id": i["id"], "texto": clip(i["texto"].as_str().unwrap_or(""), PROPOSAL_MAX), "sobre": i["sobre"], "confirmado": true,
+                        "id": clip(i["id"].as_str().unwrap_or(""), ID_MAX), "texto": clip(i["texto"].as_str().unwrap_or(""), PROPOSAL_MAX),
+                        "sobre": clip(i["sobre"].as_str().unwrap_or(""), 120), "confirmado": true,
                     })
                 })
                 .collect()
@@ -357,8 +372,11 @@ fn search(c: &Ctx, args: &Value) -> Result<Out, String> {
         )?;
         out["memoria"] = Value::Array(confirmed(&central));
     }
+    // (each field is cut above; the whole stays under the same bound as what `ver` shows)
+    let out = trimmed(&out, SNIPPET_MAX);
     let n = out["trechos"].as_array().map_or(0, Vec::len) + out["memoria"].as_array().map_or(0, Vec::len);
-    Ok(Out::read(out, trf("Kalango Mind: {n} results for “{words}”", &[("n", n.to_string()), ("words", words)])))
+    // (the summary goes to the timeline, which agents read: the number, never the words)
+    Ok(Out::read(out, trf("Kalango Mind: {n} results", &[("n", n.to_string())])))
 }
 
 /// Every string of `v` cut to `max` characters, keys starting with `pode_` left out (what the person may do in her
@@ -404,7 +422,8 @@ fn show(c: &Ctx, args: &Value) -> Result<Out, String> {
         MindError::Down => down_text(),
         MindError::Failed(e) => e,
     })?;
-    Ok(Out::read(trimmed(&v, SHOW_TEXT_MAX), trf("Kalango Mind: showed {id}", &[("id", id)])))
+    // (nor which note: its id is its place in the person's vault)
+    Ok(Out::read(trimmed(&v, SHOW_TEXT_MAX), tr("Kalango Mind: showed a note").to_string()))
 }
 
 /// The service's `--external` for the tool's `origem` (`pessoa`: none, the text came from the person).
@@ -440,7 +459,7 @@ pub fn attested_origin(engine: bool, given: Option<&str>) -> Result<&'static str
 /// engine run by a routine, a native agent's task or any other program proposes as read from a tool.
 pub fn persons_engine(c: &Ctx) -> bool {
     let p = c.peer;
-    if !crate::d1_marks::is_engine(&p.exe, &c.cfg.motor_do_agente) || p.cgroup.contains("/kalango-agentes.slice") {
+    if !is_free_engine(p, &c.cfg.motor_do_agente) {
         return false;
     }
     if crate::allowlist::tampered(p.pid, &c.cfg.interface_ambiente_permitido).is_some() {
@@ -514,6 +533,24 @@ fn propose(c: &Ctx, args: &Value) -> Result<Out, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_run_inside_the_agents_slice_is_only_its_caller() {
+        let engines = vec![PathBuf::from("/usr/libexec/kalango/kalango-agente")];
+        let mut p = Peer::from_ids(std::process::id() as i32, 1000, 1000);
+        p.exe = "/usr/libexec/kalango/kalango-agente".into();
+        p.cgroup = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-kalango-shell.scope".into();
+        assert!(is_free_engine(&p, &engines));
+        // a routine of kalango-fluxosd, or a native agent's task, that runs the engine
+        p.cgroup = "/user.slice/user-1000.slice/user@1000.service/kalango.slice/kalango-agentes.slice/run-r1.scope".into();
+        assert!(!is_free_engine(&p, &engines));
+        p.cgroup = "/kalango.slice/kalango-agentes.slice/tarefa-9.scope".into();
+        assert!(!is_free_engine(&p, &engines));
+        // another program, wherever it runs
+        p.cgroup = "/user.slice/user-1000.slice/session-2.scope".into();
+        p.exe = "/home/ana/kalango-agente".into();
+        assert!(!is_free_engine(&p, &engines));
+    }
 
     #[test]
     fn only_the_engine_vouches_for_the_persons_own_words() {

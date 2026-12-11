@@ -1794,9 +1794,10 @@ impl Agent {
         (mind::block(&found, old), found.confirmed)
     }
 
-    /// The old memory (memoria.json, read only now) offered once to Kalango Mind's review queue, a part per run: the
-    /// person confirms there what is still true. What was answered (proposed, already there, refused) is not offered
-    /// again; memoria.json keeps all of it until the Mind's context builder replaces it.
+    /// The old memory (memoria.json, read only now) offered to Kalango Mind's review queue, a part per run: the
+    /// person confirms there what is still true. What the Mind took (proposed, already there) is not offered again;
+    /// what it did not (down, slow, refused) is, next time (`mind::migrate_within`); memoria.json keeps all of it until
+    /// the Mind's context builder replaces it.
     fn migrate_memory(&mut self, on_event: &dyn Fn(Event)) {
         if self.mind_migrated || self.simular {
             return;
@@ -1815,13 +1816,11 @@ impl Agent {
         if pending.is_empty() {
             return;
         }
-        let mut proposed = 0;
-        for (id, args) in pending {
-            if self.kalangod.call(mind::PROPOSE, &args).is_ok() {
-                proposed += 1;
-            }
-            done.insert(id);
-        }
+        // (each on its own connection and within what is left of `mind::WAIT`: a Mind that hangs never holds the
+        // request, and what it did not take is offered again)
+        let proposed = mind::migrate_within(pending, mind::WAIT, &mut done, |args, left| {
+            kalango_d1::within(left, move || Client::connect().and_then(|mut c| c.call(mind::PROPOSE, &args)).map(|_| ()))
+        });
         let _ = mind::save_migrated(&done);
         if proposed > 0 {
             on_event(Event::Status(trf("{n} old memories went to Kalango Mind's review queue as suggestions: to keep one, say it again", &[("n", proposed.to_string())])));

@@ -215,6 +215,24 @@ fn recorded(req: &Value) -> Result<Value, String> {
     })
 }
 
+/// The service's answers, every field as big as it could come (a long path, many taint kinds, long ids).
+fn oversized(req: &Value) -> Result<Value, String> {
+    let args: Vec<&str> = req["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    // (under kalangod's 1 MiB for one answer)
+    let long = |c: &str| c.repeat(3_000);
+    Ok(match args.get(1).copied() {
+        Some("search") => {
+            json!({"api": 1, "entidades": (0..20).map(|_| json!({"entity_id": long("e"), "name": long("n"), "kind": long("k")})).collect::<Vec<_>>(),
+            "trechos": (0..20).map(|i| json!({"unit_id": i, "document_path": long("p"), "block_ref": long("b"), "title": long("t"), "snippet": long("s"),
+                "provenance": long("o"), "taint_kinds": (0..50).map(|_| "x".repeat(100)).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+        }
+        Some("central") => {
+            json!({"api": 1, "itens": (0..20).map(|_| json!({"id": long("i"), "texto": long("c"), "sobre": long("a")})).collect::<Vec<_>>()})
+        }
+        _ => return Err("x".into()),
+    })
+}
+
 fn args_of(req: &Value) -> Vec<String> {
     req["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect()
 }
@@ -356,6 +374,74 @@ fn what_a_proposal_is_about_never_becomes_a_switch_of_the_mind() {
     assert!(ok, "{p}");
     let a = args_of(asked.lock().unwrap().last().unwrap());
     assert_eq!(a, ["--json", "propose", "--about=Ana --confirm", "--", "Gosta de chá"]);
+}
+
+#[test]
+fn what_the_mind_answers_reaches_the_agent_bounded() {
+    let kd = kalangod();
+    stand_in(&kd.run, oversized);
+    let mut c = Client::new(&kd.sock);
+    let (ok, found) = c.call("conhecimento.buscar", json!({"consulta": "editor", "limite": 20, "memoria": true}));
+    assert!(ok, "{found:.300}");
+    let text = found.to_string();
+    assert!(text.len() <= 32 * 1024, "{}", text.len());
+    // still the results, each one cut
+    let hits = found["trechos"].as_array().unwrap();
+    assert!(!hits.is_empty() && found["memoria"].as_array().is_some_and(|m| !m.is_empty()), "{text:.300}");
+    for h in hits {
+        assert!(h["nota"].as_str().unwrap().chars().count() <= 300 && h["taint"].as_array().unwrap().len() <= 8, "{h:.300}");
+        assert_eq!(h["externo"], true);
+    }
+}
+
+/// One excerpt with a long place and nothing else large: the whole answer is small, so only the place's own limit
+/// cuts it.
+fn one_long_place(req: &Value) -> Result<Value, String> {
+    let args: Vec<&str> = req["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    Ok(match args.get(1).copied() {
+        Some("search") => json!({"api": 1, "entidades": [], "trechos": [{"unit_id": 1, "document_path": format!("{}.md", "p/".repeat(1_500)),
+            "title": "t", "snippet": "o editor é o Helix", "provenance": "vault:own", "taint_kinds": []}]}),
+        _ => return Err("x".into()),
+    })
+}
+
+#[test]
+fn a_notes_place_reaches_the_agent_cut_even_in_a_small_answer() {
+    let kd = kalangod();
+    stand_in(&kd.run, one_long_place);
+    let mut c = Client::new(&kd.sock);
+    let (ok, found) = c.call("conhecimento.buscar", json!({"consulta": "editor"}));
+    assert!(ok, "{found:.300}");
+    let place = found["trechos"][0]["nota"].as_str().unwrap();
+    assert!(place.chars().count() <= 300, "{}", place.chars().count());
+    assert_eq!(found["trechos"][0]["texto"], "o editor é o Helix");
+}
+
+#[test]
+fn what_is_asked_of_the_mind_and_proposed_never_stays_in_the_timeline() {
+    let kd = kalangod();
+    let _asked = stand_in(&kd.run, recorded);
+    // the person's engine: its search before answering carries her whole request, "lembre que" proposes her words,
+    // and a note's id is its place in her vault
+    let mut a = Client::new(&kd.sock);
+    let (ok, _) = a.call("conhecimento.buscar", json!({"consulta": "Lembre que o PIN do cofre é 48213", "memoria": true}));
+    assert!(ok);
+    let (ok, _) = a.call("conhecimento.propor", json!({"texto": "O PIN do cofre é 48213", "sobre": "Cofre 48213"}));
+    assert!(ok);
+    let (ok, _) = a.call("conhecimento.ver", json!({"id": "Saúde/Exame 48213.md"}));
+    assert!(ok);
+    drop(a);
+    // any other caller of the same user, at the lowest level, reads the timeline
+    let mut b = Client::new(&kd.sock);
+    let (ok, t) = b.call("linha_do_tempo.listar", json!({"limite": 50}));
+    assert!(ok, "{t}");
+    let s = t.to_string();
+    assert!(!s.contains("48213"), "{s}");
+    // (the calls are there, with their shape)
+    for tool in ["conhecimento.buscar", "conhecimento.propor", "conhecimento.ver"] {
+        assert!(s.contains(tool), "{tool}: {s}");
+    }
+    assert!(s.contains("\"caracteres\":33"), "{s}");
 }
 
 #[test]
