@@ -1845,12 +1845,12 @@ fn the_engine_marks_a_pasted_request_in_the_archive_and_not_a_typed_one() {
     use crate::motor::PasteMarks;
     let mut p = PasteMarks::default();
     p.pending = vec![(4, 9)];
-    assert_eq!(p.start(), [(4, 9)], "the ranges go to the trace");
+    assert_eq!(p.start("cole: texto"), [(4, 9)], "the ranges go to the trace");
     assert!(p.pending.is_empty(), "taken");
     assert_eq!(p.message("cole: texto")[PASTED_KEY], true, "the pasted request is marked");
     assert_eq!(p.message("cole: texto")["content"], "cole: texto");
     // the next request was typed
-    assert!(p.start().is_empty());
+    assert!(p.start("e agora?").is_empty());
     assert!(p.message("e agora?").get(PASTED_KEY).is_none());
 }
 

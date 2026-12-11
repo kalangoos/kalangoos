@@ -518,10 +518,16 @@ impl Direita {
         self.painel.aberta.get() && self.modo.get() == Modo::Agente
     }
 
-    /// Opens the Agent mode and sends the request (from the command bar).
+    /// Opens the Agent mode and sends a request the person did not type (an app's own: `Conversa::ask`).
     pub fn ask_agent(self: &Rc<Self>, request: &str) {
         self.abrir(Modo::Agente);
         self.conversa.ask(request);
+    }
+
+    /// Opens the Agent mode and sends a request in pieces, each with whether she typed it (`Conversa::ask_pieces`).
+    pub fn ask_agent_pieces(self: &Rc<Self>, pieces: &[(&str, bool)]) {
+        self.abrir(Modo::Agente);
+        self.conversa.ask_pieces(pieces);
     }
 
     pub fn alternar(self: &Rc<Self>, m: Modo) {

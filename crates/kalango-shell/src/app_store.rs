@@ -593,12 +593,15 @@ impl AppStore {
             }
         });
         let w = Rc::downgrade(&s);
+        // (what she typed in the field is hers, not what she pasted or dropped in it, nor the note the store adds)
+        let typed = crate::typed_input::TypedEntry::watch(&s.search);
         s.search.connect_activate(move |e| {
             let Some(s) = w.upgrade() else { return };
             let q = e.text().trim().to_string();
             if q.split_whitespace().count() >= 3 {
                 if let Some(sh) = s.shell.upgrade() {
-                    sh.right_bar().ask_agent(&format!("{q}\n\n{}", tr("(asked in the App Center: the agent may suggest or install apps, agents or local models, with approval)")));
+                    let note = format!("\n\n{}", tr("(asked in the App Center: the agent may suggest or install apps, agents or local models, with approval)"));
+                    sh.right_bar().ask_agent_pieces(&[(&q, typed.all_typed()), (&note, false)]);
                     if debug() {
                         eprintln!("debug loja: ao agente «{q}»");
                     }

@@ -357,6 +357,7 @@ fn ask_widget(shell: &Rc<Shell>) -> gtk::Box {
     enviar.set_tooltip_text(Some(tr("Ask the agent")));
     campo.append(&enviar);
     root.append(&campo);
+    // (the desktop's own requests are its words; what she typed in the field is hers, not what she pasted in it)
     let pedir = {
         let s = Rc::downgrade(shell);
         move |texto: String| {
@@ -366,12 +367,16 @@ fn ask_widget(shell: &Rc<Shell>) -> gtk::Box {
         }
     };
     {
-        let (pedir, e) = (pedir.clone(), entrada.clone());
+        let (s, e) = (Rc::downgrade(shell), entrada.clone());
+        let typed = crate::typed_input::TypedEntry::watch(&entrada);
         let enviar_texto = move || {
             let t = e.text().trim().to_string();
             if !t.is_empty() {
+                let hers = typed.all_typed();
                 e.set_text("");
-                pedir(t);
+                if let Some(s) = s.upgrade() {
+                    s.right_bar().ask_agent_pieces(&[(&t, hers)]);
+                }
             }
         };
         let et = enviar_texto.clone();

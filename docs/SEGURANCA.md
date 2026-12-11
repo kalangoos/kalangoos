@@ -201,8 +201,14 @@ concede). O `kalangod` fala com o Mind como o usuário que chamou (um auxiliar c
 root) e põe no pedido o nome do agente tirado do kernel (o executável do motor fora da fatia dos agentes, ou a regra do
 chamador; nunca um argumento). O motor rodado dentro da fatia, por uma rotina ou pela tarefa de um agente nativo, é esse
 chamador: não vê o escopo do motor.
-O Mind só estreita com esse nome: o agente vê o escopo `pessoal` e o do próprio agente, até a sensibilidade `pessoal`, e o
+O Mind só estreita com esse nome: o agente vê o escopo `pessoal` e o do próprio nome, até a sensibilidade `pessoal`, e o
 filtro roda no SQL.
+O nome é o da regra do chamador, não o de cada agente: com as regras de fábrica, toda tarefa na fatia dos agentes (um
+agente nativo, uma rotina, o motor rodado por eles) cai na regra `agentes-nativos` e todas falam com o Mind como
+`agentes-nativos`. Elas dividem um escopo (`agente:agentes-nativos`), a lista do que propuseram e esperam a pessoa, e os
+limites de propostas; uma vê e retira o que outra propôs. O que as separa da pessoa não muda: nenhuma confirma, esquece ou
+exporta, nem vê o que é dela acima de `pessoal`. Quem quiser um nome por agente escreve uma regra para cada um (pelo
+cgroup da tarefa) no `kalangod.toml`. O motor do agente rodado pela pessoa (fora da fatia) é `kalango-agente`.
 
 | Ferramenta | Nível | O que faz |
 |---|---|---|
@@ -246,21 +252,36 @@ No motor (`kalango-agente`):
   nota é dado e de pedir à pessoa. Palavras comuns de uma nota podem formar uma busca. Uma conversa guardada leva junto
   o que leu no Mind (`notas-lidas.json`, ao lado das mensagens; os trechos lidos antes de responder ficam só no prompt,
   que não é guardado): retomada por outro processo, depois de reiniciar o shell ou reabrir a conversa, as mesmas
-  paradas valem. O nome de um arquivo ou pasta que uma nota lida nomeou (ou o da própria nota) dentro de qualquer valor
+  paradas valem; uma conversa só é guardada com as notas que leu (sem conseguir gravá-las, fica a versão anterior), e
+  notas guardadas que não se leem valem como conteúdo de fora já lido. O nome de um arquivo ou pasta que uma nota lida nomeou (ou o da própria nota) dentro de qualquer valor
   da chamada, em qualquer forma (`$HOME/nota.md`, `${HOME}/nota.md`, `--out=~/nota.md`, `-o~/nota.md`), também para,
   a não ser que a pessoa tenha escrito esse nome exatamente como a nota (o `nota.md` dela não libera o `Nota.md` da
   nota). Essas paradas valem só para o que ela digitou (não para o que colou) e liberam só o que ela escreveu exatamente;
   elas acham só as formas que conhecem: o lugar de uma nota
   escrito de outro jeito numa linha de comando (`"$HOME/Documentos/Projetos"`, `~ana/…`, um curinga) não para, cai na
-  regra seguinte e a pessoa é perguntada.
+  regra seguinte e a pessoa é perguntada. O que foi lido é comparado também como quem lê o decodifica: sem caracteres
+  invisíveis (largura zero, marcas de direção, hífen suave), com as referências do HTML (`&#46;`, `&period;`) e os
+  escapes de URL (`%2E`, `%7E`) decodificados.
+- As chaves de um objeto dentro dos argumentos que o esquema da ferramenta não nomeia são dados como os valores
+  (`{"cabecalhos": {"~/x": ""}}` leva `~/x`): passam pelas mesmas comparações. Os nomes dos argumentos e os campos que o
+  esquema nomeia são palavras da ferramenta.
 - Essas comparações com o que foi lido só acham valores que vieram de lá; nenhuma delas limpa um valor, porque um valor
   sempre pode ser escrito de uma forma que elas não conhecem. Depois que a conversa leu qualquer coisa de fora (um
   arquivo, uma página, o sistema, a lista de uma pasta, uma nota do Mind, um texto colado), uma chamada que escreve,
   executa ou manda para fora (rede, conector, linha de comando com endereço) só segue sem perguntar quando cada valor
   dela é palavra da própria pessoa: aparece exatamente (com maiúsculas e acentos: `~/Notas/x` não é o `~/notas/x`
-  dela) e inteiro (entre espaços, aspas, parênteses ou vírgulas: `~/x` não está em `--out=~/x`, `/x` não está em `~/x`)
-  no que ela digitou, sem o que ela colou e sem a opção de uma pergunta do agente que ela clicou (essa opção são
-  palavras do agente), e tem pelo menos 2 letras ou dígitos (`~/a`, `-/`, `./x` nunca são dela). Regra geral: uma
+  dela) e inteiro (entre espaços, aspas, parênteses ou vírgulas: `~/x` não está em `--out=~/x`, `/x` não está em `~/x`;
+  logo depois de uma aspa, só o que as aspas guardam inteiro: `~/Fotos` não está em `"~/Fotos antigas"`) no que ela
+  digitou, sem o que ela colou ou arrastou e sem a opção de uma pergunta do agente que ela clicou (essa opção são
+  palavras do agente, de qualquer pergunta da conversa: os botões de uma pergunta antiga continuam na tela). O que o
+  shell manda que ela não digitou também não é dela: o texto de um arquivo que o Editor manda, o erro de um terminal,
+  o código que o agente escreveu e ela aplica, os caminhos dos anexos, o título da janela e os arquivos que a barra de
+  comando junta como contexto, um pedido pronto de um app, um texto arrastado, uma busca colada no menu Iniciar. O que
+  ela dita (na caixa de mensagem ou no modo de voz, que mostra o texto antes de ela mandar) é dela, como o que ela
+  digita. Um pedido a um agente da plataforma (`chat.send` do kalango-fluxos) vai ao motor dele, que não recebe essas
+  marcas; se ele propuser ao Mind, a proposta vai como lida de ferramenta, com taint, porque só o motor da pessoa diz
+  de onde veio o texto. Num pedido com parte colada, as partes que ela digitou em volta continuam dela (só elas, cada
+  uma inteira); se o que ela colou também aparece no que ela digitou, nada do pedido é dela. Tem pelo menos 2 letras ou dígitos (`~/a`, `-/`, `./x` nunca são dela). Regra geral: uma
   comparação que acha um valor no que foi lido pode ser frouxa (sem maiúsculas nem acentos, por pedaços), e encontra
   mais; uma comparação que libera um valor como da pessoa é sempre exata. Senão a pessoa é
   perguntada, qualquer que seja a permissão da ferramenta, com o valor e o motivo na pergunta; o "Aprovar sozinho" não
@@ -284,7 +305,8 @@ No motor (`kalango-agente`):
   vão com taint, e a pessoa guarda uma dizendo ela mesma. A `memoria.json` antiga é só de leitura para o agente: na
   primeira conversa com o Mind no ar, o conteúdo dela vai para a fila de revisão como sugestão (nenhuma como
   palavra da pessoa: o motor antigo as escrevia; o que veio de arquivo vai como arquivo), no que a busca do pedido
-  deixou dos mesmos 1,5 s, e a marca fica em `memoria-migrada.json`. O que o Mind aceitou não vai de novo; o que o
+  deixou dos mesmos 1,5 s, e a marca fica em `memoria-migrada.json` (protegida como a `memoria.json`: um agente que a escrevesse daria as
+  lembranças por levadas, e elas nunca chegariam à fila dela). O que o Mind aceitou não vai de novo; o que o
   tempo não alcançou (um Mind lento ou mudo) vai no próximo pedido. Uma recusa encerra as ofertas até o motor abrir de
   novo (uma fila cheia recusaria todas) e é contada: o que o Mind recusou 3 vezes não vai mais, para que uma lembrança
   que ela já recusou não segure as outras (a `memoria.json` ainda a tem). No Mind, o que um agente propõe a partir do

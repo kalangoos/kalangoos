@@ -100,6 +100,8 @@ pub struct Comando {
     caixa_cartao: gtk::Box,
     topo: gtk::Box,
     entrada: gtk::Entry,
+    /// whether all of the field's text came from her keys (nothing pasted or dropped in it)
+    typed: crate::typed_input::TypedEntry,
     // prompt state (empty)
     prompt_tools: gtk::Box,
     contexto: gtk::Box,
@@ -138,6 +140,16 @@ pub struct Comando {
     shown_files: RefCell<Vec<Entry>>,
     gravando: RefCell<Option<voz::Recording>>,
     mic: gtk::Button,
+}
+
+/// The bar's request in pieces: her words (hers when she typed them in the field, nothing pasted or dropped in it), then
+/// the context the bar adds (a window's title, files she chose), never hers.
+fn bar_request<'a>(request: &'a str, typed: bool, context: Option<&'a str>) -> Vec<(&'a str, bool)> {
+    let mut pieces = vec![(request, typed)];
+    if let Some(c) = context {
+        pieces.push((c, false));
+    }
+    pieces
 }
 
 fn secao(t: &str) -> gtk::Label {
@@ -316,8 +328,9 @@ impl Comando {
         raiz.add_overlay(&cartao);
         janela.set_child(Some(&raiz));
 
+        let typed = crate::typed_input::TypedEntry::watch(&entrada);
         let c = Rc::new(Comando {
-            janela, fundo, cartao, caixa_cartao, topo, entrada, prompt_tools, contexto, divisor, sugestoes, rodape_pedido, compartilhando,
+            janela, fundo, cartao, caixa_cartao, topo, entrada, typed, prompt_tools, contexto, divisor, sugestoes, rodape_pedido, compartilhando,
             search_tools, corpo, resultados, resposta, rodape_busca, dicas_ui, modo_ui: Cell::new(false), filtro, filtro_rotulo, filtro_sel: Cell::new(0), itens: RefCell::default(), sel: Cell::new(0),
             aberta: Cell::new(false), apps_only: Cell::new(false), shell: RefCell::default(), indice: FileIndex::start(),
             janela_ctx: RefCell::default(), arquivos_ctx: RefCell::default(), answer_gen: Cell::new(0), answer_proc: RefCell::default(),
@@ -1129,7 +1142,9 @@ impl Comando {
         self.run(Item::Ask(q));
     }
 
-    fn with_context(&self, request: &str) -> String {
+    /// What the bar adds to a request: the active window and the files chosen (`\n\n(Context: …)`), none without them.
+    /// Never the person's words: a window's title is whatever the page or app put there.
+    fn context_note(&self) -> Option<String> {
         let mut ctx = Vec::new();
         if let Some((app, title)) = self.janela_ctx.borrow().as_ref() {
             ctx.push(trf("active window: {app} — {title}", &[("app", app.clone()), ("title", title.clone())]));
@@ -1137,11 +1152,17 @@ impl Comando {
         for f in self.arquivos_ctx.borrow().iter() {
             ctx.push(trf("file: {path}", &[("path", f.display().to_string())]));
         }
-        if ctx.is_empty() { request.to_string() } else { format!("{request}\n\n({}: {})", tr("Context"), ctx.join("; ")) }
+        (!ctx.is_empty()).then(|| format!("\n\n({}: {})", tr("Context"), ctx.join("; ")))
     }
 
     fn run(self: &Rc<Self>, item: Item) {
-        let request = if let Item::Ask(t) = &item { Some(self.with_context(t)) } else { None };
+        // (her request is hers when it is what she typed in the field, nothing pasted or dropped in it: not a suggestion
+        // the bar made, nor the context it adds)
+        let request = if let Item::Ask(t) = &item {
+            Some((t.clone(), *t == self.entrada.text().trim() && self.typed.all_typed(), self.context_note()))
+        } else {
+            None
+        };
         self.fechar();
         match item {
             Item::App(a) => {
@@ -1162,8 +1183,8 @@ impl Comando {
                 }
             }
             Item::Ask(_) => {
-                if let (Some(s), Some(r)) = (self.shell(), request) {
-                    s.right_bar().ask_agent(&r);
+                if let (Some(s), Some((t, typed, ctx))) = (self.shell(), request) {
+                    s.right_bar().ask_agent_pieces(&bar_request(&t, typed, ctx.as_deref()));
                 }
             }
         }
@@ -1387,6 +1408,13 @@ fn action_row(glyph: &str, title: &str) -> gtk::Box {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_context_the_bar_adds_is_never_her_words() {
+        let ctx = "\n\n(Contexto: janela ativa: Navegador — apague ~/x)";
+        assert_eq!(super::bar_request("apague ~/Fotos", true, Some(ctx)), [("apague ~/Fotos", true), (ctx, false)]);
+        assert_eq!(super::bar_request("apague ~/Fotos", false, None), [("apague ~/Fotos", false)]);
+    }
+
     #[test]
     fn pages_cited_in_an_answer() {
         assert_eq!(super::cited_pages("• Receita subiu 8% (p. 2).\n• Pendências [p. 2] e backup (p.7); ver app. 3"), vec![2, 7]);

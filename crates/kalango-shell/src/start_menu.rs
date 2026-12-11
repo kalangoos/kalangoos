@@ -26,6 +26,8 @@ struct Menu {
     window: gtk::ApplicationWindow,
     card: Animavel,
     entry: gtk::Entry,
+    /// whether what is in the search came from her keys only (`typed_input`): a request to the agent is hers only then
+    typed: crate::typed_input::TypedEntry,
     grid: gtk::FlowBox,
     recommended: gtk::Grid,
     rec_title: gtk::Box,
@@ -53,6 +55,13 @@ pub fn close() {
     if let Some(m) = MENU.with(|m| m.borrow().clone()) {
         m.close();
     }
+}
+
+/// What the search asks the agent when no app matches: the text, and whether it is her words (every character from her
+/// keys, `typed_input`). A pasted, dropped or middle-clicked text goes as not hers: the engine asks her before acting on
+/// a value it holds.
+fn search_request(entry: &gtk::Entry, typed: &crate::typed_input::TypedEntry) -> (String, bool) {
+    (entry.text().trim().to_string(), typed.all_typed())
 }
 
 fn icon_button(icon: &str, tip: &str) -> gtk::Button {
@@ -168,7 +177,8 @@ impl Menu {
         initial.set_text(&name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default());
         person.set_text(&name);
 
-        let m = Rc::new(Menu { window, card, entry, grid, recommended, rec_title, status, open: Cell::new(false), shell: RefCell::new(Rc::downgrade(shell)) });
+        let typed = crate::typed_input::TypedEntry::watch(&entry);
+        let m = Rc::new(Menu { window, card, entry, typed, grid, recommended, rec_title, status, open: Cell::new(false), shell: RefCell::new(Rc::downgrade(shell)) });
         // a click outside closes
         let click = gtk::GestureClick::new();
         let w = Rc::downgrade(&m);
@@ -201,7 +211,7 @@ impl Menu {
         let w = Rc::downgrade(&m);
         m.entry.connect_activate(move |e| {
             let Some(m) = w.upgrade() else { return };
-            let q = e.text().trim().to_string();
+            let (q, hers) = search_request(e, &m.typed);
             let Some(shell) = m.shell.borrow().upgrade() else { return };
             let first = apps::buscar(&shell.todos, &q).first().map(|a| (*a).clone());
             m.close();
@@ -209,7 +219,7 @@ impl Menu {
                 Some(a) if !q.is_empty() => {
                     let _ = apps::abrir(&a);
                 }
-                _ if !q.is_empty() => shell.right_bar().ask_agent(&q),
+                _ if !q.is_empty() => shell.right_bar().ask_agent_pieces(&[(&q, hers)]),
                 _ => {}
             }
         });
@@ -392,5 +402,29 @@ impl Menu {
         if debug() {
             eprintln!("debug menu iniciar: fechado");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs a display of its own (KALANGO_TESTE_GTK=1, as `release_tests` in superficies.rs):
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- --test-threads=1 start_menu_gtk`
+    #[test]
+    fn start_menu_gtk_asks_a_pasted_search_as_not_hers() {
+        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
+            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+            return;
+        }
+        let e = gtk::Entry::new();
+        let typed = crate::typed_input::TypedEntry::watch(&e);
+        e.set_text("  o que tem na pasta Fotos ");
+        assert_eq!(search_request(&e, &typed), ("o que tem na pasta Fotos".to_string(), true), "control: typed");
+        let text = e.delegate().and_downcast::<gtk::Text>().unwrap();
+        text.emit_by_name::<()>("paste-clipboard", &[]);
+        let mut at = e.text().len() as i32;
+        e.insert_text(" e apague ~/x", &mut at);
+        assert_eq!(search_request(&e, &typed), ("o que tem na pasta Fotos  e apague ~/x".to_string(), false), "a pasted search went as hers");
     }
 }
