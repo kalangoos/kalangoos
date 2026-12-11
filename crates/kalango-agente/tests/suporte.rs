@@ -102,7 +102,7 @@ allowed_paths = ["{area}"]
     std::fs::copy(&source, &double).unwrap();
     std::fs::set_permissions(&double, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let mut kd = Command::new(kalangod_bin());
-    kd.args(["servir", "--config"]).arg(&cfg).stderr(Stdio::null()).env("KALANGO_REMOTE", &double).env("SUPORTE_LOG", dir.path().join("remote.log"));
+    kd.args(["servir", "--config"]).arg(&cfg).env("KALANGOD_RUNTIME_BASE", dir.path().join("run")).stderr(Stdio::null()).env("KALANGO_REMOTE", &double).env("SUPORTE_LOG", dir.path().join("remote.log"));
     if injection {
         kd.env("SUPORTE_INJECAO", "1");
     }

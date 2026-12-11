@@ -88,7 +88,7 @@ allowed_paths = ["{area}"]
     std::fs::create_dir_all(dir.path().join("raiz/etc")).unwrap();
     let kalangod_bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("kalangod");
     assert!(kalangod_bin.is_file(), "build kalangod first (same profile): {}", kalangod_bin.display());
-    let kalangod = Command::new(kalangod_bin).args(["servir", "--config"]).arg(&cfg).stderr(Stdio::null()).spawn().unwrap();
+    let kalangod = Command::new(kalangod_bin).args(["servir", "--config"]).arg(&cfg).env("KALANGOD_RUNTIME_BASE", dir.path().join("run")).stderr(Stdio::null()).spawn().unwrap();
     let served = dir.path().join("servidas.log");
     let mut server = Command::new("python3").args(["-I", "-u", "-m", "http.server", "0", "--bind", "127.0.0.1", "--directory"]).arg(&www)
         .stdout(Stdio::piped()).stderr(std::fs::File::create(&served).unwrap()).spawn().unwrap();

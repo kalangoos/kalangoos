@@ -290,7 +290,8 @@ impl VoiceMode {
             eprintln!("debug voz: executar «{text}»");
         }
         if let Some(s) = self.shell.borrow().upgrade() {
-            s.right_bar().ask_agent(&text);
+            // what she said, shown to her before "Executar": her words, as dictation into the composer (`request.rs`)
+            s.right_bar().ask_agent_pieces(&[(&text, true)]);
         }
     }
 
@@ -299,7 +300,8 @@ impl VoiceMode {
         let text = self.text.borrow().clone();
         self.close();
         if let Some(s) = self.shell.borrow().upgrade() {
-            s.comando().abrir(&text);
+            // (her dictation: still her words in the bar)
+            s.comando().abrir_com(&text, true);
         }
     }
 

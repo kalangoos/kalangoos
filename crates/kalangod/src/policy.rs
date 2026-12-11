@@ -231,7 +231,11 @@ fn pontos_padrao() -> usize {
 /// (`conversas/`) or swap the model it thinks with (`modelos/`). The programs that own these files run outside the
 /// agents' cgroup and read them directly. A connector's own data folder (`~/.local/share/kalango/conectores/NAME`)
 /// stays reachable: the connector runs in the agents' cgroup and works there.
-pub const MIND_PROTECTED: &[&str] = &["~/.local/share/kalango/mind", "%t/kalango/mind-confirm"];
+///
+/// The Mind's folders, and where the agents' runtime keeps which of the old memories it already proposed to the Mind
+/// (`memoria-migrada.json`): an agent that could write it would mark the person's memories as taken, and they would never
+/// reach her review queue.
+pub const MIND_PROTECTED: &[&str] = &["~/.local/share/kalango/mind", "%t/kalango/mind-confirm", "~/.local/share/kalango/memoria-migrada.json"];
 
 pub const KALANGO_PROTECTED: &[&str] = &[
     // the person's Flatpak overrides and settings: a global override (`overrides/global`) stays under every app's own and
@@ -252,6 +256,8 @@ pub const KALANGO_PROTECTED: &[&str] = &[
     // the agent's memory: read only by the agent runtime itself, never through a tool
     "~/.local/share/kalango/memoria.json",
     "~/.local/share/kalango/memoria.bin",
+    // which of those memories the runtime already proposed to Kalango Mind (`MIND_PROTECTED`)
+    "~/.local/share/kalango/memoria-migrada.json",
     // Kalango Mind: its database (graph, text index, evidence) is reached by agents only through the service's tools
     // (a file tool that could read it would go around the scopes, one that could write it could plant "confirmed"
     // knowledge)
@@ -473,7 +479,7 @@ mod tests {
     /// is the runtime folder of the home's owner.
     #[test]
     fn the_mind_confirmation_folder_is_protected_by_default_and_in_the_installed_config() {
-        for want in ["%t/kalango/mind-confirm", "~/.local/share/kalango/mind"] {
+        for want in ["%t/kalango/mind-confirm", "~/.local/share/kalango/mind", "~/.local/share/kalango/memoria-migrada.json"] {
             assert!(Config::system_default().protected_paths.iter().any(|p| p == want), "{want} is missing from the default list");
             let installed = Config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/kalangod.toml")).unwrap();
             assert!(installed.protected_paths.iter().any(|p| p == want), "{want} is missing from dist/kalangod.toml");
@@ -493,11 +499,11 @@ mod tests {
         let f = d.path().join("kalangod.toml");
         // (the installed file as it was before the Mind: without the two lines)
         let installed = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/kalangod.toml")).unwrap();
-        let old = installed.replace("\"~/.local/share/kalango/mind\", \"%t/kalango/mind-confirm\",", "");
+        let old = installed.replace("\"~/.local/share/kalango/mind\", \"%t/kalango/mind-confirm\", \"~/.local/share/kalango/memoria-migrada.json\",", "");
         assert_ne!(old, installed);
         std::fs::write(&f, old).unwrap();
         let cfg = Config::load(&f).unwrap();
-        for want in MIND_PROTECTED {
+        for want in MIND_PROTECTED.iter().chain(&["~/.local/share/kalango/memoria-migrada.json"]) {
             assert!(cfg.protected_paths.iter().any(|p| p == want), "{want}");
         }
         assert!(cfg.protected_paths.iter().any(|p| p == "~/.ssh"));

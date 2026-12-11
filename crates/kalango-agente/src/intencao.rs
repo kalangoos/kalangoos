@@ -43,6 +43,135 @@ fn words(f: &str) -> Vec<&str> {
     f.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect()
 }
 
+/// How a request to keep something starts in the system's languages, folded word by word: the words before what is
+/// kept ("lembre que", "Rappelle-toi que", "Merke dir, dass", "Запомни, что"). (Not the English "note that…", which
+/// also opens an ordinary request, nor a question: "Você lembra que horas são?".)
+const KEEP_LEADS: &[&[&str]] = &[
+    &["lembre", "que"],
+    &["lembra", "que"],
+    &["guarde", "que"],
+    &["anote", "que"],
+    &["memorize", "que"],
+    &["lembre", "se", "que"],
+    &["lembre", "se", "de", "que"],
+    &["remember", "that"],
+    &["recuerda", "que"],
+    &["recuerde", "que"],
+    &["guarda", "que"],
+    &["anota", "que"],
+    &["memoriza", "que"],
+    &["rappelle", "toi", "que"],
+    &["rappelez", "vous", "que"],
+    &["souviens", "toi", "que"],
+    &["souvenez", "vous", "que"],
+    &["retiens", "que"],
+    &["n", "oublie", "pas", "que"],
+    &["ricorda", "che"],
+    &["ricordati", "che"],
+    &["tieni", "a", "mente", "che"],
+    &["memorizza", "che"],
+    &["merke", "dir", "dass"],
+    &["merk", "dir", "dass"],
+    &["denk", "daran", "dass"],
+    &["denke", "daran", "dass"],
+    &["vergiss", "nicht", "dass"],
+    &["merken", "sie", "sich", "dass"],
+    &["запомни", "что"],
+    &["запомните", "что"],
+    &["помни", "что"],
+];
+
+/// The same in Chinese and Japanese, written without spaces: the lead, then a pause (`，`, `：`, `、`) and what is kept.
+const KEEP_LEADS_CJK: &[&str] = &["请记住", "請記住", "记住", "記住", "覚えておいてください", "覚えておいて", "覚えといて"];
+
+/// Where what the person asks to keep starts in the request (a byte index), when it is one.
+fn kept_start(request: &str) -> Option<usize> {
+    let r = request.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let at = request.len() - r.len();
+    for lead in KEEP_LEADS_CJK {
+        if let Some(rest) = r.strip_prefix(lead) {
+            if rest.starts_with(['，', ',', '：', ':', '、', ' ', '\u{3000}']) {
+                return Some(at + lead.len());
+            }
+        }
+    }
+    // the request's first words, with where each ends
+    let mut words: Vec<(String, usize)> = Vec::new();
+    let mut start = None;
+    for (i, c) in request.char_indices().chain(std::iter::once((request.len(), ' '))) {
+        match (c.is_alphanumeric() && i < request.len(), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                words.push((fold(&request[s..i]), i));
+                start = None;
+                if words.len() >= 5 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    KEEP_LEADS.iter().find(|lead| lead.len() <= words.len() && lead.iter().zip(&words).all(|(l, (w, _))| l == w)).map(|lead| words[lead.len() - 1].1)
+}
+
+/// The person asks to keep something ("lembre que eu prefiro…", "guarde que…", "remember that…", in any of the
+/// system's languages): what the engine proposes to Kalango Mind first.
+pub fn keeps(request: &str) -> bool {
+    kept_start(request).is_some()
+}
+
+/// What the person asked to keep, in their own words ("Lembre que eu prefiro respostas curtas." → "Eu prefiro respostas
+/// curtas"): its first sentence after "lembre que", or `None` when there is nothing, or it is longer than `max`.
+pub fn kept_text(request: &str, max: usize) -> Option<String> {
+    let at = kept_start(request)?;
+    let rest = request[at..].trim_start_matches(|c: char| c.is_whitespace() || [':', ',', ';', '-', '—', '：', '，', '、'].contains(&c));
+    let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first = first_sentence(&rest).trim().trim_end_matches(['.', '!', '?', ';', ':', ',', '。', '！', '？', '；', '，', '：']).trim_end();
+    let mut c = first.chars();
+    let text: String = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
+    (!text.is_empty() && text.chars().count() <= max).then_some(text)
+}
+
+/// The first sentence of a text: up to a `!`, `?` or `;` followed by a space or the end, a Chinese or Japanese full
+/// stop, or a `.` that ends one. What is kept as the person's word must be all of what she said, so a `.` ends it only
+/// before the end or before a space and a word that does not start in lowercase, and never after an abbreviation:
+/// one of the usual ones (`Dr. Silva`, `Prof. Ana`), a word with a dot inside (`a.m.`, `U.S.`) or one or two letters
+/// (`Ed. Central`, `J. Silva`). A number (`2.5 mg`), an address (`ana@exemplo.com`), a version or a site never cuts it.
+/// (Wrongly whole is harmless: she reads it in her review queue; wrongly cut loses her words.)
+fn first_sentence(text: &str) -> &str {
+    const SHORT: &[&str] = &[
+        "dr", "dra", "sr", "sra", "srta", "prof", "profa", "av", "r", "n", "no", "nº", "etc", "mr", "mrs", "ms", "st", "jr", "vs", "ex", "p", "pag",
+        "pág", "tel", "cel", "sto", "sta", "eng", "adv", "dept", "depto", "apt", "apto", "ap", "cia", "ltda", "e.g", "i.e", "obs", "min", "máx",
+        "max", "aprox", "ave", "inc", "ed", "esq", "gen", "gov", "sen", "dep", "pe", "fr",
+    ];
+    let mut start_of_word = 0;
+    for (i, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            start_of_word = i + ch.len_utf8();
+        }
+        if ch == '\n' || ['。', '！', '？', '；'].contains(&ch) {
+            return &text[..i];
+        }
+        if !['.', '!', '?', ';'].contains(&ch) {
+            continue;
+        }
+        let after = &text[i + ch.len_utf8()..];
+        if !(after.is_empty() || after.starts_with(char::is_whitespace)) {
+            continue;
+        }
+        if ch == '.' && !after.trim().is_empty() {
+            let word = text[start_of_word..i].trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            let abbreviation =
+                SHORT.contains(&word.as_str()) || word.contains('.') || (word.chars().count() <= 2 && word.chars().all(char::is_alphabetic));
+            if abbreviation || after.trim_start().starts_with(char::is_lowercase) {
+                continue;
+            }
+        }
+        return &text[..i];
+    }
+    text
+}
+
 /// What the rules say: `Some(true)` it is a flow request, `Some(false)` it is not, None they cannot tell.
 pub fn by_rules(request: &str) -> Option<bool> {
     let f = fold(request);
@@ -93,6 +222,11 @@ pub fn by_rules(request: &str) -> Option<bool> {
             ["como", "qual", "quais", "por", "porque", "what", "how", "why", "which", "onde", "quem", "who", "where"].contains(x) && !makes
         });
     if question && !makes {
+        return Some(false);
+    }
+    // something about the person to keep ("lembre que eu prefiro…", "guarde que meu editor é…"): a memory, never a
+    // flow, whatever else it names (the d1 took "lembre que eu prefiro respostas curtas" for a routine)
+    if keeps(request) && !makes {
         return Some(false);
     }
     if flow_word {
@@ -372,6 +506,68 @@ mod tests {
     }
 
     /// One-off requests that look like automations (a connector, an agent, a notice) go to the d1, never straight to the planner.
+    /// Something to keep about the person is a memory (Kalango Mind), never a flow, and the d1 is not asked.
+    #[test]
+    fn something_to_keep_about_the_person_is_never_a_flow() {
+        for r in [
+            "Lembre que eu prefiro respostas curtas.",
+            "Guarde que meu editor é o Helix",
+            "Anote que a reunião de sexta foi cancelada",
+            "Remember that I like short answers",
+            "Lembre que o fluxo de faturas roda na segunda",
+        ] {
+            assert_eq!(by_rules(r), Some(false), "{r}");
+        }
+        // a request to build one still is
+        assert_eq!(by_rules("Crie um fluxo que lembre de mim toda segunda"), Some(true));
+        // what the engine proposes first: the person asks to keep something (not a reminder, not a question)
+        assert!(keeps("Lembre que eu prefiro respostas curtas.") && keeps("Remember that I like tea"));
+        assert!(!keeps("Lembre-me de ligar amanhã") && !keeps("Você lembra que horas são?") && !keeps("O que eu guardei?"));
+        // in the person's own words, the first sentence
+        assert_eq!(kept_text("Lembre que eu prefiro respostas curtas. Obrigado!", 300).as_deref(), Some("Eu prefiro respostas curtas"));
+        assert_eq!(kept_text("remember that my editor is Helix", 300).as_deref(), Some("My editor is Helix"));
+        assert_eq!(kept_text("Lembre que.", 300), None);
+        assert_eq!(kept_text("Lembre que eu prefiro respostas curtas", 10), None);
+        assert_eq!(kept_text("Quero um fluxo", 300), None);
+        assert_eq!(kept_text("— Lembre, que: meu editor é o Helix!", 300).as_deref(), Some("Meu editor é o Helix"));
+        // what she said is kept whole: a number, an address, a site or an abbreviation never ends the sentence
+        assert_eq!(kept_text("Lembre que a dose do remédio é 2.5 mg", 300).as_deref(), Some("A dose do remédio é 2.5 mg"));
+        assert_eq!(kept_text("Lembre que meu e-mail é ana@exemplo.com.", 300).as_deref(), Some("Meu e-mail é ana@exemplo.com"));
+        assert_eq!(kept_text("Lembre que o site é exemplo.com.br e a versão é 1.2.3", 300).as_deref(), Some("O site é exemplo.com.br e a versão é 1.2.3"));
+        assert_eq!(kept_text("Lembre que meu médico é o Dr. Silva. E veja a agenda", 300).as_deref(), Some("Meu médico é o Dr. Silva"));
+        assert_eq!(kept_text("Lembre que eu moro na Av. Paulista, 1000", 300).as_deref(), Some("Eu moro na Av. Paulista, 1000"));
+        assert_eq!(kept_text("Lembre que eu acordo às 6h30! Obrigado", 300).as_deref(), Some("Eu acordo às 6h30"));
+        assert_eq!(kept_text("Lembre que o PIN é 4821; e me diga as horas", 300).as_deref(), Some("O PIN é 4821"));
+        assert!(!keeps("Note that the report is late, send it to Ana"));
+        // and in every language of the system
+        for (request, kept) in [
+            ("Recuerda que prefiero respuestas cortas.", "Prefiero respuestas cortas"),
+            ("Rappelle-toi que je préfère le thé.", "Je préfère le thé"),
+            ("N'oublie pas que mon éditeur est Helix", "Mon éditeur est Helix"),
+            ("Ricorda che preferisco il tè", "Preferisco il tè"),
+            ("Merke dir, dass ich Tee mag.", "Ich Tee mag"),
+            ("Запомни, что я люблю чай.", "Я люблю чай"),
+            ("记住：我喜欢喝茶。", "我喜欢喝茶"),
+            ("覚えておいて、私はお茶が好きです。", "私はお茶が好きです"),
+        ] {
+            assert_eq!(kept_text(request, 300).as_deref(), Some(kept), "{request}");
+        }
+        assert!(!keeps("¿Recuerdas qué hora es?") && !keeps("记住了吗") && !keeps("Erinnerst du dich?"));
+        // no abbreviation cuts her words, listed or not
+        for (request, kept) in [
+            ("Lembre que a reunião semanal é às 10 a.m. de segunda", "A reunião semanal é às 10 a.m. de segunda"),
+            ("Remember that I live on 5th Ave. near the park", "I live on 5th Ave. near the park"),
+            ("Lembre que trabalho no Ed. Central, sala 12", "Trabalho no Ed. Central, sala 12"),
+            ("Remember that I am a U.S. citizen", "I am a U.S. citizen"),
+            ("Lembre que minha orientadora é a Profa. Lima", "Minha orientadora é a Profa. Lima"),
+            ("Lembre que meu tio é o J. Souza. Abra a agenda", "Meu tio é o J. Souza"),
+            ("Remember that I work at the U.S. Embassy", "I work at the U.S. Embassy"),
+            ("Lembre que eu moro no km 5. perto da ponte", "Eu moro no km 5. perto da ponte"),
+        ] {
+            assert_eq!(kept_text(request, 300).as_deref(), Some(kept), "{request}");
+        }
+    }
+
     #[test]
     fn requests_that_only_look_like_automations_are_not_decided_by_the_rules() {
         for r in [

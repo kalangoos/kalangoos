@@ -437,6 +437,8 @@ impl Conversas {
         let nova_erro = crate::fluxos_ui::error_label();
         comp.append(&nova_erro);
         let nova_texto = gtk::TextView::new();
+        // (what is pasted, dropped or put in by an app is marked: not her words)
+        crate::typed_input::tag_pastes(&nova_texto);
         nova_texto.add_css_class("conversas-texto");
         nova_texto.set_wrap_mode(gtk::WrapMode::WordChar);
         nova_texto.set_accepts_tab(false);
@@ -2083,7 +2085,9 @@ impl Conversas {
     pub fn preencher(self: &Rc<Self>, t: &str) {
         self.nova();
         let b = self.nova_texto.buffer();
-        b.set_text(t);
+        // (the app's words, a file's path: not hers; what she types after them is)
+        b.set_text("");
+        b.insert_with_tags_by_name(&mut b.start_iter(), t, &[crate::typed_input::PASTED_TAG]);
         b.place_cursor(&b.end_iter());
     }
 
@@ -2093,11 +2097,17 @@ impl Conversas {
         if t.is_empty() && self.nova_form.is_empty() {
             return;
         }
-        self.comecar(&t);
+        let pieces = crate::typed_input::trimmed(&crate::typed_input::pieces(&b));
+        self.comecar_pieces(&pieces.iter().map(|(t, typed)| (t.as_str(), *typed)).collect::<Vec<_>>());
     }
 
-    /// Starts the conversation with this request (from the composer or a suggestion).
+    /// Starts the conversation with a request the person did not type (a suggestion, an app's own words).
     pub fn comecar(self: &Rc<Self>, pedido: &str) {
+        self.comecar_pieces(&[(pedido, false)]);
+    }
+
+    /// Starts the conversation with this request, in pieces with whether she typed each (`Conversa::ask_pieces`).
+    pub fn comecar_pieces(self: &Rc<Self>, pedido: &[(&str, bool)]) {
         let d = self.desligadas_da_nova();
         self.conv.set_desligadas(d.clone());
         // the agent chosen on the start (and what its fields got)
@@ -2114,7 +2124,7 @@ impl Conversas {
             self.conv.input_form.fill(v);
         }
         self.vista.set_visible_child_name("conversa");
-        self.conv.ask(pedido);
+        self.conv.ask_pieces(pedido);
         let id = self.conv.id();
         let mut m = conversa::meta(&id);
         m["desligadas"] = json!(d);

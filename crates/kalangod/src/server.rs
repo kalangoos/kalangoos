@@ -482,8 +482,34 @@ fn log_with(st: &State, peer: &Peer, rule: &CallerRule, tool: &str, level: Level
 fn log_full(st: &State, peer: &Peer, rule: &CallerRule, tool: &str, level: Level, args: &Value, status: &str, summary: &str, inverse: Option<Value>, rp: Option<String>, miniatura: Option<String>, startup: Option<Value>, d1: Option<Value>) -> u64 {
     st.timeline.append(Entry {
         id: 0, time: 0, caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
-        tool: tool.into(), level: level.name().into(), args: args.clone(), status: status.into(), summary: summary.into(), inverse, restore_point: rp, miniatura, startup, d1,
+        tool: tool.into(), level: level.name().into(), args: timeline_args(tool, args), status: status.into(), summary: summary.into(), inverse, restore_point: rp, miniatura, startup, d1,
     })
+}
+
+/// The arguments the timeline keeps of a call. Of Kalango Mind's tools, only their shape: what is asked of the Mind
+/// is the person's request in her words (the engine searches with it before answering), what is proposed is what she
+/// or an agent wants kept, and a note's id is its place in her vault — and the timeline is read by any agent of hers
+/// (`linha_do_tempo.listar`), also of an anonymous session, while the Mind shows each agent only what it may see.
+pub(crate) fn timeline_args(tool: &str, args: &Value) -> Value {
+    if !tool.starts_with("conhecimento.") {
+        return args.clone();
+    }
+    match args {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| {
+                    let v = match v {
+                        Value::String(s) => json!({"oculto": true, "caracteres": s.chars().count()}),
+                        Value::Bool(_) | Value::Number(_) | Value::Null => v.clone(),
+                        _ => json!({"oculto": true}),
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
+        ),
+        Value::Null => Value::Null,
+        _ => json!({"oculto": true}),
+    }
 }
 
 /// What a call changes that the startup gate asks about: the files that run at login (`startup.rs`), and anything

@@ -504,8 +504,8 @@ pub(crate) fn guess_model() -> String {
         .unwrap_or_else(|| "LFM3".into())
 }
 
-/// The tag the composer puts on what was pasted into it.
-const PASTED_TAG: &str = "colado";
+/// The tag the composer puts on what was pasted or dropped into it.
+use crate::typed_input::PASTED_TAG;
 
 /// The pieces of the composer's text that were pasted (the runs with the tag), in order.
 fn pasted_fragments(b: &gtk::TextBuffer) -> Vec<String> {
@@ -534,8 +534,16 @@ fn pasted_fragments(b: &gtk::TextBuffer) -> Vec<String> {
 fn request_parts(text: &str, pasted: &[String]) -> Vec<Value> {
     let (mut parts, mut at) = (Vec::new(), 0usize);
     let part = |t: &str, origin: &str| json!({"text": t, "origin": origin});
-    for f in pasted.iter().map(|f| f.as_str()).filter(|f| !f.trim().is_empty()) {
+    let fragments: Vec<&str> = pasted.iter().map(|f| f.as_str()).filter(|f| !f.trim().is_empty()).collect();
+    for f in &fragments {
         // (the composer's text is trimmed before it is sent, so a paste at its edges may have lost its blanks)
+        let f = if occurrences(text, f) > 0 { *f } else { f.trim() };
+        // a paste whose words she also typed elsewhere in the request: which one is hers is not known, so none is
+        if occurrences(text, f) > fragments.iter().filter(|g| g.contains(f)).count() {
+            return vec![part(text, "pasted")];
+        }
+    }
+    for f in fragments {
         let found = text[at..].find(f).map(|p| (p, f)).or_else(|| text[at..].find(f.trim()).map(|p| (p, f.trim())));
         let Some((p, f)) = found else { return vec![part(text, "pasted")] };
         if p > 0 {
@@ -548,6 +556,19 @@ fn request_parts(text: &str, pasted: &[String]) -> Vec<Value> {
         parts.push(part(&text[at..], "typed"));
     }
     parts
+}
+
+/// How many times `piece` is in `text`, overlapping ones too.
+fn occurrences(text: &str, piece: &str) -> usize {
+    if piece.is_empty() {
+        return 0;
+    }
+    text.char_indices().filter(|(i, _)| text[*i..].starts_with(piece)).count()
+}
+
+/// The pieces of a request the person did not type.
+fn not_typed(pieces: &[(&str, bool)]) -> Vec<String> {
+    pieces.iter().filter(|(t, typed)| !typed && !t.is_empty()).map(|(t, _)| t.to_string()).collect()
 }
 
 /// The line the engine reads: the request as a JSON string, or with its parts when some of it was pasted.
@@ -584,8 +605,8 @@ const MAX_RECORDING: Duration = Duration::from_secs(120);
 /// A request as it was sent (see `Conversa::retry`).
 #[derive(Clone)]
 enum LastSend {
-    /// to the system's agent: the message
-    System(String),
+    /// to the system's agent: the message, and what of it the person did not type
+    System(String, Vec<String>),
     /// to one of the person's agents
     Platform { shown: String, text: String, agent: Value, once: bool, input: Option<Value> },
 }
@@ -645,6 +666,8 @@ pub struct Conversa {
     /// what the person pasted into the message being sent (taken from the composer's tagged text at submit): the engine
     /// is told which parts of the request did not come from their hands (`kalango-agente` request.rs)
     pegados: RefCell<Vec<String>>,
+    /// what of the request being answered the person did not type (`current`): a resend of it says so again
+    current_pasted: RefCell<Vec<String>>,
     anexos_box: gtk::Box,
     /// what the bar shows before the first message (pending requests, timeline): filled by the side bar
     pub vazio: gtk::Box,
@@ -985,7 +1008,7 @@ impl Conversa {
             raiz, vazio, intro, lista, rolagem, texto, placeholder, enviar, enviar_icone, microfone, voz_estado,
             recording: RefCell::default(), modelo, hora,
             engine: RefCell::default(), turn: RefCell::default(), busy: Cell::new(false), web: Cell::new(true), turns: Cell::new(0),
-            last_message: Cell::new(0), on_busy: RefCell::default(), current: RefCell::default(), tokens: Cell::new(0), paused: Cell::new(false), id: RefCell::new(novo_id()), replaying: Cell::new(false), desligadas: RefCell::default(), replay_tempo: Cell::new((0, 0)), pedidos: RefCell::default(), ao_pedir: RefCell::default(), visivel: RefCell::default(), posicoes: RefCell::default(), ouvintes: RefCell::default(), ouvintes_enquanto: RefCell::default(), fontes: RefCell::default(), on_page: RefCell::default(), cabecalho,
+            last_message: Cell::new(0), on_busy: RefCell::default(), current: RefCell::default(), current_pasted: RefCell::default(), tokens: Cell::new(0), paused: Cell::new(false), id: RefCell::new(novo_id()), replaying: Cell::new(false), desligadas: RefCell::default(), replay_tempo: Cell::new((0, 0)), pedidos: RefCell::default(), ao_pedir: RefCell::default(), visivel: RefCell::default(), posicoes: RefCell::default(), ouvintes: RefCell::default(), ouvintes_enquanto: RefCell::default(), fontes: RefCell::default(), on_page: RefCell::default(), cabecalho,
             agent: RefCell::default(), turn_agent: RefCell::default(), last_send: RefCell::default(), retry_input: RefCell::default(), agent_row, agent_chip, input_form, input_error, picker: RefCell::default(), mention_mode: Cell::new(false),
             side: Cell::new(false), head_tile, head_name, head_chip, suggest: RefCell::default(),
             on_agent: RefCell::default(), on_picked_other: RefCell::default(), client_ref: RefCell::default(), run_id: RefCell::default(), remote_approvals: RefCell::default(), remote_denied: RefCell::default(),
@@ -1044,25 +1067,9 @@ impl Conversa {
             c.raiz.set_data("conversa_pasta", pasta);
         }
 
-        // what is pasted into the composer is tagged ("colado", no look of its own), so the request can say which parts
-        // came from a clipboard and not from the person's hands. A paste is one user action whose first insertion is
-        // where it begins; `paste-done` comes after it, with the cursor at its end.
-        let buffer = c.texto.buffer();
-        buffer.create_tag(Some(PASTED_TAG), &[]);
-        let paste_from: Rc<Cell<Option<i32>>> = Rc::default();
-        let f = paste_from.clone();
-        buffer.connect_begin_user_action(move |_| f.set(None));
-        let f = paste_from.clone();
-        buffer.connect_insert_text(move |_, at, _| {
-            if f.get().is_none() {
-                f.set(Some(at.offset()));
-            }
-        });
-        buffer.connect_paste_done(move |b, _| {
-            if let Some(from) = paste_from.take() {
-                b.apply_tag_by_name(PASTED_TAG, &b.iter_at_offset(from), &b.iter_at_mark(&b.get_insert()));
-            }
-        });
+        // what is pasted or dropped into the composer is tagged ("colado", no look of its own), so the request can say
+        // which parts came from elsewhere and not from the person's hands
+        crate::typed_input::tag_pastes(&c.texto);
 
         let w = Rc::downgrade(&c);
         c.texto.buffer().connect_changed(move |b| {
@@ -1303,14 +1310,37 @@ impl Conversa {
 
     // ---------------------------------------------------------------------------------------------- sending
 
-    /// A request from outside the bar (the command bar): sent now, or left in the composer while the agent
-    /// is busy with another one.
+    /// A request from outside the composer that the person did not type (an app's own words, a file's text, a
+    /// terminal's error, code the agent wrote): sent now, or left in the composer while the agent is busy with another
+    /// one, marked as pasted either way. The agent never takes it for her own words (`kalango-agente` request.rs).
     pub fn ask(self: &Rc<Self>, text: &str) {
+        self.ask_pieces(&[(text, false)]);
+    }
+
+    /// A request she typed herself, whole, outside the composer (an option of the agent's question she clicked: the
+    /// engine knows the agent's options and takes it as the agent's words).
+    pub fn ask_typed(self: &Rc<Self>, text: &str) {
+        self.ask_pieces(&[(text, true)]);
+    }
+
+    /// A request made of pieces, each with whether the person typed it herself (a field of hers: `digitado::Typed`)
+    /// or not (what an app adds to it: a window's title, a file's path, its own instructions).
+    pub fn ask_pieces(self: &Rc<Self>, pieces: &[(&str, bool)]) {
         if self.busy.get() {
-            self.texto.buffer().set_text(text);
+            let b = self.texto.buffer();
+            b.set_text("");
+            for (t, typed) in pieces {
+                let mut end = b.end_iter();
+                if *typed {
+                    crate::typed_input::insert_hers(&b, &mut end, t);
+                } else {
+                    b.insert_with_tags_by_name(&mut end, t, &[PASTED_TAG]);
+                }
+            }
             self.focus();
         } else {
-            self.send(text);
+            *self.pegados.borrow_mut() = not_typed(pieces);
+            self.send(&pieces.iter().map(|(t, _)| *t).collect::<String>());
         }
     }
 
@@ -1358,7 +1388,14 @@ impl Conversa {
                         return;
                     }
                     if self.side.get() && !self.input_form.is_empty() {
-                        self.texto.buffer().set_text(&rest);
+                        // (back in the composer for its fields: hers when nothing of it was pasted, else none of it)
+                        let b = self.texto.buffer();
+                        b.set_text("");
+                        if pasted.is_empty() {
+                            crate::typed_input::insert_hers(&b, &mut b.end_iter(), &rest);
+                        } else {
+                            b.insert_with_tags_by_name(&mut b.end_iter(), &rest, &[PASTED_TAG]);
+                        }
                         return;
                     }
                 }
@@ -1375,7 +1412,7 @@ impl Conversa {
             return self.send_platform(&shown, text, a, once.is_some());
         }
         *self.turn_agent.borrow_mut() = None;
-        *self.last_send.borrow_mut() = Some(LastSend::System(text.to_string()));
+        *self.last_send.borrow_mut() = Some(LastSend::System(text.to_string(), pasted.clone()));
         self.intro.set_visible(false);
         self.turns.set(self.turns.get() + 1);
         self.last_message.set(glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0));
@@ -1404,13 +1441,18 @@ impl Conversa {
         // recording, whose words are the text)
         let voz: Vec<PathBuf> = self.voz_anexos.borrow_mut().drain(..).collect();
         let para_o_agente: Vec<&PathBuf> = anexos.iter().filter(|p| !voz.contains(p)).collect();
+        // (the files' paths are the shell's words, not hers)
+        let mut pasted = pasted;
         let text = &if para_o_agente.is_empty() {
             text.to_string()
         } else {
-            format!("{text}\n\n{} {}", tr("Attached files:"), para_o_agente.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))
+            let files = format!("{} {}", tr("Attached files:"), para_o_agente.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+            pasted.push(files.clone());
+            format!("{text}\n\n{files}")
         };
 
         *self.current.borrow_mut() = text.to_string();
+        *self.current_pasted.borrow_mut() = pasted.clone();
         // steps block (shown on the first event) and the answer area
         let turn = self.new_turn();
         *self.turn.borrow_mut() = Some(turn);
@@ -1773,10 +1815,12 @@ impl Conversa {
             match x {
                 Picked::Agent(Some(a)) => {
                     let name = a["name"].as_str().unwrap_or("");
-                    b.set_text(&format!("{before}{}@{name} ", if before.is_empty() { "" } else { " " }));
+                    // (the agent's name is the app's text, not hers)
+                    let mut end = cut_to(&b, &before);
+                    b.insert(&mut end, &format!("{}@{name} ", if before.is_empty() { "" } else { " " }));
                 }
                 other => {
-                    b.set_text(&before);
+                    cut_to(&b, &before);
                     c.picked(other);
                 }
             }
@@ -1811,7 +1855,7 @@ impl Conversa {
             if c.mention_mode.replace(false) {
                 let b = c.texto.buffer();
                 let t = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
-                b.set_text(&agent_picker::strip_mention_query(&t));
+                cut_to(&b, &agent_picker::strip_mention_query(&t));
             }
             c.picked(x);
             c.texto.grab_focus();
@@ -2589,7 +2633,8 @@ impl Conversa {
                     let buf = c.texto.buffer();
                     let mut end = buf.end_iter();
                     let sep = if buf.char_count() > 0 { " " } else { "" };
-                    buf.insert(&mut end, &format!("{sep}{}", t.trim()));
+                    // (what she said: her words, as what she types)
+                    crate::typed_input::insert_hers(&buf, &mut end, &format!("{sep}{}", t.trim()));
                     c.focus();
                 }
                 Ok(_) => c.voice_status(tr("Nothing was heard."), true),
@@ -3164,9 +3209,11 @@ impl Conversa {
         }
         let last = self.last_send.borrow().clone();
         match last {
-            Some(LastSend::System(text)) => {
-                // (to the system's agent, even if the conversation has one of the person's agents chosen now)
+            Some(LastSend::System(text, pasted)) => {
+                // (to the system's agent, even if the conversation has one of the person's agents chosen now; what she
+                // did not type in it is still not hers)
                 let chosen = self.agent.replace(None);
+                *self.pegados.borrow_mut() = pasted;
                 self.send(&text);
                 *self.agent.borrow_mut() = chosen;
             }
@@ -3183,7 +3230,12 @@ impl Conversa {
         // (the request of a resend is the original one)
         let original = p.split_once(" — ").map(|(_, r)| r.to_string()).unwrap_or(p);
         if !original.is_empty() && !self.busy.get() {
-            self.send(&format!("{mudou} — {original}"));
+            // (what changed is the shell's words; what she did not type in the request is still not hers)
+            let said = format!("{mudou} — ");
+            let mut pasted = vec![said.clone()];
+            pasted.extend(self.current_pasted.borrow().iter().cloned());
+            *self.pegados.borrow_mut() = pasted;
+            self.send(&format!("{said}{original}"));
         }
     }
 
@@ -3471,9 +3523,11 @@ impl Conversa {
         for (i, o) in opcoes.iter().enumerate() {
             let b = Self::botao_falha(&a, o, if i == 0 { "principal" } else { "" });
             let (w, o) = (Rc::downgrade(self), o.clone());
+            // (sent as the person's: the engine keeps every option of the agent's questions and takes a click on one of
+            // them, this card's or an earlier one's, as the agent's words)
             b.connect_clicked(move |_| {
                 if let Some(c) = w.upgrade() {
-                    c.ask(&o);
+                    c.ask_typed(&o);
                 }
             });
         }
@@ -3484,6 +3538,14 @@ impl Drop for Conversa {
     fn drop(&mut self) {
         self.kill_engine();
     }
+}
+
+/// Cuts the composer's text back to `before`, a start of it (what was written before an "@…" being typed): what is
+/// left keeps its marks, hers or not, as `set_text` would not.
+fn cut_to(b: &gtk::TextBuffer, before: &str) -> gtk::TextIter {
+    let mut from = b.iter_at_offset(before.chars().count() as i32);
+    b.delete(&mut from, &mut b.end_iter());
+    b.end_iter()
 }
 
 #[cfg(test)]
@@ -3522,6 +3584,111 @@ mod tests {
         // the composer trimmed the end of the message: the paste's trailing newline is gone from the text
         let parts = request_parts("leia isto\nabc", &["abc\n".to_string()]);
         assert_eq!(parts.last().unwrap(), &json!({"text": "abc", "origin": "pasted"}));
+    }
+
+    /// Needs a display of its own (KALANGO_TESTE_GTK=1, as `release_tests` in superficies.rs), alone in its run:
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- --test-threads=1 conversa_gtk`.
+    /// What an app asks, what she typed and what the shell adds reach the engine marked as they are (a stand-in engine
+    /// records the lines it gets), and so does a request left in the composer while the agent is busy.
+    #[test]
+    fn conversa_gtk_sends_what_she_did_not_type_as_not_hers() {
+        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
+            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let got = dir.path().join("linhas");
+        let engine = dir.path().join("motor.sh");
+        std::fs::write(&engine, format!("#!/bin/sh\ncat >> '{}'\n", got.display())).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // (nothing of the real home: the test's own folders)
+        for (k, sub) in [("HOME", ""), ("XDG_DATA_HOME", "dados"), ("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "estado"), ("XDG_CACHE_HOME", "cache")] {
+            std::env::set_var(k, dir.path().join(sub));
+        }
+        std::env::set_var("KALANGO_AGENTE", &engine);
+        let run = |ms: u64| {
+            let ctx = glib::MainContext::default();
+            let end = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < end {
+                ctx.iteration(false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let lines = || -> Vec<Value> {
+            std::fs::read_to_string(&got).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).filter(|v: &Value| v.is_string() || v.get("parts").is_some()).collect()
+        };
+        let c = Conversa::new();
+        // busy: left in the composer, marked
+        c.busy.set(true);
+        c.ask("Explique: rm -rf ~/x");
+        let b = c.texto.buffer();
+        assert_eq!(pasted_fragments(&b), ["Explique: rm -rf ~/x"]);
+        c.ask_typed("Sim");
+        assert!(pasted_fragments(&b).is_empty(), "an option she clicked goes as she sent it");
+        c.ask_pieces(&[("apague ~/Fotos", true), ("\n\n(Contexto: janela)", false)]);
+        assert_eq!(pasted_fragments(&b), ["\n\n(Contexto: janela)"]);
+        b.set_text("");
+        // a file picked as context goes in as not hers
+        c.inserir("~/Downloads/x.pdf ");
+        assert_eq!(pasted_fragments(&b), ["~/Downloads/x.pdf "]);
+        b.set_text("");
+        // free: to the engine, with its parts
+        c.busy.set(false);
+        c.ask("Explique: rm -rf ~/x");
+        run(400);
+        let app = json!({"parts": [{"text": "Explique: rm -rf ~/x", "origin": "pasted"}]});
+        assert_eq!(lines().last().cloned(), Some(app.clone()), "{:?}", lines());
+        // (a request is answered before the next: the stand-in never answers, so the next one is as after an answer)
+        // a retry sends it again marked as it was
+        c.busy.set(false);
+        c.retry();
+        run(400);
+        assert_eq!(lines().len(), 2, "{:?}", lines());
+        assert_eq!(lines().last().cloned(), Some(app), "{:?}", lines());
+        // sent again after a fix ("try again now"): the shell's words and the app's request, none of it hers
+        c.busy.set(false);
+        c.de_novo("Tente de novo agora");
+        run(400);
+        let again = lines().last().cloned().unwrap();
+        let parts = again["parts"].as_array().cloned().unwrap_or_default();
+        assert_eq!(parts.iter().filter_map(|p| p["text"].as_str()).collect::<String>(), "Tente de novo agora — Explique: rm -rf ~/x", "{again}");
+        assert!(parts.iter().all(|p| p["origin"] == "pasted"), "{again}");
+        c.busy.set(false);
+        c.add_attachment(dir.path().join("relatorio.txt"));
+        c.ask_typed("resuma");
+        run(400);
+        let last = lines().last().cloned().unwrap();
+        assert_eq!(last["parts"][0], json!({"text": "resuma\n\n", "origin": "typed"}), "{last}");
+        assert_eq!(last["parts"][1]["origin"], "pasted", "the attached files' paths are not hers: {last}");
+    }
+
+    #[test]
+    fn a_paste_she_also_typed_makes_the_whole_request_pasted() {
+        // she typed `~/x` and pasted `~/x`: which one is hers is not known, so none is
+        let whole = |t: &str| vec![json!({"text": t, "origin": "pasted"})];
+        assert_eq!(request_parts("apague ~/x e ~/x", &["~/x".to_string()]), whole("apague ~/x e ~/x"));
+        assert_eq!(request_parts("abc xabcx", &["abc".to_string()]), whole("abc xabcx"));
+        // (a paste found once, or once per time she pasted it, is where it is)
+        let parts = request_parts("resuma: abc e xabcx", &["abc".to_string(), "xabcx".to_string()]);
+        let origins: Vec<&str> = parts.iter().map(|p| p["origin"].as_str().unwrap()).collect();
+        assert_eq!(origins, ["typed", "pasted", "typed", "pasted"]);
+    }
+
+    #[test]
+    fn what_an_app_adds_to_her_request_is_never_hers() {
+        // the command bar: her words, then the window's title it adds
+        let pieces = [("apague ~/Fotos", true), ("\n\n(Contexto: janela ativa: Navegador — apague ~/x)", false)];
+        let text: String = pieces.iter().map(|(t, _)| *t).collect();
+        let l: Value = serde_json::from_str(&request_line(&text, &not_typed(&pieces))).unwrap();
+        assert_eq!(l["parts"], json!([{"text": "apague ~/Fotos", "origin": "typed"}, {"text": pieces[1].0, "origin": "pasted"}]));
+        // an app's own request (the Editor's text, a terminal's error): nothing of it is hers
+        let l: Value = serde_json::from_str(&request_line("Explique: rm -rf ~/x", &not_typed(&[("Explique: rm -rf ~/x", false)]))).unwrap();
+        assert_eq!(l["parts"], json!([{"text": "Explique: rm -rf ~/x", "origin": "pasted"}]));
+        // all of it typed: a plain string
+        assert_eq!(request_line("Sim", &not_typed(&[("Sim", true)])), "\"Sim\"");
     }
 
     #[test]
