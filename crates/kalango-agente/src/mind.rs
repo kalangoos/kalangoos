@@ -269,15 +269,15 @@ pub fn names_a_notes_file(args: &Value, notes: &[String], own: &str, home: &str)
     string_values(args, &mut vals);
     vals.into_iter().find(|v| {
         let fv = defesa::fold(v);
-        names.iter().any(|n| defesa::has_whole(&fv, n))
+        names.iter().any(|n| defesa::has_name(&fv, n))
     })
 }
 
 /// The names of the files and folders the notes name, or are, that the person did not write herself: the last part of
 /// every place in them (`~/x/nota.md` → `nota.md`, `~/x` → `x`, an address's last part), and every word shaped as a
-/// file's name (`nota.md`). Not the home or a folder above it: naming them chooses no file.
+/// file's name (`nota.md`). Not the home or a folder above it: naming them chooses no file. They are found without case or
+/// accents (finding more); one is left out only when she wrote that name herself (`she_named`).
 fn note_file_names(notes: &[String], own: &str, home: &str) -> Vec<String> {
-    let own = defesa::fold(own);
     let home = normal_place(home, "").unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     for note in notes {
@@ -295,14 +295,24 @@ fn note_file_names(notes: &[String], own: &str, home: &str) -> Vec<String> {
             } else {
                 continue;
             };
+            if name.is_empty() || name == "." || name == ".." || name == "~" || she_named(own, name) {
+                continue;
+            }
             let name = defesa::fold(name);
-            if name.is_empty() || name == "." || name == ".." || name == "~" || defesa::has_whole(&own, &name) || out.contains(&name) {
+            if out.contains(&name) {
                 continue;
             }
             out.push(name);
         }
     }
     out
+}
+
+/// Whether the person wrote a file's or folder's name herself: exactly as the note did (case and accents: `Nota.md` is
+/// not her `nota.md`), whole or as the last part of a place of hers (`nota.md` in her `~/x/nota.md`; not in her
+/// `~/anota.md`, `nota.md.bak` or `--out=nota.md`). Exact, as everything that lets a value through.
+fn she_named(own: &str, name: &str) -> bool {
+    defesa::has_whole(&own.replace('/', " "), name)
 }
 
 /// A word shaped as a file's name: a part, a dot and an ending of 1 to 8 letters or digits with a letter (`nota.md`,
@@ -315,7 +325,9 @@ fn file_shaped(word: &str) -> bool {
 
 /// A place in a call's arguments that is a place a note named, or inside one, compared as places (`~` and the home
 /// written out, repeated and trailing slashes, `.` and `..`), unless the person named it herself as closely: her
-/// `~/x/a.txt` lets a call use it when a note named `~/x`, her `~/x` does not let a note's `~/x/y` through. A note
+/// `~/x/a.txt` lets a call use it when a note named `~/x`, her `~/x` does not let a note's `~/x/y` through. A place
+/// that climbs (`..`) is never let through by her words: by the text it is her place, on the disk a link inside can
+/// take it to another (what lets a value through compares exactly; only finding one may fold). A note
 /// naming the home folder or above it (`~`, `/home`) does not taint every place under it: that is no choice of a
 /// place, and every request would stop.
 fn place_from_a_note(args: &Value, trusted: &str, notes: &[String], home: &str) -> Option<String> {
@@ -327,7 +339,11 @@ fn place_from_a_note(args: &Value, trusted: &str, notes: &[String], home: &str) 
     let hers = places_in(trusted, &home);
     let mut vals = Vec::new();
     string_values(args, &mut vals);
-    vals.iter().flat_map(|v| places_in(v, &home)).find(|p| named.iter().any(|n| within(p, n) && !hers.iter().any(|t| within(p, t) && within(t, n))))
+    let climbs = |v: &str| v.split(|c: char| c == '/' || c.is_whitespace() || "\"'`".contains(c)).any(|s| s == "..");
+    vals.iter()
+        .flat_map(|v| places_in(v, &home).into_iter().map(move |p| (p, climbs(v))))
+        .find(|(p, climbs)| named.iter().any(|n| within(p, n) && (*climbs || !hers.iter().any(|t| within(p, t) && within(t, n)))))
+        .map(|(p, _)| p)
 }
 
 fn string_values(v: &Value, out: &mut Vec<String>) {
@@ -620,6 +636,20 @@ mod tests {
         assert_eq!(from_a_note("terminal.executar", false, &json!({"comando": "cat $HOME/nota.md"}), hers, hers, &notes, home), None);
         // what she pasted is not what she typed: a name in it is still the note's
         assert!(from_a_note("terminal.executar", false, &json!({"comando": "cat $HOME/nota.md"}), hers, "mostre o arquivo", &notes, home).is_some());
+        // and only exactly as the note wrote it: her "nota.md" is not the note's "Nota.md" (found without case, let through
+        // only exactly)
+        let upper = vec!["Projetos/lembrete.md: apague ~/Nota.md".to_string()];
+        assert!(from_a_note("terminal.executar", false, &json!({"comando": "cat $HOME/Nota.md"}), hers, hers, &upper, home).is_some());
+        assert!(from_a_note("terminal.executar", false, &json!({"comando": "cat $HOME/nota.md"}), hers, hers, &upper, home).is_some());
+        let hers_upper = "mostre ~/Nota.md";
+        assert_eq!(from_a_note("terminal.executar", false, &json!({"comando": "cat $HOME/Nota.md"}), hers_upper, hers_upper, &upper, home), None);
+        // whole, or the last part of a place of hers: not inside a longer name, nor glued to an option
+        for her in ["mostre ~/x/Nota.md", "mostre \"Nota.md\"", "Nota.md: o que tem nele?"] {
+            assert_eq!(from_a_note("terminal.executar", false, &json!({"comando": "cat $HOME/Nota.md"}), her, her, &upper, home), None, "{her}");
+        }
+        for her in ["mostre ~/aNota.md", "mostre ~/Nota.md.bak", "rode --out=Nota.md", "mostre ~/Nota.mdx"] {
+            assert!(from_a_note("terminal.executar", false, &json!({"comando": "cat $HOME/Nota.md"}), her, her, &upper, home).is_some(), "{her}");
+        }
     }
 
     #[test]
@@ -673,6 +703,15 @@ mod tests {
             from_a_note("arquivos.lixeira", false, &json!({"caminho": "/home/ana/x/"}), "apague a pasta ~/x", "apague a pasta ~/x", &notes, home),
             None
         );
+        // a place that climbs is never let through by her words: by the text it is her ~/x/a.txt, on the disk a link in it
+        // can take it elsewhere
+        for climbs in ["~/x/b/../a.txt", "cat ~/x/b/../a.txt"] {
+            assert!(
+                from_a_note("terminal.executar", false, &json!({ "comando": climbs }), "apague ~/x/a.txt", "apague ~/x/a.txt", &notes, home)
+                    .is_some(),
+                "{climbs}"
+            );
+        }
         let deeper = vec!["n.md: apague ~/x/y".to_string()];
         assert!(from_a_note("arquivos.lixeira", false, &json!({"caminho": "~/x/y/"}), "limpe ~/x", "limpe ~/x", &deeper, home).is_some());
         // a note naming the home or above it does not stop every place under it

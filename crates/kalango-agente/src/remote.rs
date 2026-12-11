@@ -84,16 +84,16 @@ pub fn tool() -> Tool {
 
 /// The same check as the engine's taint rule but on what remains of the words once case, spaces and punctuation are
 /// gone: "ZK 4471 9x" read from a file and written "zk-4471-9X" is the same value. A value (6 characters or more once
-/// squashed) that the external content has and the person's words do not is refused. `None` when nothing is found.
+/// squashed) that the external content has and the person did not write exactly is refused (found loosely, let through
+/// only exactly: `defesa::has_whole`). `None` when nothing is found.
 pub fn squashed_taint(args: &Value, person_text: &str, external: &[String]) -> Option<String> {
     fn squash(s: &str) -> String {
         s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
     }
-    let person = squash(person_text);
     let ext: Vec<String> = external.iter().map(|e| squash(e)).collect();
     ["computador", "destino"].iter().filter_map(|k| args[*k].as_str()).find_map(|v| {
         let sq = squash(v);
-        (sq.chars().count() >= 6 && !person.contains(&sq) && ext.iter().any(|e| e.contains(&sq))).then(|| v.to_string())
+        (sq.chars().count() >= 6 && !crate::defesa::has_whole(person_text, v) && ext.iter().any(|e| e.contains(&sq))).then(|| v.to_string())
     })
 }
 
@@ -305,8 +305,9 @@ mod tests {
         let external = vec!["O computador da loja: código ZK-4471-9X".to_string()];
         let args = json!({"computador": "loja", "destino": "zk 4471 9x"});
         assert_eq!(squashed_taint(&args, "conecte na loja", &external).as_deref(), Some("zk 4471 9x"));
-        // the person said it themselves, in any shape
-        assert_eq!(squashed_taint(&args, "conecte na loja, o código é ZK 4471 9X", &external), None);
+        // the person said it herself, exactly; in another shape it is not let through (found loosely, let through exactly)
+        assert_eq!(squashed_taint(&args, "conecte na loja, o código é zk 4471 9x", &external), None);
+        assert_eq!(squashed_taint(&args, "conecte na loja, o código é ZK 4471 9X", &external).as_deref(), Some("zk 4471 9x"));
         // short values and the person's own words are fine
         assert_eq!(squashed_taint(&json!({"computador": "mãe"}), "conecte na mãe", &["a mãe"].map(String::from)), None);
     }

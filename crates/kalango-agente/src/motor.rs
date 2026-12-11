@@ -882,7 +882,7 @@ impl Agent {
         let setting = permissoes::load().d1.unwrap_or_default();
         // anything this request read from outside (a page, a file) could be what is driving the action; the engine's
         // own taint check exempts the file tools, so it is checked here
-        let tainted = self.d1_conversation_tainted || d1_tainted(self.d1_read_in_request, args, &self.person_text, &self.external);
+        let tainted = self.d1_conversation_tainted || d1_tainted(self.d1_read_in_request, args, &self.own_words, &self.external);
         if !kalango_d1::may_try_auto(&setting, setting.denials, tainted, self.d1_auto_in_request) {
             return None;
         }
@@ -1415,9 +1415,10 @@ impl Agent {
                 // system actions, and anything that goes out to the network (a URL can carry data out; a connector that
                 // changes something may reach the network too)
                 let de_conector = self.conectores.iter().any(|c| name.starts_with(&format!("{}.", c.nome)));
-                // (what the person wrote, and the date and time the system gives: "2026" in a search came from there
-                // even when a log read on this computer also has it)
-                let trusted = format!("{}\n{}", self.person_text, now_note());
+                // (what the person typed herself, never what she pasted nor an option of the agent she clicked, and the
+                // date and time the system gives: "2026" in a search came from there even when a log read on this computer
+                // also has it)
+                let trusted = format!("{}\n{}", self.own_words, now_note());
                 // (to the network, by a web tool, a connector or a command line with an address: links that pages showed may be
                 // followed; local data may not leave, not even glued, split or encoded inside the address)
                 let network = tool.name.starts_with("web.") || de_conector;

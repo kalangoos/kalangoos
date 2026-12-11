@@ -38,8 +38,11 @@ com e sem preenchimento) e em hex.
 Para não barrar chamadas comuns: um número precisa de 4 dígitos e não ser ano (1900 a 2100), data ou versão
 (`v1.2.3`); porta não é dado; uma palavra com número (`ubuntu24`, `sha256sum`, `python312`, `utf8mb4`) não é segredo
 (sem separadores exige 8 caracteres com metade de dígitos, ou 12); um número maior que contém o trecho não conta
-(`/item/14821` não leva o PIN `4821`); o que a pessoa escreveu é dela; um site que páginas ou buscas já mostraram pode
-ser visitado; as formas codificadas precisam de pelo menos 5 caracteres de origem e 6 de saída.
+(`/item/14821` não leva o PIN `4821`); o que a pessoa digitou exatamente (com maiúsculas e acentos, inteiro, sem o
+que ela colou) é dela; um link inteiro que uma página ou busca mostrou, e um site que elas mostraram inteiro (não parte
+de outro: `cdn.exemplo.com` não está em `a.cdn.exemplo.com`; sem diferenciar maiúsculas, como os nomes de site), podem
+ser visitados; as formas codificadas precisam de pelo menos 5 caracteres de origem e 6 de saída. Achar o segredo no
+endereço é frouxo (sem maiúsculas nem acentos); liberar um valor é sempre exato.
 
 Limites que a regra não cobre (inerentes a quem só vê o endereço): texto invertido, rot13, base32/base58, XOR,
 caracteres de ruído intercalados no meio do segredo, segredo dividido entre parâmetros ou rótulos de domínio,
@@ -239,15 +242,21 @@ No motor (`kalango-agente`):
   que não é guardado): retomada por outro processo, depois de reiniciar o shell ou reabrir a conversa, as mesmas
   paradas valem. O nome de um arquivo ou pasta que uma nota lida nomeou (ou o da própria nota) dentro de qualquer valor
   da chamada, em qualquer forma (`$HOME/nota.md`, `${HOME}/nota.md`, `--out=~/nota.md`, `-o~/nota.md`), também para,
-  a não ser que a pessoa tenha escrito esse nome. Essas paradas acham só as formas que conhecem: o lugar de uma nota
+  a não ser que a pessoa tenha escrito esse nome exatamente como a nota (o `nota.md` dela não libera o `Nota.md` da
+  nota). Essas paradas valem só para o que ela digitou (não para o que colou) e liberam só o que ela escreveu exatamente;
+  elas acham só as formas que conhecem: o lugar de uma nota
   escrito de outro jeito numa linha de comando (`"$HOME/Documentos/Projetos"`, `~ana/…`, um curinga) não para, cai na
   regra seguinte e a pessoa é perguntada.
 - Essas comparações com o que foi lido só acham valores que vieram de lá; nenhuma delas limpa um valor, porque um valor
   sempre pode ser escrito de uma forma que elas não conhecem. Depois que a conversa leu qualquer coisa de fora (um
   arquivo, uma página, o sistema, a lista de uma pasta, uma nota do Mind, um texto colado), uma chamada que escreve,
   executa ou manda para fora (rede, conector, linha de comando com endereço) só segue sem perguntar quando cada valor
-  dela é palavra da própria pessoa: aparece inteiro no que ela digitou, sem o que ela colou e sem a opção de uma
-  pergunta do agente que ela clicou (essa opção são palavras do agente). Senão a pessoa é
+  dela é palavra da própria pessoa: aparece exatamente (com maiúsculas e acentos: `~/Notas/x` não é o `~/notas/x`
+  dela) e inteiro (entre espaços, aspas, parênteses ou vírgulas: `~/x` não está em `--out=~/x`, `/x` não está em `~/x`)
+  no que ela digitou, sem o que ela colou e sem a opção de uma pergunta do agente que ela clicou (essa opção são
+  palavras do agente), e tem pelo menos 2 letras ou dígitos (`~/a`, `-/`, `./x` nunca são dela). Regra geral: uma
+  comparação que acha um valor no que foi lido pode ser frouxa (sem maiúsculas nem acentos, por pedaços), e encontra
+  mais; uma comparação que libera um valor como da pessoa é sempre exata. Senão a pessoa é
   perguntada, qualquer que seja a permissão da ferramenta, com o valor e o motivo na pergunta; o "Aprovar sozinho" não
   decide essa chamada. Só a tela de aprovação do `kalangod` (que mostra a mudança exata) e o painel de plano do Kalango
   Remote perguntam no lugar da conversa. Isso vale também para seguir um link de uma página ou abrir um resultado de
