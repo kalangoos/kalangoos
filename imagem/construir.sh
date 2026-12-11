@@ -154,6 +154,11 @@ case "$AMBIENTE" in *XDG_CURRENT_DESKTOP=KalangoOS*GDK_DEBUG=portals*) ;; *) ech
 d usr/lib/systemd/user/niri.service.d
 printf '[Service]\nExecStartPost=-/usr/bin/dbus-update-activation-environment --systemd %s\n' "${AMBIENTE% }" \
   > "$C/usr/lib/systemd/user/niri.service.d/90-kalangoos.conf"
+# (menos para a tela de aprovação: ninguém a inspeciona, nem o portal — PR_SET_DUMPABLE=0, e ele recusa quem não consegue
+# identificar —, e ela não abre arquivos; com GDK_DEBUG=portals o GTK dela pedia ao portal o tema e a fonte e era
+# recusado. Ela segue como era na imagem: o GTK lê os ajustes sem o portal)
+d usr/lib/systemd/user/kalango-aprovacao.service.d
+printf '[Service]\nUnsetEnvironment=GDK_DEBUG GTK_USE_PORTAL\n' > "$C/usr/lib/systemd/user/kalango-aprovacao.service.d/90-kalangoos.conf"
 cp sessao/dist/kalango.desktop "$C/usr/share/wayland-sessions/"
 cp sessao/dist/kalango-shell.service crates/kalango-aprovacao/dist/kalango-aprovacao.service "$C/usr/lib/systemd/user/"
 sed -i 's#ExecStart=[^ ]*kalango-shell#ExecStart=/usr/bin/kalango-shell#; s#ExecStart=[^ ]*kalango-aprovacao#ExecStart=/usr/bin/kalango-aprovacao#' \
@@ -458,8 +463,10 @@ chmod 600 "$C/etc/netplan/01-network-manager-all.yaml"
 d usr/share; cp -r sessao/dist/share/. "$C/usr/share/"
 # (sem os links da sessão de desenvolvimento para os arquivos do próprio sistema: gtk.portal e gnome-keyring.portal
 # apontam para /usr/share/xdg-desktop-portal/portals/, e na imagem esse é o lugar deles; copiados, trocavam o arquivo
-# do pacote por um link para si mesmo, e o portal ficava sem o GTK e sem a configuração do KalangoOS)
-find "$C/usr/share/xdg-desktop-portal/portals" -maxdepth 1 -type l -lname '/*' -delete
+# do pacote por um link para si mesmo, e o portal ficava sem o GTK e sem a configuração do KalangoOS. E o
+# kalangoos-portals.conf aponta para etc/ do repositório: na imagem ele já está em /etc/xdg/xdg-desktop-portal/, e o link
+# ficava quebrado)
+find "$C/usr/share/xdg-desktop-portal/portals" -maxdepth 1 -type l \( -lname '/*' -o -xtype l \) -delete
 d etc/xdg; cp -r sessao/dist/etc/xdg/. "$C/etc/xdg/"
 cp wallpapers/sdrustos-16x9-4k.png "$C/usr/share/kalango/papeis-de-parede/padrao.png"
 cp wallpapers/sdrustos-16x9-4k.png "$C/usr/share/kalango/papel-de-parede.png"
