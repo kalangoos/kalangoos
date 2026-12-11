@@ -147,6 +147,9 @@ struct Inner {
     stop_buttons: HashMap<u32, (String, Rect)>,
     /// the last picture an agent looked at, per person (an action before a session starts aims with it)
     pub looks: HashMap<u32, Look>,
+    /// how many sessions began for each person since kalangod started: the shell tells by it that one began, even one
+    /// that began and ended between two states it heard (no key typed in it is hers)
+    started: HashMap<u32, u64>,
     generation: u64,
 }
 
@@ -259,6 +262,7 @@ impl ScreenControl {
         self.helpers.lock().unwrap().insert(s.uid, s.helper.pid);
         let mut g = self.inner.lock().unwrap();
         let uid = s.uid;
+        *g.started.entry(uid).or_default() += 1;
         g.ended.remove(&uid);
         g.snapshots.insert(uid, snapshot(&s));
         g.sessions.insert(uid, Arc::new(Mutex::new(s)));
@@ -332,6 +336,7 @@ impl ScreenControl {
         if let Some((why, when, n, agent)) = g.ended.get(&uid) {
             v["fim"] = json!({"motivo": why, "quando": when, "acoes": n, "agente": agent});
         }
+        v["sessoes"] = json!(g.started.get(&uid).copied().unwrap_or(0));
         v
     }
 
@@ -376,4 +381,47 @@ pub fn read_screen(h: &mut Helper) -> Result<(Value, Screen), String> {
 /// The facts besides the screen for a person.
 pub fn facts(sc: &ScreenControl, approvals: &crate::approval::Approvals, uid: u32) -> Facts {
     Facts { locked: sc.is_locked(uid), pending_approvals: approvals.list().iter().filter(|p| p.uid == uid).count(), stop_button: sc.stop_button(uid) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(uid: u32) -> Session {
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (stdin, stdout) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
+        let pid = child.id() as i32;
+        Session {
+            uid,
+            agent: "Orla".into(),
+            scope: Scope::Screen { output: "teste".into() },
+            scope_title: "tela".into(),
+            until: Instant::now() + Duration::from_secs(60),
+            minutes: 1,
+            max_actions: 10,
+            actions: 0,
+            last_action: None,
+            helper: Helper { child, stdin, stdout, pid },
+            look: Look::default(),
+            pointer: None,
+            rect: None,
+        }
+    }
+
+    /// The state the shell hears counts the sessions that began for the person: one that began and ended between two
+    /// states it heard still shows (the shell then takes nothing in its fields as typed by her).
+    #[test]
+    fn the_state_counts_every_session_that_began() {
+        let sc = ScreenControl::default();
+        let first = sc.wait_state(1000, u64::MAX, Duration::ZERO);
+        assert_eq!(first["sessoes"], 0, "{first}");
+        sc.insert(session(1000));
+        let on = sc.wait_state(1000, u64::MAX, Duration::ZERO);
+        assert_eq!((on["ativa"].clone(), on["sessoes"].clone()), (json!(true), json!(1)), "{on}");
+        // another begins (the first replaced, as when it ended between two states): counted
+        sc.insert(session(1000));
+        assert_eq!(sc.wait_state(1000, u64::MAX, Duration::ZERO)["sessoes"], 2);
+        // each person's own count
+        assert_eq!(sc.wait_state(1001, u64::MAX, Duration::ZERO)["sessoes"], 0);
+    }
 }

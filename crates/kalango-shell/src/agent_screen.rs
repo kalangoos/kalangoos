@@ -27,10 +27,26 @@ pub struct AgentScreen {
     end_shown: Cell<u64>,
     /// the countdown's tick while a session lasts
     tick: RefCell<Option<glib::SourceId>>,
+    /// how many sessions kalangod said had begun, at the last state heard (`tell_fields`)
+    sessions_seen: Cell<Option<u64>>,
 }
 
 fn debug() -> bool {
     std::env::var_os("KALANGO_SHELL_DEBUG").is_some()
+}
+
+/// What the shell's request fields learn from one state of kalangod's (each one heard, in order): a session going on,
+/// or one that began since the last state (its count of sessions changed: it may have begun and ended in between).
+/// Either way, no key typed while it lasted is hers (`typed_input::agent_controls`).
+pub(crate) fn tell_fields(seen: &Cell<Option<u64>>, v: &Value) {
+    let active = v["ativa"] == true;
+    let count = v["sessoes"].as_u64();
+    let before = seen.replace(count);
+    let began = count.is_some_and(|n| n > 0) && count != before;
+    crate::typed_input::agent_controls(active || began);
+    if !active {
+        crate::typed_input::agent_controls(false);
+    }
 }
 
 /// The person stopped the agent (the banner's button): kalangod ends the session at once.
@@ -66,7 +82,7 @@ impl AgentScreen {
                 s.set_input_region(&gtk::cairo::Region::create());
             }
         });
-        let a = Rc::new(AgentScreen { shell: Rc::downgrade(shell), overlay, fixed, outline, name, state: RefCell::new(Value::Null), end_shown: Cell::new(0), tick: RefCell::default() });
+        let a = Rc::new(AgentScreen { shell: Rc::downgrade(shell), overlay, fixed, outline, name, state: RefCell::new(Value::Null), end_shown: Cell::new(0), tick: RefCell::default(), sessions_seen: Cell::new(None) });
         a.listen();
         a
     }
@@ -93,6 +109,8 @@ impl AgentScreen {
             let Some(a) = w.upgrade() else { return glib::ControlFlow::Break };
             let mut last = None;
             while let Ok(v) = rx.try_recv() {
+                // (every state, not only the last: one that showed a session matters to the fields)
+                tell_fields(&a.sessions_seen, &v);
                 last = Some(v);
             }
             if let Some(v) = last {

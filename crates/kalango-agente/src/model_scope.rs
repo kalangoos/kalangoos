@@ -10,7 +10,7 @@
 #[cfg(test)]
 mod tests {
     /// Files that build model messages or prompts.
-    const FILES: &[&str] = &["motor.rs", "remote.rs"];
+    const FILES: &[&str] = &["motor.rs", "remote.rs", "mind.rs"];
     /// What marks a plain translation call as for the person.
     const UI_MARKERS: &[&str] = &["Event::Status(", "on_status(", "summary:", "description:", "// ui"];
 

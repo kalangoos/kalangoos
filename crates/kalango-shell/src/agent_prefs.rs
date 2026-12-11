@@ -173,6 +173,16 @@ pub fn export_bundle() -> serde_json::Value {
     })
 }
 
+/// A part of an imported configuration as it is written: a routine from elsewhere is never her words, whatever the
+/// file says (`rotinas::untyped`).
+pub(crate) fn imported_part(key: &str, v: &serde_json::Value) -> serde_json::Value {
+    if key == "rotinas" {
+        crate::rotinas::untyped(v)
+    } else {
+        v.clone()
+    }
+}
+
 /// Puts an exported configuration back (each part that is in it); returns what came in.
 pub fn import_bundle(v: &serde_json::Value) -> Result<Vec<&'static str>, String> {
     if v["kalangoos"] != "configuracao-dos-agentes" {
@@ -187,7 +197,7 @@ pub fn import_bundle(v: &serde_json::Value) -> Result<Vec<&'static str>, String>
     }
     for (key, file) in [("permissoes", "agente-permissoes.json"), ("rotinas", "rotinas.json")] {
         if v[key].is_object() || v[key].is_array() {
-            std::fs::write(cfg.join(file), serde_json::to_string_pretty(&v[key]).unwrap_or_default()).map_err(|e| e.to_string())?;
+            std::fs::write(cfg.join(file), serde_json::to_string_pretty(&imported_part(key, &v[key])).unwrap_or_default()).map_err(|e| e.to_string())?;
             done.push(key);
         }
     }

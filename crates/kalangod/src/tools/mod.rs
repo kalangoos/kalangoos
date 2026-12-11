@@ -19,6 +19,7 @@ pub mod suporte_remoto;
 pub mod web;
 pub mod tela;
 pub mod craft;
+pub mod conhecimento;
 
 use crate::peer::Peer;
 use crate::policy::{CallerRule, Config, Effect, Level};
@@ -80,6 +81,7 @@ pub fn all() -> Vec<Tool> {
     v.extend(craft::tools());
     v.extend(gatilho_internet::tools());
     v.extend(suporte_remoto::tools());
+    v.extend(conhecimento::tools());
     v
 }
 

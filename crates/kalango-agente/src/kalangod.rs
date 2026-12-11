@@ -118,15 +118,21 @@ impl Client {
     /// text goes back to the model either way). The summary is kalangod's one-line description of what happened,
     /// in the system language.
     pub fn call(&mut self, name: &str, args: &Value) -> Result<(String, String), String> {
+        self.call_or_refusal(name, args)?
+    }
+
+    /// `call`, telling kalangod out of reach (`Err`: no answer, a broken connection) from the tool's own refusal
+    /// (`Ok(Err)`).
+    pub fn call_or_refusal(&mut self, name: &str, args: &Value) -> Result<Result<(String, String), String>, String> {
         let r = self.request("tools/call", json!({"name": name, "arguments": args}))?;
         let text = match r.get("structuredContent") {
             Some(v) if !v.is_null() => v.to_string(),
             _ => r["content"].as_array().map(|a| a.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
         };
         if r["isError"].as_bool().unwrap_or(false) {
-            Err(text)
+            Ok(Err(text))
         } else {
-            Ok((text, r["_meta"]["os.kalango/resumo"].as_str().unwrap_or("").to_string()))
+            Ok(Ok((text, r["_meta"]["os.kalango/resumo"].as_str().unwrap_or("").to_string())))
         }
     }
 }

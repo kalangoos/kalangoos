@@ -666,8 +666,11 @@ impl Central {
             }
         });
         let w = Rc::downgrade(&c);
+        // (what she typed in the field is hers; what she pasted or dropped in it is not)
+        let typed = crate::typed_input::TypedEntry::watch(&pedido);
         pedido.connect_activate(move |e| {
             let t = e.text().trim().to_string();
+            let hers = typed.all_typed();
             if t.is_empty() {
                 return;
             }
@@ -681,7 +684,7 @@ impl Central {
             }
             e.set_text("");
             if let Some(s) = w.upgrade().and_then(|c| c.shell.borrow().upgrade()) {
-                s.right_bar().ask_agent(&t);
+                s.right_bar().ask_agent_pieces(&[(&t, hers)]);
             }
         });
         // "Logs completos ›": the timeline

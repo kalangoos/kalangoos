@@ -81,6 +81,7 @@ mod clipboard;
 mod clipboard_watch;
 mod criativos;
 mod paste_keys;
+mod typed_input;
 mod voice_mode;
 mod configuracoes_entrada;
 mod configuracoes_sistema;

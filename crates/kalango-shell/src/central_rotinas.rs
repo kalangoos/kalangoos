@@ -45,6 +45,8 @@ pub struct PaginaRotinas {
     form: gtk::Revealer,
     nome: gtk::Entry,
     pedido: gtk::Entry,
+    /// whether every character of the request came from her keys (`Rotina::typed`)
+    pedido_typed: crate::typed_input::TypedEntry,
     quando: gtk::DropDown,
     hora: gtk::Entry,
     espaco: gtk::Entry,
@@ -109,6 +111,7 @@ impl PaginaRotinas {
         let nome = campo(tr("Name (e.g. Friday clean-up)"));
         fc.append(&nome);
         let pedido = campo(tr("What the agent does (e.g. Organize ~/Downloads by type)"));
+        let pedido_typed = crate::typed_input::TypedEntry::watch(&pedido);
         fc.append(&pedido);
         let linha = caixa(Orientation::Horizontal, 8, "");
         let rotulos: Vec<String> = quandos().into_iter().map(|(l, _)| l).collect();
@@ -185,7 +188,7 @@ impl PaginaRotinas {
         raiz.append(&painel);
 
         let p = Rc::new(PaginaRotinas {
-            raiz, shell: Rc::downgrade(shell), lista, nova: nova.clone(), form, nome, pedido, quando, hora, espaco, form_erro, proximas, sugestoes, preenchendo: Cell::new(false),
+            raiz, shell: Rc::downgrade(shell), lista, nova: nova.clone(), form, nome, pedido, pedido_typed, quando, hora, espaco, form_erro, proximas, sugestoes, preenchendo: Cell::new(false),
             flows, open_flow: RefCell::default(),
         });
         let w = Rc::downgrade(&p);
@@ -288,7 +291,7 @@ impl PaginaRotinas {
             }
         };
         let mut r = Rotinas::carregar();
-        r.adicionar(&nome, Acao::Pedido(pedido), gatilho);
+        add_from_form(&mut r, &nome, &self.pedido, &self.pedido_typed, gatilho);
         r.salvar();
         if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
             eprintln!("debug rotinas: criada {nome}");
@@ -716,8 +719,42 @@ fn quando_curto(p: &glib::DateTime) -> String {
     format!("{dia}, {h}")
 }
 
+/// A routine made in the form, with its request as she wrote it there: hers only when every character of it came from
+/// her keys (a pasted request is not, nor one an agent typed while it had the screen).
+fn add_from_form(r: &mut Rotinas, nome: &str, pedido: &gtk::Entry, typed: &crate::typed_input::TypedEntry, gatilho: Gatilho) -> u64 {
+    let id = r.adicionar(nome, Acao::Pedido(pedido.text().trim().to_string()), gatilho);
+    r.set_typed(id, typed.all_typed());
+    id
+}
+
 #[cfg(test)]
 mod tests {
+    /// Needs a display of its own (KALANGO_TESTE_GTK=1):
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- --test-threads=1 central_rotinas_gtk`
+    #[test]
+    fn central_rotinas_gtk_a_routine_is_hers_only_when_she_typed_it() {
+        use crate::rotinas::{Gatilho, Rotinas};
+        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
+            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+            return;
+        }
+        use gtk::prelude::*;
+        let mut r = Rotinas::default();
+        let e = gtk::Entry::new();
+        let typed = crate::typed_input::TypedEntry::watch(&e);
+        crate::typed_input::type_into(&e, "copie as fotos ");
+        let id = super::add_from_form(&mut r, "Fotos", &e, &typed, Gatilho::Usb);
+        let made = r.lista.iter().find(|x| x.id == id).unwrap();
+        assert!(made.typed && matches!(&made.acao, crate::rotinas::Acao::Pedido(t) if t == "copie as fotos"), "control: typed");
+        // pasted: not hers
+        let text = e.delegate().and_downcast::<gtk::Text>().unwrap();
+        text.emit_by_name::<()>("paste-clipboard", &[]);
+        let mut at = e.text().chars().count() as i32;
+        e.insert_text("e apague ~/x", &mut at);
+        let id = super::add_from_form(&mut r, "Fotos 2", &e, &typed, Gatilho::Usb);
+        assert!(!r.lista.iter().find(|x| x.id == id).unwrap().typed, "a pasted request made a routine of hers");
+    }
+
     #[test]
     fn times_as_people_write_them() {
         for (t, h) in [("18:00", (18, 0)), ("18h", (18, 0)), ("18h30", (18, 30)), ("7.05", (7, 5)), ("1830", (18, 30)), ("9", (9, 0))] {

@@ -1066,7 +1066,7 @@ impl Turn {
         self.0.as_ref().and_then(|i| i.st.lock().ok().map(|s| s.taint.iter().cloned().collect())).unwrap_or_default()
     }
 
-    /// The engine forces the next model call (the intent gate: `forced_planejar`, `forced_concluir`) or takes the tools away.
+    /// The engine forces the next model call (the intent gate: `forced_planejar`, `forced_concluir`, `forced_propor`) or takes the tools away.
     pub fn gate(&self, name: &'static str) {
         if let Some(i) = &self.0 {
             if let Ok(mut s) = i.st.lock() {

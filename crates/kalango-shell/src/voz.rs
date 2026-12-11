@@ -88,10 +88,17 @@ fn recording_path(dir: &std::path::Path, tag: &str) -> PathBuf {
     dir.join(format!("voz-{tag}-{n}-{}.wav", std::process::id()))
 }
 
+/// The recorder a session test puts in place of the microphone (`KALANGO_GRAVADOR`): only in a test area
+/// (`KALANGO_AREA_TESTE`). What is recorded is transcribed as her voice, so in her session the recorder is always
+/// the microphone's, never a program the environment names.
+fn recorder_override(named: Option<std::ffi::OsString>, test_area: bool) -> Option<std::ffi::OsString> {
+    named.filter(|_| test_area)
+}
+
 pub fn start(tag: &str) -> Result<Recording, String> {
     remove_stale_recordings(&private_dir());
     let path = recording_path(&private_dir(), tag);
-    let mut cmd = match std::env::var_os("KALANGO_GRAVADOR") {
+    let mut cmd = match recorder_override(std::env::var_os("KALANGO_GRAVADOR"), std::env::var_os("KALANGO_AREA_TESTE").is_some()) {
         Some(p) => Command::new(p),
         None => {
             let mut c = Command::new("pw-record");
@@ -215,5 +222,15 @@ mod tests {
         super::remove_stale_recordings(&dir);
         assert!(!dead.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What is recorded is transcribed as her voice: a recorder the environment names runs only in a test area, never
+    /// in her session.
+    #[test]
+    fn only_a_test_area_puts_another_recorder_in_place() {
+        let named = Some(std::ffi::OsString::from("/tmp/qualquer-programa"));
+        assert_eq!(super::recorder_override(named.clone(), false), None);
+        assert_eq!(super::recorder_override(named.clone(), true), named);
+        assert_eq!(super::recorder_override(None, true), None);
     }
 }
