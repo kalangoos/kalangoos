@@ -369,7 +369,7 @@ mostram o aviso.
   visto numa captura** (a máquina estava parada): `rustfmt` confirma só a sintaxe; o build, os testes e as capturas lado a lado ficam
   para depois do reinício. O token novo `cor/legenda` não foi necessário.
 
-## 6. Kalango Mind dentro da ISO (feito)
+## 6. Kalango Mind dentro da ISO
 
 O Kalango Mind (`kalangoos/kalango-mind`, GPL-3.0-or-later) entra como o Remote e o Audio: num commit fixo (`MIND_REF` no
 `release.yml`), compilado num job próprio com cache e manifesto das peças, e copiado pelo `imagem/construir.sh`
@@ -378,44 +378,89 @@ O Kalango Mind (`kalangoos/kalango-mind`, GPL-3.0-or-later) entra como o Remote 
 - `/usr/bin/kalango-knowd` (o serviço), `/usr/bin/kalango-mind` (a linha de comando da pessoa) e `/usr/bin/kalango-mind-app`
   (o app), 17,6 MB juntos antes da compressão;
 - as unidades de usuário do próprio repositório do Mind, `kalango-knowd.socket` e `kalango-knowd.service`, em
-  `/usr/lib/systemd/user/`, com o soquete ligado para toda sessão (`sockets.target.wants`): o systemd só abre
-  `$XDG_RUNTIME_DIR/kalango/know.sock` (0600); o serviço sobe na primeira conexão, fora da fatia dos agentes
-  (`Slice=app.slice`), e sai sozinho depois de 10 min sem pedidos;
-- os limites do plano do Mind (`PLANO.md`, seção 15) por cima da unidade, em `kalango-knowd.service.d/90-kalangoos.conf`
-  (`imagem/mind/kalango-knowd-limites.conf`): `CPUWeight=20`, `IOWeight=20`, `OOMScoreAdjust=500` e
-  `ManagedOOMMemoryPressure=kill`, além do `MemoryHigh=256M`, `MemoryMax=512M`, `Nice=10` e da classe de disco `idle` da
-  unidade. O gerenciador de usuário recebe os controladores `cpu memory pids`: o peso de E/S não chega ao kernel (o disco
-  cede pela classe `idle`), e sem o `systemd-oomd` na imagem a linha do oomd não faz nada;
+  `/usr/lib/systemd/user/`, com o soquete ligado (`sockets.target.wants`) só nas contas de gente (`ConditionUser=!@system`:
+  a tela de entrada não ganha um banco). O systemd só abre `$XDG_RUNTIME_DIR/kalango/know.sock` (0600); o serviço sobe na
+  primeira conexão, fora da fatia dos agentes (`Slice=app.slice`), e sai sozinho depois de 10 min sem pedidos. Quem não
+  quiser o Mind na própria conta: `systemctl --user mask --now kalango-knowd.socket`;
+- os limites por cima da unidade (`imagem/mind/kalango-knowd-limites.conf`): `CPUWeight=20` e `OOMScoreAdjust=500`, além
+  do `MemoryHigh=256M`, `MemoryMax=512M` e `Nice=10` da unidade. É uma **adaptação** do plano do Mind (`PLANO.md`, seção
+  15), que pede esses valores num escopo só do trabalho de fundo, que o serviço ainda não cria. `IOWeight=20`,
+  `ManagedOOMMemoryPressure=kill` e a classe de disco `idle` da unidade estão lá, mas **não valem nesta imagem**: o
+  gerenciador de usuário recebe só os controladores `cpu memory pids`, a imagem não traz o `systemd-oomd`, e o disco da VM
+  usa o escalonador `none` (a classe `idle` só pesa com o BFQ);
+- a pasta do banco, `~/.local/share/kalango/mind` (0700), nasce com a conta (`/etc/skel`): a guarda do kernel do
+  `kalangod` a conhece desde o começo da sessão, em vez de aprendê-la até 15 s depois de o serviço criá-la;
 - o atalho `os.kalango.Mind.desktop` (nove idiomas) com o ícone do app (`hicolor/128x128`, também como `kalango-mind`, o
-  nome que a janela pede), a entrada na prateleira da Central de Apps (aparece quando o app está instalado), e a licença,
-  o `NOTICE` e o commit em `/usr/share/doc/kalango/mind/`;
-- no `kalangoos-mimeapps.list`, `text/x-log` no Editor e `inode/directory` no Arquivos: o "Ver o registro" e o "Abrir a
-  pasta" do app passam pelo portal e abrem nos apps do sistema (o `FileChooser` já ia para o seletor do shell).
+  nome que a janela pede) e a entrada na prateleira da Central de Apps (aparece quando o app está instalado);
+- em `/usr/share/doc/kalango/mind/`, pelo mesmo `inventario` do VirtualDesk e dos Fluxos: a licença, o `NOTICE`, as crates
+  com a licença de cada uma (`DEPENDENCIAS.txt`, de `imagem/lista-crates.sh`, que o job do Mind roda onde elas estão
+  baixadas) e o commit, com os avisos de árvore suja ou de binário mais velho que o commit.
 
 As pastas do Mind (`~/.local/share/kalango/mind` e `%t/kalango/mind-confirm`) já eram protegidas pelo `kalangod`
 (`MIND_PROTECTED`, #70 e #71).
 
-### 6.1 O que a VM provou (2026-12-10)
+### 6.1 O portal e os apps que o Mind abre (consertado para toda a sessão)
 
-`imagem/testar-iso.sh instalar` com a ISO local (kernel 7.3.4-kalango, eBPF LSM ativo), na parte `instalado`, confere
-tudo isto, e a mesma lista roda na esteira:
+O app do Mind abre diálogos e arquivos pelo portal (`docs/TELAS.md` do Mind, seção 5.4): "Escolher outra pasta…" pelo
+`FileChooser`, "Ver o registro" e "Abrir a pasta" pelo `OpenURI`. Na imagem isso não funcionava, para nenhum app:
 
-- os arquivos, nenhuma biblioteca faltando, o soquete aberto e o serviço **inativo** até o primeiro pedido; a linha de
-  comando da pessoa recebe a resposta do serviço, que subiu pela ativação do soquete, em
-  `app.slice/kalango-knowd.service`, com os limites valendo no cgroup (`memory.max`, `cpu.weight`, `oom_score_adj`);
-  **7,7 MB** de RAM depois de responder;
-- o portão de confirmação com o `/run/user/UID` de verdade: lembrar cria o item pendente e o código (pasta 700, arquivo
-  600), que a sessão da pessoa lê; pela fatia dos agentes do systemd da pessoa, um processo **não** lê o código, **não**
-  fala com o serviço nem abre o banco por fora dele, **não** confirma e **não** escreve no banco; pelo `kalangod`
-  (a pessoa aprovando cada chamada), `arquivos.ler` e `tarefas.executar` **não** leem o código, **não** alcançam o banco e
-  **não** apagam nem renomeiam arquivos da pasta dele; depois disso o item segue pendente, e a pessoa o confirma com o
-  código, que some;
-- o app abre pelo atalho (pelo GIO, como o lançador) na sessão da pessoa, com a janela `os.kalango.Mind` no niri e o
-  ícone na dock; a foto da tela da VM fica em `mind-app.png`, ao lado do console do teste;
-- um registro abre no Editor e uma pasta no Arquivos, resolvidos pelo GIO com `XDG_CURRENT_DESKTOP=KalangoOS`.
+- a cópia de `sessao/dist/share` trocava o `gtk.portal` e o `gnome-keyring.portal` dos pacotes por links para si mesmos (os
+  links servem à sessão de desenvolvimento): o portal não carregava o GTK, e sem ele não havia `OpenURI`;
+- o `niri --session` põe `XDG_CURRENT_DESKTOP=niri` no ambiente do systemd da pessoa antes de avisar que subiu, e o bloco
+  `environment` do `niri.kdl` vale só para o que o niri abre. O shell (`kalango-shell.service`), os apps que ele abre e o
+  portal nasciam com `niri`, sem `GDK_DEBUG=portals` e sem `GTK_USE_PORTAL=1`: o portal não lia o
+  `kalangoos-portals.conf` (sem o seletor do KalangoOS e sem `Settings`), nem a lista `kalangoos-mimeapps.list`, e o GTK
+  dos apps nem passava pelo portal.
 
-**O que segue aberto** (o teste escreve no registro, sem reprovar): a guarda eBPF confere a abertura de um arquivo pelo
-caminho por onde ele é aberto. Na fatia dos agentes do systemd da pessoa, onde só a guarda vale (o `kalangod` também
-põe Landlock nos comandos dele), um processo ainda **apaga**, **renomeia** e **cria um elo** (hard link) para um arquivo da
-pasta do banco, e lê o arquivo pelo elo. Fechar isso pede ganchos de caminho na guarda (`path_unlink`, `path_rename`,
-`path_link`), fora deste pacote.
+Agora os links da sessão de desenvolvimento ficam fora da imagem, e um drop-in do `niri.service` põe o bloco `environment`
+do `niri.kdl` no ambiente do systemd e do D-Bus logo depois de o niri subir, antes de `graphical-session.target`: o mesmo
+ambiente da sessão de desenvolvimento e da de teste (`sessao/isolada.sh`).
+
+E a imagem não tinha o índice dos apps por tipo de arquivo (`/usr/share/applications/mimeinfo.cache`, do
+`desktop-file-utils`): o GIO não achava app nenhum para um tipo, nem o Editor para um texto. O portal só abre um arquivo
+sem perguntar quando há um único app candidato para o tipo, ou depois de a pessoa escolher o mesmo três vezes
+(`open-uri.c` do xdg-desktop-portal 1.21); sem candidatos, ele perguntava sempre, com o diálogo do GTK, e o "Abrir com"
+dos apps ficava sem lista. Agora o `desktop-file-utils` vai na imagem (o gatilho dele refaz o índice a cada app
+instalado depois) e um passo da montagem o refaz depois da camada do KalangoOS. Uma pasta vai sempre para o app padrão
+(`inode/directory`, o Arquivos). Um tipo com mais de um app candidato (um texto, com outro editor instalado) volta a
+perguntar com o diálogo do GTK, até o KalangoOS ter o próprio (`AppChooser` no portal do shell, com desenho).
+
+### 6.2 O que a VM provou (2026-12-10)
+
+`imagem/testar-iso.sh instalar` com a ISO local (kernel 7.3.4-kalango, eBPF LSM ativo), nas partes `ao-vivo` e
+`instalado`. A esteira da release roda a mesma lista; lá ela ainda não rodou (o job do Mind rodou e passou numa execução
+"só as peças").
+
+- **Os arquivos**: os três programas sem biblioteca faltando, as unidades e os drop-ins, o atalho, os ícones, a pasta de
+  `/etc/skel`, a licença, o `NOTICE`, as crates e o `COMMIT` igual ao `MIND_REF` do `release.yml`.
+- **O serviço sob demanda**: o soquete aberto (0600) e o serviço **parado** até o primeiro pedido; o primeiro pedido da
+  linha de comando da pessoa o sobe, e é ele que responde, em `app.slice/kalango-knowd.service`, com `memory.high`,
+  `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 7,8 MB** de RAM depois de responder.
+- **O portão, pelo caminho por onde os agentes desta imagem chegam ao sistema** (o `kalangod`, com a pessoa aprovando
+  cada chamada): primeiro o controle, um comando lê e escreve numa pasta de trabalho e a ferramenta de arquivos lê um
+  arquivo da pessoa; depois `arquivos.ler` e `tarefas.executar` **não** leem o código de confirmação, **não** alcançam o
+  serviço nem o banco, **não** gravam, apagam, renomeiam nem criam elo (hard link) para arquivos da pasta do banco ou do
+  código (Landlock: `Permission denied` e `Invalid cross-device link`) e **não** saem da caixa pelo systemd da pessoa
+  (seccomp, sem soquetes locais).
+- **Na fatia dos agentes do systemd da pessoa** (onde o serviço dos Fluxos roda o trabalho dos agentes quando está na
+  imagem; aqui só valem a guarda eBPF e a recusa do próprio serviço a quem vem dessa fatia): um processo **não** lê o
+  código, **não** fala com o serviço nem abre o banco por fora dele, **não** confirma e **não** escreve no banco.
+- Depois de tudo isso o item segue pendente, e a pessoa o confirma com o código, que some.
+- **O app** abre pelo atalho com o ambiente do shell (como o lançador o abre), com a janela `os.kalango.Mind` no niri e o
+  ícone na dock (foto da tela da VM, `mind-app.png`).
+- **O portal**: o da sessão usa o `kalangoos-portals.conf`, sem erro de carga; pelo portal, um registro abre no Editor sem
+  perguntar (`OpenURI.OpenFile`), "Abrir a pasta" abre o Arquivos (`OpenURI.OpenDirectory`) e "Escolher outra pasta…" abre
+  o seletor do KalangoOS (`FileChooser`, janela `os.kalango.Seletor`, foto `mind-seletor.png`).
+
+### 6.3 O que segue aberto
+
+- **A guarda eBPF não é uma fronteira** (como já dito na seção 3 sobre os Fluxos): ela confere a abertura de um arquivo
+  pelo caminho por onde ele é aberto, e vale por cgroup. Na fatia dos agentes do systemd da pessoa, o que não é abrir um
+  arquivo pelo caminho protegido, e o que sai da fatia, não passa por ela; o teste da VM tenta esses casos e escreve o
+  resultado no registro, sem reprovar. Quem fecha a pasta do Mind para os agentes desta imagem é o Landlock e o seccomp do
+  `kalangod`, provados acima. Falhas nessa camada se relatam pelo caminho do `SECURITY.md`.
+- Os limites de disco e do oomd (acima) e o escopo próprio do trabalho de fundo, que o serviço ainda não cria.
+- O portal pergunta com o diálogo do GTK quando um tipo de arquivo tem mais de um app (seção 6.1): o KalangoOS ainda não
+  tem o próprio `AppChooser` no portal do shell, e ele precisa de desenho antes.
+- O botão "Abrir o Kalango Mind" em Configurações › Agentes › Memória (seção 5.4 do `TELAS.md` do Mind) precisa do
+  desenho no Design System antes do código.

@@ -125,14 +125,6 @@ chmod 755 "$C/usr/bin/niri"
 install -m 755 "$DEPS/src/niri/resources/niri-session" "$C/usr/bin/niri-session"
 cp "$DEPS/src/niri/resources/niri.service" "$DEPS/src/niri/resources/niri-shutdown.target" "$C/usr/lib/systemd/user/"
 sed -i 's#^ExecStart=niri --session#ExecStart=/usr/bin/niri --session#' "$C/usr/lib/systemd/user/niri.service"
-# (o niri --session põe XDG_CURRENT_DESKTOP=niri no ambiente do systemd da pessoa antes de avisar que subiu: o shell, o
-# portal e o que o D-Bus ativa nasciam com "niri", e o portal não lia o kalangoos-portals.conf — ficava sem o seletor de
-# arquivos do KalangoOS e sem o Settings — nem a lista de apps do KalangoOS, kalangoos-mimeapps.list. Logo depois de o
-# niri subir, e antes da sessão gráfica (graphical-session.target, que sobe o shell), o nome volta a ser o do KalangoOS, o
-# mesmo do environment do niri.kdl. O "-": se faltar o comando, a sessão sobe assim mesmo, como antes)
-d usr/lib/systemd/user/niri.service.d
-printf '[Service]\nExecStartPost=-/usr/bin/dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP=KalangoOS\n' \
-  > "$C/usr/lib/systemd/user/niri.service.d/90-kalangoos.conf"
 for b in kalango-shell kalango-aprovacao kalangod kalango-agente kalango-entrada kalango-instalador kalango-tela; do
   install -m 755 "target/release/$b" "$C/usr/libexec/kalango/$b"
 done
@@ -149,6 +141,19 @@ cp sessao/dist/kalango-sessao sessao/dist/kalango-entrada-sessao "$C/usr/libexec
 cp sessao/dist/entrada.kdl "$C/usr/share/kalango/"
 sessao/gerar.sh > "$C/usr/share/kalango/niri.kdl"
 printf '\ninclude "~/.config/kalango/atalhos.kdl" optional=true\n' >> "$C/usr/share/kalango/niri.kdl"
+# o ambiente da sessão (o bloco environment do niri.kdl: o nome do KalangoOS, GDK_DEBUG=portals e GTK_USE_PORTAL=1) também
+# para o que o systemd e o D-Bus sobem. O niri o dá só ao que ele mesmo abre, e o niri --session põe
+# XDG_CURRENT_DESKTOP=niri no ambiente do systemd antes de avisar que subiu: o shell (kalango-shell.service), os apps que
+# ele abre e o portal nasciam com "niri" e sem os portais — o portal não lia o kalangoos-portals.conf (sem o seletor de
+# arquivos do KalangoOS, sem o Settings) nem a lista de apps do KalangoOS (kalangoos-mimeapps.list), e o GTK dos apps não
+# passava pelo portal. Logo depois de o niri subir, e antes da sessão gráfica (graphical-session.target, que sobe o
+# shell), o ambiente fica o mesmo da sessão de desenvolvimento e da de teste (sessao/isolada.sh). O "-": se faltar o
+# comando, a sessão sobe assim mesmo, como antes
+AMBIENTE=$(awk '/^environment \{/ {f = 1; next} f && /^\}/ {f = 0} f && NF == 2 {gsub(/"/, "", $2); printf "%s=%s ", $1, $2}' "$C/usr/share/kalango/niri.kdl")
+case "$AMBIENTE" in *XDG_CURRENT_DESKTOP=KalangoOS*GDK_DEBUG=portals*) ;; *) echo "o bloco environment do niri.kdl mudou: $AMBIENTE"; exit 1;; esac
+d usr/lib/systemd/user/niri.service.d
+printf '[Service]\nExecStartPost=-/usr/bin/dbus-update-activation-environment --systemd %s\n' "${AMBIENTE% }" \
+  > "$C/usr/lib/systemd/user/niri.service.d/90-kalangoos.conf"
 cp sessao/dist/kalango.desktop "$C/usr/share/wayland-sessions/"
 cp sessao/dist/kalango-shell.service crates/kalango-aprovacao/dist/kalango-aprovacao.service "$C/usr/lib/systemd/user/"
 sed -i 's#ExecStart=[^ ]*kalango-shell#ExecStart=/usr/bin/kalango-shell#; s#ExecStart=[^ ]*kalango-aprovacao#ExecStart=/usr/bin/kalango-aprovacao#' \
@@ -605,6 +610,7 @@ HOOKS=(
   --customize-hook='chroot "$1" systemctl mask getty@tty1.service autovt@tty1.service'
   --customize-hook='chroot "$1" systemctl mask NetworkManager-wait-online.service'
   --customize-hook='[ ! -x "$1/usr/bin/glib-compile-schemas" ] || chroot "$1" glib-compile-schemas /usr/share/glib-2.0/schemas'
+  --customize-hook='[ ! -x "$1/usr/bin/update-desktop-database" ] || chroot "$1" update-desktop-database -q /usr/share/applications'
   --customize-hook='chroot "$1" update-initramfs -u -k all'
   --customize-hook='ln -sf ../usr/lib/os-release "$1/etc/os-release"; rm -f "$1"/etc/update-motd.d/*; rm -f "$1"/etc/legal; : > "$1/etc/motd"'
   # (o mmdebstrap copia o /etc/resolv.conf de quem monta para dentro da raiz — o DNS do computador ou do runner iria na ISO

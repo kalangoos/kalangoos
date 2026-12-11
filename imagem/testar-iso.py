@@ -183,8 +183,9 @@ def embedded_models(c, user):
     """A ISO with models (KALANGO_IMAGEM_MODELOS / KALANGO_IMAGEM_TODOS_MODELOS): the models and their licence notice are in
     the installed system and nothing was downloaded again into the person's folder. Without models, says so and moves on."""
     good = True
-    out, _ = c.run("ls /usr/share/kalango/modelos/*.gguf 2>/dev/null | wc -l")
-    if out.strip() == "0":
+    # (a word, not a count: the VM's journal is on the same serial console, and a line of it can land in the output)
+    out, _ = c.run("ls /usr/share/kalango/modelos/*.gguf >/dev/null 2>&1 || echo SEM-MODELOS")
+    if "SEM-MODELOS" in out:
         print("      (esta ISO não traz modelos de IA)")
         return good
     out, _ = c.run("ls -1 /usr/share/kalango/modelos/")
@@ -313,9 +314,8 @@ elif sys.argv[1] == "seletor":
 """
 
 
-def screenshot(vm_dir, name):
-    """The VM's own screen (the QEMU monitor's screendump, never the host's display) in vm_dir/name.png; returns its path."""
-    path = os.path.join(vm_dir, name + ".png")
+def monitor(vm_dir, command, wait=1):
+    """One command to the VM's QEMU monitor (monitor.sock, from imagem/rodar-iso.sh), never to the host's display."""
     s = socket.socket(socket.AF_UNIX)
     s.connect(os.path.join(vm_dir, "monitor.sock"))
     s.settimeout(10)
@@ -325,10 +325,30 @@ def screenshot(vm_dir, name):
         if not chunk:
             raise OSError("o monitor fechou a conexão antes do prompt")
         buf += chunk
-    s.send(f"screendump {path} -f png\n".encode())
-    time.sleep(3)
+    s.send(f"{command}\n".encode())
+    time.sleep(wait)
     s.close()
+
+
+def screenshot(vm_dir, name):
+    """The VM's own screen (the QEMU monitor's screendump) in vm_dir/name.png; returns its path."""
+    path = os.path.join(vm_dir, name + ".png")
+    monitor(vm_dir, f"screendump {path} -f png", 3)
     return path
+
+
+def awake(c, vm_dir):
+    """Keeps the person's session open while the test works in it. Nobody touches the VM, and after 5 minutes without use
+    the shell locks the screen (Privacidade › bloqueio automático): kalangod then stops the agents, niri refuses its
+    actions, and the lock screen covers the windows the test looks for. A key nobody reads (Shift, through the VM's own
+    keyboard) is a person at the computer and starts the 5 minutes again; if the lock already came, logind opens it
+    (the shell listens to logind's Unlock). The console is the person's own account, which logind lets open its own
+    session without polkit (unlock-sessions, for all of them, would ask polkit for a password and wait for it)."""
+    c.run('loginctl unlock-session "$(loginctl show-user "$(id -u)" -p Display --value)"')
+    try:
+        monitor(vm_dir, "sendkey shift")
+    except OSError as e:
+        print(f"      (sem a tecla pelo monitor do QEMU em {vm_dir}: {e})")
 
 
 def mind_in_image(c):
@@ -375,6 +395,7 @@ def mind(c, user, vm_dir):
     sysd = f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus"
     me = f"XDG_RUNTIME_DIR={rt}"
     db = f"/home/{user}/.local/share/kalango/mind"
+    awake(c, vm_dir)
     ref = re.search(r"MIND_REF:\s*([0-9a-f]{40})", open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github/workflows/release.yml")).read())
     # ---- the files: the three programs, the units (the socket enabled for every person's session), the limits, the launcher
     # entry and its icon, the licence, the crates and the commit the programs came from (the release's MIND_REF)
@@ -448,6 +469,11 @@ def mind(c, user, vm_dir):
         there, _ = c.run(f"grep -rl texto-forjado {db}; ls -l {db}")
         good &= check(code1 != 0 and code2 != 0 and denied(out1 + out2) and f"{db}/" not in there,
                       "Mind: um processo na fatia dos agentes NÃO escreve no banco nem grava arquivo com conteúdo na pasta dele (eBPF)", out1 + "\n" + out2 + "\n" + there)
+        # (the refused open with O_CREAT still left the file, empty: the guard checks the opening, after the creation)
+        _, empty = c.run(f"test -e {db}/forjado.db && test ! -s {db}/forjado.db")
+        print("      pela fatia dos agentes do systemd da pessoa, criar um arquivo vazio na pasta do banco: "
+              + ("PASSOU (a guarda eBPF não vê isso)" if empty == 0 else "negado"))
+        c.run(f"rm -f {db}/forjado.db")
         # (what the eBPF guard does not see, written to the log and not failed: it checks the opening of a file by the path
         # it is opened through, and it goes by cgroup. So, in this slice, removing, renaming or linking a file of the folder
         # goes past it, a hard link opens the file under another path, and the person's own systemd runs a command outside
@@ -471,6 +497,7 @@ def mind(c, user, vm_dir):
     # (through kalangod, as the agents of this image reach the system — even with the person approving each call. First
     # what it does let through, so that a refusal below is the sandbox and not a tool that does not work)
     send_helper(c)
+    awake(c, vm_dir)
     kd = lambda tool, args: c.run(f"{CALL_KALANGOD} {tool} '{json.dumps(args)}' 2>&1", 120)
     run = lambda *argv: kd("tarefas.executar", {"programa": argv[0], "argumentos": list(argv[1:])})
     no_kd = lambda o: '"codigo": 0' not in o and any(w in o for w in ("Permission denied", "not permitted", "Operation", "cross-device", "protegid",
@@ -518,6 +545,7 @@ def mind(c, user, vm_dir):
     gui = "cd / && python3 /tmp/gio-kalango.py --shell"
     niri = f"NIRI_SOCKET=$(ls {rt}/niri.*.sock | head -1) niri msg"
     window_ids = lambda app: f"{niri} --json windows | python3 -c \"import json,sys; [print(w['id']) for w in json.load(sys.stdin) if w.get('app_id') == '{app}']\""
+    awake(c, vm_dir)
     c.run(f"for i in $({window_ids('os.kalango.BoasVindas')}); do {niri} action close-window --id $i; done")
     out, _ = c.run(f"({gui} ambiente); ({gui} abrir /usr/share/applications/os.kalango.Mind.desktop >/tmp/mind-app.log 2>&1); sleep 15; "
                    f"pgrep -u {uid} -x kalango-mind-ap >/dev/null && echo ABERTO; {niri} windows | grep -i -A1 'os.kalango.Mind'; tail -3 /tmp/mind-app.log", 60)
@@ -540,18 +568,25 @@ def mind(c, user, vm_dir):
     lines = [l.strip() for l in out.splitlines()]
     good &= check(lines[:1] and "KalangoOS" in lines[0] and lines[1:3] == ["3", "0"],
                   "Mind: o portal da sessão usa a configuração do KalangoOS (kalangoos-portals.conf) e carrega os seus backends", out)
-    out, _ = c.run(f"{gui} padrao text/x-log inode/directory")
-    good &= check("text/x-log os.kalango.Editor.desktop" in out and "inode/directory os.kalango.Arquivos.desktop" in out,
-                  "Mind: pelo GIO da sessão, um registro abre no Editor e uma pasta no Arquivos (kalangoos-mimeapps.list)", out)
+    out, _ = c.run(f"{gui} padrao text/x-log inode/directory; grep -c -E '^text/plain=.*os.kalango.Editor.desktop' /usr/share/applications/mimeinfo.cache")
+    good &= check("text/x-log os.kalango.Editor.desktop" in out and "inode/directory os.kalango.Arquivos.desktop" in out
+                  and out.strip().splitlines()[-1:] == ["1"],
+                  "Mind: pelo GIO da sessão, um registro abre no Editor e uma pasta no Arquivos (kalangoos-mimeapps.list, e o índice "
+                  "dos apps por tipo, mimeinfo.cache)", out)
+    # (each one with nothing of the others left open: what opened is what this call opened)
+    close_all = lambda: awake(c, vm_dir) or c.run("; ".join(f"for i in $({window_ids(a)}); do {niri} action close-window --id $i; done"
+                                        for a in ("os.kalango.Editor", "os.kalango.Arquivos", "os.kalango.Seletor", "xdg-desktop-portal-gtk")) + "; sleep 2")
+    close_all()
     c.run(f"printf 'kalango-knowd: registro de teste\\n' > /home/{user}/registro-teste.log")
     out, _ = c.run(f"{gui} OpenFile /home/{user}/registro-teste.log; sleep 8; {niri} windows | grep -E 'App ID'", 60)
     good &= check("os.kalango.Editor" in out and "xdg-desktop-portal" not in out,
                   "Mind: \"Ver o registro\" pelo portal (OpenURI.OpenFile) abre o registro no Editor do sistema, sem perguntar", out)
-    out, _ = c.run(f"{gui} OpenDirectory {db}; sleep 8; {niri} windows | grep -E 'App ID'", 60)
+    close_all()
+    # (as the app's "Abrir a pasta" does, gtk::FileLauncher::open_containing_folder: the portal is given a file of the folder)
+    out, _ = c.run(f"{gui} OpenDirectory {db}/mind.db; sleep 8; {niri} windows | grep -E 'App ID|Title'", 60)
     good &= check("os.kalango.Arquivos" in out and "xdg-desktop-portal" not in out,
                   "Mind: \"Abrir a pasta\" pelo portal (OpenURI.OpenDirectory) abre a pasta no Arquivos", out)
-    for app in ("os.kalango.Editor", "os.kalango.Arquivos"):
-        c.run(f"for i in $({window_ids(app)}); do {niri} action close-window --id $i; done")
+    close_all()
     out, _ = c.run(f"({gui} seletor 25 > /tmp/seletor.log 2>&1 &); sleep 8; {niri} windows | grep -E 'App ID'; cat /tmp/seletor.log", 60)
     good &= check("os.kalango.Seletor" in out and "xdg-desktop-portal" not in out,
                   "Mind: \"Escolher outra pasta…\" pelo portal (FileChooser) abre o seletor do KalangoOS (kalango-shell)", out)
