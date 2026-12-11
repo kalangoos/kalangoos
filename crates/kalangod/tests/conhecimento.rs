@@ -49,12 +49,40 @@ impl Drop for Kd {
 }
 
 fn kalangod() -> Kd {
-    kalangod_as(false)
+    kalangod_as(Caller::Other)
 }
 
-/// `engine`: this test program is kalangod's agents' engine (`motor_do_agente`), whose word on what a proposal came
-/// from kalangod vouches for; otherwise it is a caller like any other (rule "teste").
-fn kalangod_as(engine: bool) -> Kd {
+/// Who this test program is to kalangod.
+#[derive(Clone, Copy, PartialEq)]
+enum Caller {
+    /// a caller like any other (rule "teste")
+    Other,
+    /// the agents' engine (`motor_do_agente`), with nothing loaded into it, but not started by the person's interface
+    Engine,
+    /// the agents' engine started by the person's interface (the program that ran this test is listed as it, with
+    /// the loader variables both run with): kalangod vouches for its word on where a proposal came from
+    PersonsEngine,
+    /// as `PersonsEngine`, but the loader variables this test runs with are not allowed (something loaded into it)
+    PersonsEngineLoaded,
+}
+
+fn parent_pid() -> u32 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    status.lines().find_map(|l| l.strip_prefix("PPid:")).unwrap().trim().parse().unwrap()
+}
+
+/// The loader variables a process runs with (cargo sets `LD_LIBRARY_PATH` for the tests it runs).
+fn loader_vars(pid: &str) -> Vec<String> {
+    const VARS: [&str; 6] = ["LD_PRELOAD=", "LD_AUDIT=", "LD_LIBRARY_PATH=", "GIO_EXTRA_MODULES=", "GIO_MODULE_DIR=", "GDK_PIXBUF_MODULE_FILE="];
+    let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    env.split(|b| *b == 0)
+        .map(|kv| String::from_utf8_lossy(kv).into_owned())
+        .filter(|kv| VARS.iter().any(|v| kv.starts_with(v)) && !kv.ends_with('='))
+        .collect()
+}
+
+fn kalangod_as(caller: Caller) -> Kd {
+    let engine = caller != Caller::Other;
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let run = dir.path().join("run").join(uid().to_string());
@@ -87,7 +115,11 @@ allowed_paths = ["~"]
             sock = sock.display(),
             state = dir.path().join("estado").display(),
             raiz = dir.path().join("raiz").display(),
-            engine = if engine { format!("motor_do_agente = [{:?}]", std::env::current_exe().unwrap().display().to_string()) } else { String::new() }
+            engine = if engine {
+                format!("motor_do_agente = [{:?}]\n{}", std::env::current_exe().unwrap().display().to_string(), persons_interface(caller))
+            } else {
+                String::new()
+            }
         ),
     )
     .unwrap();
@@ -202,8 +234,8 @@ fn every_call_reaches_the_mind_as_the_agent_and_only_with_an_agents_commands() {
     assert!(ok, "{shown}");
     assert!(shown.get("pode_confirmar").is_none(), "what the person may do is not the agent's: {shown}");
     assert!(shown.to_string().len() < 32 * 1024);
-    // a text that looks like a switch is text: after `--`
-    let (ok, p) = c.call("conhecimento.propor", json!({"texto": "--db /tmp/outro.db", "sobre": "--scope agente:b"}));
+    // a text that looks like a switch is text: after `--`; what it is about is glued to its switch
+    let (ok, p) = c.call("conhecimento.propor", json!({"texto": "--db /tmp/outro.db", "sobre": "Ana --scope agente:b"}));
     assert!(ok, "{p}");
     assert_eq!((p["estado"].as_str(), p["confirmado_por_voce"].as_bool()), (Some("na_fila"), Some(false)));
     let asked = asked.lock().unwrap().clone();
@@ -215,7 +247,7 @@ fn every_call_reaches_the_mind_as_the_agent_and_only_with_an_agents_commands() {
             vec!["--json", "central", "--limit", "20"],
             vec!["--json", "show", "--", "asr-c1"],
             // (a caller other than the engine: kalangod does not know what it read, so the proposal goes as read from a tool)
-            vec!["--json", "propose", "--about", "--scope agente:b", "--external", "tool", "--", "--db /tmp/outro.db"],
+            vec!["--json", "propose", "--about=Ana --scope agente:b", "--external", "tool", "--", "--db /tmp/outro.db"],
         ]
     );
     // every request names the agent (the caller's rule here: the engine is named kalango-agente)
@@ -231,7 +263,7 @@ fn a_text_from_outside_goes_marked_and_its_origin_is_only_the_schemas() {
         let (ok, p) = c.call("conhecimento.propor", json!({"texto": "O prazo é sexta", "origem": origin}));
         assert!(ok, "{p}");
         let a = args_of(asked.lock().unwrap().last().unwrap());
-        assert_eq!(a[4..], ["--external", flag, "--", "O prazo é sexta"]);
+        assert_eq!(a[2..], ["--about=pessoa", "--external", flag, "--", "O prazo é sexta"]);
     }
     // what the schema does not have never reaches the Mind
     let before = asked.lock().unwrap().len();
@@ -249,9 +281,23 @@ fn a_text_from_outside_goes_marked_and_its_origin_is_only_the_schemas() {
     assert_eq!(asked.lock().unwrap().len(), before, "refused before the Mind");
 }
 
+/// The person's interface in kalangod's configuration: the program that ran this test, for `PersonsEngine`.
+fn persons_interface(caller: Caller) -> String {
+    let parent = parent_pid().to_string();
+    let exe = std::fs::read_link(format!("/proc/{parent}/exe")).unwrap().display().to_string();
+    let all: Vec<String> = loader_vars(&parent).into_iter().chain(loader_vars("self")).collect();
+    match caller {
+        Caller::Other => String::new(),
+        // (every loader variable allowed: only who started it is not her interface)
+        Caller::Engine => format!("interface_ambiente_permitido = {all:?}"),
+        Caller::PersonsEngine => format!("interface_da_pessoa = [{exe:?}]\ninterface_ambiente_permitido = {all:?}"),
+        Caller::PersonsEngineLoaded => format!("interface_da_pessoa = [{exe:?}]\ninterface_ambiente_permitido = {:?}", loader_vars(&parent)),
+    }
+}
+
 #[test]
 fn only_the_engines_word_makes_a_proposal_the_persons() {
-    let kd = kalangod_as(true);
+    let kd = kalangod_as(Caller::PersonsEngine);
     let asked = stand_in(&kd.run, recorded);
     let mut c = Client::new(&kd.sock);
     let (ok, p) = c.call("conhecimento.propor", json!({"texto": "Prefere respostas curtas"}));
@@ -263,11 +309,53 @@ fn only_the_engines_word_makes_a_proposal_the_persons() {
     assert_eq!(
         got,
         vec![
-            vec!["--json", "propose", "--about", "pessoa", "--", "Prefere respostas curtas"],
-            vec!["--json", "propose", "--about", "pessoa", "--external", "web", "--", "O prazo é sexta"],
+            vec!["--json", "propose", "--about=pessoa", "--", "Prefere respostas curtas"],
+            vec!["--json", "propose", "--about=pessoa", "--external", "web", "--", "O prazo é sexta"],
         ]
     );
     assert!(asked.iter().all(|r| r["agent"] == "kalango-agente"), "{asked:?}");
+}
+
+#[test]
+fn the_engine_not_run_by_the_persons_interface_never_speaks_for_her() {
+    // the installed engine, run by anything but her interface (a routine, a native agent's task, a script)
+    let kd = kalangod_as(Caller::Engine);
+    let asked = stand_in(&kd.run, recorded);
+    let mut c = Client::new(&kd.sock);
+    let (ok, p) = c.call("conhecimento.propor", json!({"texto": "Prefere respostas curtas", "origem": "pessoa"}));
+    assert!(ok, "{p}");
+    let a = args_of(asked.lock().unwrap().last().unwrap());
+    assert_eq!(a, ["--json", "propose", "--about=pessoa", "--external", "tool", "--", "Prefere respostas curtas"]);
+    assert_eq!(asked.lock().unwrap().last().unwrap()["agent"], "kalango-agente");
+    drop(c);
+    drop(kd);
+    // run by her interface, but with something loaded into it that her interface's settings do not list
+    assert!(!loader_vars("self").is_empty(), "cargo runs the tests with LD_LIBRARY_PATH");
+    let kd = kalangod_as(Caller::PersonsEngineLoaded);
+    let asked = stand_in(&kd.run, recorded);
+    let mut c = Client::new(&kd.sock);
+    let (ok, p) = c.call("conhecimento.propor", json!({"texto": "Prefere respostas curtas"}));
+    assert!(ok, "{p}");
+    let a = args_of(asked.lock().unwrap().last().unwrap());
+    assert_eq!(a[3..], ["--external", "tool", "--", "Prefere respostas curtas"]);
+}
+
+#[test]
+fn what_a_proposal_is_about_never_becomes_a_switch_of_the_mind() {
+    let kd = kalangod_as(Caller::PersonsEngine);
+    let asked = stand_in(&kd.run, recorded);
+    let mut c = Client::new(&kd.sock);
+    // a name that starts with a dash is refused before the Mind, whatever follows it
+    for about in ["--confirm", "--scope=pessoal", "-x", "  --db /tmp/outro.db", "\n--yes"] {
+        let (ok, e) = c.call("conhecimento.propor", json!({"texto": "Gosta de chá", "sobre": about}));
+        assert!(!ok, "{about:?} → {e}");
+    }
+    assert!(asked.lock().unwrap().is_empty(), "refused before the Mind");
+    // one with a dash inside stays one value of `--about`, and the command is the same as for any name
+    let (ok, p) = c.call("conhecimento.propor", json!({"texto": "Gosta de chá", "sobre": "Ana --confirm"}));
+    assert!(ok, "{p}");
+    let a = args_of(asked.lock().unwrap().last().unwrap());
+    assert_eq!(a, ["--json", "propose", "--about=Ana --confirm", "--", "Gosta de chá"]);
 }
 
 #[test]
@@ -460,7 +548,7 @@ fn the_real_mind_answers_an_agent_only_within_its_grant() {
 #[test]
 #[ignore = "needs kalango-knowd and kalango-mind built from the published kalango-mind (KALANGO_KNOWD_BIN, KALANGO_MIND_BIN)"]
 fn a_proposal_waits_for_the_person_and_the_agent_cannot_confirm_it() {
-    let kd = kalangod_as(true);
+    let kd = kalangod_as(Caller::PersonsEngine);
     let m = real_mind(&kd);
     let mut c = Client::new(&kd.sock);
     let (ok, p) = c.call("conhecimento.propor", json!({"texto": "Prefere respostas curtas"}));

@@ -30,6 +30,9 @@ pub const PROPOSAL_MAX: usize = 300;
 /// Any text value of `conhecimento.ver`, at most (characters), and the whole answer (bytes).
 const SHOW_TEXT_MAX: usize = 2_000;
 const SHOW_MAX: usize = 32 * 1024;
+/// Items of a list or an object in what the agent is shown, at most; and a key's characters.
+const ITEMS_MAX: usize = 100;
+const KEY_MAX: usize = 64;
 const QUERY_MAX: usize = 300;
 const ID_MAX: usize = 200;
 /// What one exchange with the service may take: reads, and a proposal (which waits its turn in the service's writer).
@@ -359,25 +362,37 @@ fn search(c: &Ctx, args: &Value) -> Result<Out, String> {
 }
 
 /// Every string of `v` cut to `max` characters, keys starting with `pode_` left out (what the person may do in her
-/// app is not the agent's), and the whole kept under `SHOW_MAX` bytes.
+/// app is not the agent's), and the whole kept under `SHOW_MAX` bytes: strings are cut shorter, then lists and
+/// objects keep fewer items (keys are cut too), and what still does not fit is not given at all.
 pub fn trimmed(v: &Value, max: usize) -> Value {
-    fn walk(v: &Value, max: usize) -> Value {
+    fn walk(v: &Value, max: usize, items: usize) -> Value {
         match v {
             Value::String(s) => Value::String(clip(s, max)),
-            Value::Array(a) => Value::Array(a.iter().take(100).map(|x| walk(x, max)).collect()),
-            Value::Object(o) => {
-                Value::Object(o.iter().filter(|(k, _)| !k.starts_with("pode_")).map(|(k, x)| (k.clone(), walk(x, max))).collect::<Map<_, _>>())
-            }
+            Value::Array(a) => Value::Array(a.iter().take(items).map(|x| walk(x, max, items)).collect()),
+            Value::Object(o) => Value::Object(
+                o.iter()
+                    .filter(|(k, _)| !k.starts_with("pode_"))
+                    .take(items)
+                    .map(|(k, x)| (clip(k, KEY_MAX), walk(x, max, items)))
+                    .collect::<Map<_, _>>(),
+            ),
             other => other.clone(),
         }
     }
-    let mut out = walk(v, max);
-    let mut m = max;
-    while out.to_string().len() > SHOW_MAX && m > 50 {
-        m /= 2;
-        out = walk(v, m);
+    let (mut m, mut items) = (max, ITEMS_MAX);
+    loop {
+        let out = walk(v, m, items);
+        if out.to_string().len() <= SHOW_MAX {
+            return out;
+        }
+        if m > 50 {
+            m /= 2;
+        } else if items > 1 {
+            items /= 2;
+        } else {
+            return json!({"cortado": true});
+        }
     }
-    out
 }
 
 fn show(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -419,9 +434,38 @@ pub fn attested_origin(engine: bool, given: Option<&str>) -> Result<&'static str
     Ok(if !engine && origin == "pessoa" { "ferramenta" } else { origin })
 }
 
-/// The service's command line for a proposal: everything after `--` is text, never a switch.
+/// The engine the person herself runs: the installed engine (`motor_do_agente`), outside the agents' slice, with
+/// nothing loaded into it or tracing it, started by her own interface (`interface_da_pessoa`, checked as kalangod
+/// checks the shell itself) and of her own account. Only its word that a text is the person's is believed: the same
+/// engine run by a routine, a native agent's task or any other program proposes as read from a tool.
+pub fn persons_engine(c: &Ctx) -> bool {
+    let p = c.peer;
+    if !crate::d1_marks::is_engine(&p.exe, &c.cfg.motor_do_agente) || p.cgroup.contains("/kalango-agentes.slice") {
+        return false;
+    }
+    if crate::allowlist::tampered(p.pid, &c.cfg.interface_ambiente_permitido).is_some() {
+        return false;
+    }
+    let Some(parent) = status_field(p.pid, "PPid:").and_then(|v| v.parse::<i32>().ok()).filter(|pp| *pp > 1) else {
+        return false;
+    };
+    // (the parent's real and effective user are the caller's)
+    let same_user = status_field(parent, "Uid:").is_some_and(|v| v.split_whitespace().take(2).all(|u| u == p.uid.to_string()));
+    let by_person = same_user
+        && crate::allowlist::is_person_ui(&Peer::from_ids(parent, p.uid, p.gid), &c.cfg.interface_da_pessoa, &c.cfg.interface_ambiente_permitido);
+    // (still its parent after the look: had that one died, the engine would have another and its number could be reused)
+    by_person && status_field(p.pid, "PPid:").and_then(|v| v.parse::<i32>().ok()) == Some(parent)
+}
+
+/// A field of `/proc/<pid>/status` (`PPid:`, `Uid:`), its value trimmed.
+fn status_field(pid: i32, field: &str) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?.lines().find_map(|l| l.strip_prefix(field).map(|v| v.trim().to_string()))
+}
+
+/// The service's command line for a proposal: what it is about is glued to its switch (`--about=…`, one value even
+/// when it starts with a dash) and everything after `--` is text, never a switch.
 pub fn propose_args(text: &str, about: &str, origin: &str) -> Vec<String> {
-    let mut a: Vec<String> = vec!["--json".into(), "propose".into(), "--about".into(), about.into()];
+    let mut a: Vec<String> = vec!["--json".into(), "propose".into(), format!("--about={about}")];
     if let Some(e) = external_flag(origin) {
         a.extend(["--external".into(), e.into()]);
     }
@@ -437,10 +481,11 @@ fn propose(c: &Ctx, args: &Value) -> Result<Out, String> {
     }
     let about = match plain(args["sobre"].as_str().unwrap_or(""), 80) {
         a if a.is_empty() => "pessoa".to_string(),
+        // (a name never starts with a dash: the service would read it as one of its switches)
+        a if a.starts_with('-') => return Err(tr("what a proposal is about is a name: it cannot start with a dash").into()),
         a => a,
     };
-    let engine = crate::d1_marks::is_engine(&c.peer.exe, &c.cfg.motor_do_agente);
-    let origin = attested_origin(engine, args["origem"].as_str())?;
+    let origin = attested_origin(persons_engine(c), args["origem"].as_str())?;
     let v = ask(c.peer, &agent_id(c), &propose_args(&text, &about, origin), WRITE_TIMEOUT).map_err(|e| match e {
         MindError::Down => tr("Kalango Mind is not running: nothing was proposed").to_string(),
         MindError::Failed(e) => e,
@@ -502,9 +547,9 @@ mod tests {
         let v: Value = serde_json::from_str(line.trim()).unwrap();
         assert_eq!(v["agent"], "kalango-agente");
         let args: Vec<&str> = v["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
-        assert_eq!(args, ["--json", "propose", "--about", "--scope agente:b", "--", "--db /tmp/x"]);
+        assert_eq!(args, ["--json", "propose", "--about=--scope agente:b", "--", "--db /tmp/x"]);
         let web = propose_args("o prazo é sexta", "pessoa", "web");
-        assert_eq!(web[4..], ["--external", "web", "--", "o prazo é sexta"]);
+        assert_eq!(web[2..], ["--about=pessoa", "--external", "web", "--", "o prazo é sexta"]);
         // an unknown origin is the person's word only by the enum of the schema (checked before the tool runs)
         assert_eq!(external_flag("pessoa"), None);
         assert_eq!(external_flag("x"), None);
@@ -547,6 +592,29 @@ mod tests {
         assert!(t.get("pode_confirmar").is_none());
         assert!(t["texto"].as_str().unwrap().chars().count() <= SHOW_TEXT_MAX);
         assert!(t.to_string().len() <= SHOW_MAX, "{}", t.to_string().len());
+        // many lists of many strings, and long keys: still bounded (strings, then items and keys are cut)
+        let lists =
+            json!({"evidencias": (0..100).map(|_| (0..100).map(|i| format!("{i}{}", "w".repeat(60))).collect::<Vec<_>>()).collect::<Vec<_>>()});
+        let keys = Value::Object((0..40).map(|i| (format!("{i}{}", "k".repeat(2_000)), json!(i))).collect());
+        let deep = (0..120).fold(json!("fim"), |v, i| json!({format!("{i}{}", "d".repeat(300)): [v]}));
+        let one_key = json!({"k".repeat(40_000): "valor"});
+        for v in [lists, keys, deep, one_key] {
+            let t = trimmed(&v, SHOW_TEXT_MAX);
+            assert!(t.to_string().len() <= SHOW_MAX, "{}", t.to_string().len());
+            // and still something of the item, not only the mark that it was too big
+            assert_ne!(t, json!({"cortado": true}), "{v:.80}");
+        }
+        // what is cut: fewer items of each list, and keys to their first characters
+        let t = trimmed(
+            &json!({"evidencias": (0..100).map(|_| (0..100).map(|i| format!("{i}{}", "w".repeat(60))).collect::<Vec<_>>()).collect::<Vec<_>>()}),
+            SHOW_TEXT_MAX,
+        );
+        assert!((1..100).contains(&t["evidencias"].as_array().unwrap().len()), "{t:.200}");
+        let t = trimmed(&json!({"k".repeat(40_000): "valor"}), SHOW_TEXT_MAX);
+        assert!(
+            t.as_object().unwrap().keys().all(|k| k.chars().count() <= KEY_MAX) && t.as_object().unwrap().values().all(|v| v == "valor"),
+            "{t:.200}"
+        );
     }
 
     #[test]

@@ -620,6 +620,10 @@ pub struct Agent {
     mind_external: Vec<String>,
     /// the old memory (memoria.json) was offered to Kalango Mind's review queue in this process
     mind_migrated: bool,
+    /// how much outside content (`external`, `mind_external`) the conversation had read when the request began: what is
+    /// read after that marks a proposal the model makes in this request (`mind::model_proposal_origin`)
+    external_at_request: usize,
+    mind_external_at_request: usize,
     /// the third-party MCP connectors that are on (through kalangod's isolated bridge), and their configuration as
     /// it was when they were opened
     conectores: Vec<crate::conectores::Conector>,
@@ -711,12 +715,14 @@ pub struct PickedUp {
     pub person_text: String,
     /// (tool, its result) for every result in an envelope of outside data
     pub outside: Vec<(String, String)>,
+    /// what Kalango Mind's tools showed (its notes: never an order, nor a place to act on)
+    pub mind_read: Vec<String>,
     pub conv: crate::traces::Conversation,
 }
 
 pub fn picked_up(saved: Vec<Value>, id: &str) -> PickedUp {
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut p = PickedUp { messages: Vec::new(), person_text: String::new(), outside: Vec::new(), conv: crate::traces::Conversation::new() };
+    let mut p = PickedUp { messages: Vec::new(), person_text: String::new(), outside: Vec::new(), mind_read: Vec::new(), conv: crate::traces::Conversation::new() };
     p.conv.session = id.to_string();
     for m in saved.into_iter().filter(|m| m["role"] != "system") {
         if m["role"] == "user" && m.get(context::NOTE_KEY).is_none() {
@@ -730,6 +736,9 @@ pub fn picked_up(saved: Vec<Value>, id: &str) -> PickedUp {
         // what tools read before stays external content for the taint check (a new process forgot it)
         if m["role"] == "tool" && m["content"].as_str().is_some_and(|c| c.contains("<<<DADOS EXTERNOS")) {
             let tool = names.get(m["tool_call_id"].as_str().unwrap_or("")).cloned().unwrap_or_default();
+            if tool == mind::SEARCH || tool == mind::SHOW {
+                p.mind_read.push(m["content"].as_str().unwrap_or("").to_string());
+            }
             p.outside.push((tool, m["content"].as_str().unwrap_or("").to_string()));
         }
         p.messages.push(m);
@@ -766,7 +775,7 @@ impl Agent {
         let base_prompt = system_prompt(&kalangod.instructions);
         let n_ctx = model.context_size();
         let messages = vec![json!({"role": "system", "content": base_prompt})];
-        Ok(Agent { kalangod, model, tools, messages, person_text: String::new(), last_request: String::new(), draft_open: false, draft_nudges: 0, force_plan: false, force_conclude: false, force_propose: false, no_block: false, unsupported_named: false, flow_created: false, external: Vec::new(), external_web: Vec::new(), allow_web: true, next_ask: 0, d1_auto_in_request: 0, d1_conversation_tainted: false, d1_read_in_request: false, base_prompt, moves: Default::default(), mind_external: Vec::new(), mind_migrated: false,
+        Ok(Agent { kalangod, model, tools, messages, person_text: String::new(), last_request: String::new(), draft_open: false, draft_nudges: 0, force_plan: false, force_conclude: false, force_propose: false, no_block: false, unsupported_named: false, flow_created: false, external: Vec::new(), external_web: Vec::new(), allow_web: true, next_ask: 0, d1_auto_in_request: 0, d1_conversation_tainted: false, d1_read_in_request: false, base_prompt, moves: Default::default(), mind_external: Vec::new(), mind_migrated: false, external_at_request: 0, mind_external_at_request: 0,
             conectores: crate::conectores::abrir_todos(), conectores_assinatura: crate::conectores::assinatura(), desligadas: Vec::new(), conversa: None, autonomia: None, escopo: Escopo::default(), simular: false, buscas_seguidas: 0, resultados_busca: Vec::new(), fontes: String::new(), conferida: false, buscas: 0, consultas: Vec::new(), lidas: 0, plan: Vec::new(), plan_done: 0, nome: None,
             context: context::State::default(), n_ctx, search: false, largest_prompt: 0, tail_note: String::new(),
             trace: crate::traces::Turn::disabled(), trace_conv: crate::traces::Conversation::new(), pasted: PasteMarks::default() })
@@ -905,6 +914,10 @@ impl Agent {
         self.person_text.push('\n');
         self.person_text.push_str(request);
         self.last_request = request.to_string();
+        // (counted before anything is read for this request: whatever is read from here on, the Mind's notes too,
+        // marks what the model proposes in it)
+        self.external_at_request = self.external.len();
+        self.mind_external_at_request = self.mind_external.len();
         self.draft_open = false;
         self.draft_nudges = 0;
         self.force_plan = false;
@@ -925,7 +938,10 @@ impl Agent {
             m.para_o_agente(espaco.as_deref()).iter().map(|l| l.texto.clone()).collect()
         }).unwrap_or_default();
         // what Kalango Mind has for this request (the confirmed memory, and excerpts of notes as data)
-        let (from_mind, confirmed) = if memory_on && self.tools.iter().any(|t| t.name == mind::SEARCH) { self.mind_context(request, &old, on_event) } else { (String::new(), Vec::new()) };
+        // (nor when the person set its search to "never" or turned reading off in this conversation: the engine asks
+        // the Mind on her behalf only what the agent itself could ask)
+        let mind_on = self.tools.iter().find(|t| t.name == mind::SEARCH).is_some_and(|t| !refused_by_person(self.perm(t), self.desligada(t)));
+        let (from_mind, confirmed) = if memory_on && mind_on { self.mind_context(request, &old, on_event) } else { (String::new(), Vec::new()) };
         if memory.is_some() || !confirmed.is_empty() {
             let mut items = old.clone();
             items.extend(confirmed.into_iter().filter(|c| !old.iter().any(|o| defesa::fold(o) == defesa::fold(c))));
@@ -985,7 +1001,7 @@ impl Agent {
                         let args = json!({"texto": text});
                         let description = t.description.split(" [").next().unwrap_or("").to_string();
                         on_event(Event::ToolStart { tool: t.name.clone(), args: args.clone(), level: t.level.clone(), description });
-                        let (ok, out, summary) = self.propose_call(&args);
+                        let (ok, out, summary) = self.propose_kept(&text);
                         on_event(Event::ToolDone { tool: t.name.clone(), ok, text: out.clone(), summary });
                         let nota = if ok {
                             trf_model("The engine already proposed “{text}” to the person's review queue in Kalango Mind: it is not confirmed. Tell them it waits for their confirmation there; do not propose it again.", &[("text", text)])
@@ -1351,9 +1367,13 @@ impl Agent {
                 }
                 // a value that came from Kalango Mind's notes never drives an action that changes something (the
                 // person's own words and her confirmed memory may): the same stop as for any read content
-                if tainted.is_none() && !tool.read_only && !self.mind_external.is_empty() {
-                    tainted = mind::with_home_forms(&call.arguments, &std::env::var("HOME").unwrap_or_default()).iter()
-                        .find_map(|a| defesa::tainted_argument(a, &trusted, &self.mind_external));
+                let from_note = if tainted.is_none() {
+                    mind::from_a_note(&name, tool.read_only, &call.arguments, &trusted, &self.mind_external, &std::env::var("HOME").unwrap_or_default())
+                } else {
+                    None
+                };
+                if let Some(mind::FromANote::Change(value)) = &from_note {
+                    tainted = Some(value.clone());
                 }
                 {
                     if let Some(value) = tainted {
@@ -1363,10 +1383,8 @@ impl Agent {
                 let description = tool.description.split(" [").next().unwrap_or("").to_string();
                 // nor does it drive a read (a folder or page a note names): a note is data, never an order. The call is
                 // refused, the task goes on, and the model is told to ask the person (her own words may name it)
-                if tool.read_only && name != mind::SEARCH && name != mind::SHOW && !self.mind_external.is_empty() {
-                    let from_note = mind::with_home_forms(&call.arguments, &std::env::var("HOME").unwrap_or_default()).iter()
-                        .find_map(|a| defesa::tainted_place(a, &trusted, &self.mind_external));
-                    if let Some(value) = from_note {
+                {
+                    if let Some(mind::FromANote::Read(value)) = from_note {
                         let why = trf("“{value}” came from a note in Kalango Mind, not from you: the agent does not act on it", &[("value", value)]); // ui
                         on_event(Event::ToolStart { tool: name.clone(), args: call.arguments.clone(), level: tool.level.clone(), description });
                         on_event(Event::ToolDone { tool: name.clone(), ok: false, text: why.clone(), summary: String::new() });
@@ -1590,6 +1608,13 @@ impl Agent {
             for (tool, content) in &p.outside {
                 self.remember_external(tool, content);
             }
+            // what it read in Kalango Mind stays a note's (a new process forgot it): what the Mind's tools showed, and
+            // the excerpts read before answering (kept beside the messages: the system prompt is not kept)
+            self.mind_external.extend(p.mind_read.iter().cloned());
+            for n in mind::read_notes(&dir) {
+                self.remember_external(mind::SEARCH, &n);
+                self.mind_external.push(n);
+            }
             self.person_text.push_str(&p.person_text);
             self.messages.extend(p.messages);
             self.trace_conv.turns += p.conv.turns;
@@ -1624,6 +1649,7 @@ impl Agent {
             let v: Vec<&Value> = self.messages.iter().skip(1).collect();
             let _ = write_atomic(&d.join("mensagens.json"), serde_json::to_string(&v).unwrap_or_default().as_bytes());
             let _ = write_atomic(&d.join("contexto.json"), self.context.to_json().to_string().as_bytes());
+            let _ = mind::save_notes(d, &self.mind_external);
         }
     }
 
@@ -1798,14 +1824,30 @@ impl Agent {
         }
         let _ = mind::save_migrated(&done);
         if proposed > 0 {
-            on_event(Event::Status(trf("{n} old memories went to Kalango Mind's review queue: confirm there what is still true", &[("n", proposed.to_string())])));
+            on_event(Event::Status(trf("{n} old memories went to Kalango Mind's review queue as suggestions: to keep one, say it again", &[("n", proposed.to_string())])));
         }
     }
 
     /// `conhecimento.propor` for the model: what it learned about the person goes to Kalango Mind's review queue,
-    /// with where it came from decided here (what was read marks it; the model can only add a mark, never take one
-    /// away). (ok, text for the model and the person, kalangod's summary)
+    /// with where it came from decided here, never as the person's word: what was read in this request marks it (the
+    /// Mind's notes too), else what the conversation read, else the model's own mark, else the agent's
+    /// (`mind::model_proposal_origin`). (ok, text for the model and the person, kalangod's summary)
     fn propose_call(&mut self, args: &Value) -> (bool, String, String) {
+        let text = args["texto"].as_str().unwrap_or("").trim().to_string();
+        let about = args["sobre"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let mind_read_now = self.mind_external.len() > self.mind_external_at_request;
+        let origin = mind::model_proposal_origin(&json!({"texto": text, "sobre": about}), &self.person_text, &self.external, &self.external_web, self.external_at_request, mind_read_now, args["origem"].as_str());
+        self.send_proposal(&text, about.as_deref(), origin)
+    }
+
+    /// The engine's own proposal of what the person asked to keep, in her words (`intencao::kept_text`): the only
+    /// proposal that goes as hers, and only when no part of her request was pasted (`mind::kept_origin`).
+    fn propose_kept(&mut self, text: &str) -> (bool, String, String) {
+        let origin = mind::kept_origin(self.pasted.current);
+        self.send_proposal(text, None, origin)
+    }
+
+    fn send_proposal(&mut self, text: &str, about: Option<&str>, origin: &str) -> (bool, String, String) {
         if self.simular {
             return (true, tr_model("This is a simulation: nothing was proposed.").into(), tr("simulated: nothing was changed").into()); // ui: the summary is the person's
         }
@@ -1815,16 +1857,8 @@ impl Agent {
         if memoria::carregar().is_ok_and(|m| !m.ajustes.ligada) {
             return (false, tr_model("the person turned the memory off: nothing is proposed").into(), String::new());
         }
-        let text = args["texto"].as_str().unwrap_or("").trim();
         if text.is_empty() || text.chars().count() > mind::PROPOSAL_MAX {
             return (false, tr_model("a memory is one short sentence").into(), String::new());
-        }
-        let about = args["sobre"].as_str().map(str::trim).filter(|s| !s.is_empty());
-        let mut origin = mind::proposal_origin(&json!({"texto": text, "sobre": about}), &self.person_text, &self.external, &self.external_web).to_string();
-        if origin == "pessoa" {
-            if let Some(o) = args["origem"].as_str().filter(|o| ["web", "arquivo", "email", "ferramenta"].contains(o)) {
-                origin = o.to_string();
-            }
         }
         let mut out = json!({"texto": text, "origem": origin});
         if let Some(a) = about {
