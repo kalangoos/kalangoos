@@ -333,7 +333,7 @@ DESK
   done
   # Kalango Mind: o serviço de conhecimento dos agentes (kalango-knowd), a linha de comando da pessoa (kalango-mind) e o
   # app (kalango-mind-app). O serviço é de usuário e sobe por ativação de soquete: o systemd da sessão só abre
-  # $XDG_RUNTIME_DIR/kalango/know.sock, o serviço sobe na primeira conexão (o app, a linha de comando, o shell) e sai
+  # $XDG_RUNTIME_DIR/kalango/know.sock, o serviço sobe na primeira conexão (o app ou a linha de comando; o shell ainda não fala com ele) e sai
   # sozinho depois de 10 min sem pedidos. As unidades vêm do repositório do Mind como estão (o ExecStart é
   # /usr/bin/kalango-knowd; o Slice=app.slice o deixa fora da fatia dos agentes, que ele recusa como chamadores) e os
   # limites de recurso do plano do Mind entram por cima (imagem/mind/kalango-knowd-limites.conf). As pastas do Mind

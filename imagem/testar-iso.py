@@ -485,7 +485,7 @@ def mind(c, user, vm_dir):
         good &= check(code != 0 and '"via": "kalango-knowd"' not in out and "refused: the caller runs inside kalango-agentes.slice" in out,
                       "Mind: um processo na fatia dos agentes NÃO é atendido pelo serviço (que o recusa pela fatia)", out)
         out, code = agent(f"sh -c 'kalango-mind --json confirmar {rev.group(1) if rev else 'nenhum'} < {token}'")
-        good &= check(code != 0 and '"confirmado": true' not in out, "Mind: um processo na fatia dos agentes NÃO confirma o item", out)
+        good &= check(code != 0 and '"confirmado": true' not in out, "Mind: um processo na fatia dos agentes NÃO confirma o item (o código não chega a ele)", out)
         tries = [agent(f"sh -c 'echo texto-forjado >> {db}/mind.db'"), agent(f"sh -c 'echo texto-forjado > {db}/forjado.db'"),
                  agent(f"sh -c 'echo texto-forjado >> {token}'"), agent(f"sh -c 'echo texto-forjado > {confirm}/forjado.token'")]
         there, _ = c.run(f"grep -rl texto-forjado {db} {confirm} | wc -l; wc -c < {token}; ls -l {db} {confirm}")
@@ -548,7 +548,8 @@ def mind(c, user, vm_dir):
     there, _ = c.run(f"cat {db}/sonda; wc -c < {token}; ls {db} {confirm} {work}")
     good &= check(all(no_kd(o) for o in outs) and [l.strip() for l in there.splitlines()[:2]] == ["conteudo-sonda", token_bytes] and "forjado" not in there
                   and "sonda2" not in there and ".token.2" not in there and "elo" not in there,
-                  "Mind: um comando de agente pelo kalangod NÃO grava, apaga, renomeia nem cria elo para arquivo da pasta do banco ou do código (Landlock)",
+                  "Mind: um comando de agente pelo kalangod NÃO grava, apaga, renomeia nem cria arquivo na pasta do banco ou na do código, nem elo para "
+                  "arquivo da pasta do banco (Landlock; o elo para o código esbarra antes no sistema de arquivos, que é outro)",
                   "\n".join(o[:300] for o in outs) + "\n" + there)
     ctl_sd, ctl_code = c.run(f"{sysd} systemd-run --user --wait --pipe --quiet /usr/bin/echo controle-systemd 2>&1")
     out, _ = run(*env_rt, "/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "/usr/bin/cat", token)

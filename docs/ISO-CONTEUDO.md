@@ -387,7 +387,7 @@ O Kalango Mind (`kalangoos/kalango-mind`, GPL-3.0-or-later) entra como o Remote 
   15), que pede esses valores num escopo só do trabalho de fundo, que o serviço ainda não cria. `IOWeight=20`,
   `ManagedOOMMemoryPressure=kill` e a classe de disco `idle` da unidade estão lá, mas **não valem nesta imagem**: o
   gerenciador de usuário recebe só os controladores `cpu memory pids`, a imagem não traz o `systemd-oomd`, e o disco da VM
-  usa o escalonador `none` (a classe `idle` só pesa com o BFQ);
+  usa o escalonador `none` (a classe `idle` vale com o BFQ ou o mq-deadline);
 - a pasta do banco, `~/.local/share/kalango/mind` (0700), nasce com a conta (`/etc/skel`): a guarda do kernel do
   `kalangod` a conhece desde o começo da sessão, em vez de aprendê-la até 15 s depois de o serviço criá-la;
 - o atalho `os.kalango.Mind.desktop` (nove idiomas) com o ícone do app (`hicolor/128x128`, também como `kalango-mind`, o
@@ -447,13 +447,14 @@ esteira as guarda quando a rodada falha.
   arquivo da pessoa, as variáveis que o próprio comando põe (`env`) chegam a ele, e o mesmo `systemd-run --user` roda
   quando a pessoa o pede, de fora da caixa. Depois, `arquivos.ler` e `tarefas.executar` **não** leem o código de
   confirmação; a linha de comando do Mind **não** abre o banco sozinha (Landlock) e, com `XDG_RUNTIME_DIR`, **não**
-  alcança o serviço pelo soquete (recusado ao conectar); um comando **não** grava, apaga, renomeia nem cria elo para
-  arquivos da pasta do banco ou da do código, nem cria arquivo nelas (Landlock); e **não** sai da caixa pelo systemd da pessoa, nem com o endereço do
+  alcança o serviço pelo soquete (recusado ao conectar); um comando **não** grava, apaga, renomeia nem cria arquivo na
+  pasta do banco ou na do código, nem elo para arquivos da pasta do banco (Landlock; um elo para o código, que fica em
+  outro sistema de arquivos, nem chega ao Landlock); e **não** sai da caixa pelo systemd da pessoa, nem com o endereço do
   barramento (nenhum soquete local fora da caixa: o Landlock, nos kernels com a versão 9 dele, ou o seccomp).
 - **Na fatia dos agentes do systemd da pessoa** (onde o serviço dos Fluxos roda o trabalho dos agentes quando está na
   imagem; aqui só valem a guarda eBPF e a recusa do próprio serviço a quem vem dessa fatia): um comando roda ali (o
   controle), e um processo **não** abre o código, o banco nem um arquivo das pastas deles, para ler ou escrever, pelo
-  caminho deles, **não** é atendido pelo serviço (que o recusa pela fatia) e **não** confirma. A guarda não é uma fronteira
+  caminho deles, **não** é atendido pelo serviço (que o recusa pela fatia) e **não** confirma (o código não chega a ele). A guarda não é uma fronteira
   (seção 6.3): uma abertura recusada que criaria um arquivo novo deixa o arquivo vazio na pasta, porque ele é criado antes
   da abertura que ela confere.
 - Depois de tudo isso o item segue pendente, e a pessoa o confirma com o código, que some.
@@ -472,7 +473,12 @@ esteira as guarda quando a rodada falha.
 - **A guarda eBPF não é uma fronteira** (como já dito na seção 3 sobre os Fluxos): ela confere a abertura de um arquivo
   pelo caminho protegido, e vale por cgroup. Quem fecha a pasta do Mind para os agentes desta imagem é o Landlock e o
   seccomp do `kalangod`, provados acima. Falhas nessa camada se relatam pelo caminho do `SECURITY.md`.
-- Os limites de disco e do oomd (acima) e o escopo próprio do trabalho de fundo, que o serviço ainda não cria.
+- Os limites de disco e do oomd (acima), que pedem uma decisão para o sistema todo (delegar o controlador `io` ao
+  `user@.service`, trazer o `systemd-oomd`), e o escopo próprio do trabalho de fundo, que o serviço ainda não cria.
+- Do que o app faz pelo portal, "Salvar a exportação" (`FileChooser.SaveFile`) não foi exercitado. E "Ver o registro" abre
+  o arquivo que o motor escreve quando o próprio app o sobe (`~/.local/state/kalango/mind-app/knowd.log`): na imagem o
+  serviço sobe pelo soquete e escreve no diário do systemd, e o app diz que ainda não há registro; o teste abriu um
+  registro de exemplo.
 - Ao subir, o primeiro pedido de `Settings` ao portal chega antes de o shell oferecer o backend dele, e fica um aviso no
   diário do portal (o teste o conta no registro).
 - O portal pergunta com o diálogo do GTK quando um tipo de arquivo tem mais de um app (seção 6.1): o KalangoOS ainda não
