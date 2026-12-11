@@ -431,12 +431,14 @@ perguntar com o diálogo do GTK, até o KalangoOS ter o próprio (`AppChooser` n
 
 ### 6.2 O que a VM provou (2026-12-11)
 
-`imagem/testar-iso.sh instalar` com uma ISO montada a partir deste ramo (kernel 7.3.4-kalango, eBPF LSM ativo), numa VM
-sem rede (só as conferências de DNS falham, por isso), nas partes `ao-vivo` e `instalado`. A esteira da release roda a
-mesma lista.
+`imagem/testar-iso.sh instalar`, nas partes `ao-vivo` e `instalado` (kernel 7.3.4-kalango, eBPF LSM ativo): com uma ISO
+montada localmente, numa VM sem rede (só as conferências de DNS falham, por isso), e na esteira da release, que monta a
+ISO e roda a mesma lista numa VM com rede. As fotos da tela da VM ficam na pasta da rodada (`target/iso/teste-*/`); a
+esteira as guarda quando a rodada falha.
 
 - **Os arquivos**: os três programas sem biblioteca faltando, as unidades e os drop-ins, o atalho, os ícones, a pasta de
-  `/etc/skel`, a licença, o `NOTICE`, as crates e o `COMMIT` igual ao `MIND_REF` do `release.yml`.
+  `/etc/skel`, a licença, o `NOTICE`, as crates e o `COMMIT` igual ao `MIND_REF` do `release.yml`; a condição que deixa as
+  contas de sistema, como a da tela de entrada, sem o soquete é conferida no arquivo (a sessão da tela de entrada não).
 - **O serviço sob demanda**: o soquete aberto (0600) e o serviço **parado** até o primeiro pedido; o primeiro pedido da
   linha de comando da pessoa o sobe, e é ele que responde, em `app.slice/kalango-knowd.service`, com `memory.high`,
   `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 7,8 MB** de RAM depois de responder.
@@ -446,19 +448,22 @@ mesma lista.
   quando a pessoa o pede, de fora da caixa. Depois, `arquivos.ler` e `tarefas.executar` **não** leem o código de
   confirmação; a linha de comando do Mind **não** abre o banco sozinha (Landlock) e, com `XDG_RUNTIME_DIR`, **não**
   alcança o serviço pelo soquete (recusado ao conectar); um comando **não** grava, apaga, renomeia nem cria elo para
-  arquivos da pasta do banco ou do código (Landlock); e **não** sai da caixa pelo systemd da pessoa, nem com o endereço do
+  arquivos da pasta do banco ou da do código, nem cria arquivo nelas (Landlock); e **não** sai da caixa pelo systemd da pessoa, nem com o endereço do
   barramento (nenhum soquete local fora da caixa: o Landlock, nos kernels com a versão 9 dele, ou o seccomp).
 - **Na fatia dos agentes do systemd da pessoa** (onde o serviço dos Fluxos roda o trabalho dos agentes quando está na
-  imagem; aqui só valem a guarda eBPF e a recusa do próprio serviço a quem vem dessa fatia): um processo **não** abre o
-  código nem o banco, para ler ou escrever, pelo caminho deles, **não** é atendido pelo serviço e **não** confirma. A
-  guarda não é uma fronteira (seção 6.3).
+  imagem; aqui só valem a guarda eBPF e a recusa do próprio serviço a quem vem dessa fatia): um comando roda ali (o
+  controle), e um processo **não** abre o código, o banco nem um arquivo das pastas deles, para ler ou escrever, pelo
+  caminho deles, **não** é atendido pelo serviço (que o recusa pela fatia) e **não** confirma. A guarda não é uma fronteira
+  (seção 6.3): uma abertura recusada que criaria um arquivo novo deixa o arquivo vazio na pasta, porque ele é criado antes
+  da abertura que ela confere.
 - Depois de tudo isso o item segue pendente, e a pessoa o confirma com o código, que some.
 - **O app** abre pelo atalho com o ambiente do shell (como o lançador o abre), com a janela `os.kalango.Mind` no niri e o
-  ícone na dock (foto da tela da VM, `mind-app.png`); o lançador o mostra e a Central de Apps o tem como instalado, pelo
+  ícone na dock (foto `mind-app.png`); o lançador o mostra e a Central de Apps o tem como instalado, pelo
   que os dois leem do GIO da sessão (`apps.rs` e `app_store_data.rs`), sem foto dessas telas.
-- **O portal**: o da sessão usa o `kalangoos-portals.conf`, carrega os backends sem link quebrado e não recusa nenhum app
-  da sessão (só a tela de aprovação, como dito na seção 6.1). Com o mesmo pedido que o app faz (um script na sessão, não um clique no app), um
-  registro abre no Editor sem perguntar (`OpenURI.OpenFile`), "Abrir a pasta" abre o Arquivos (`OpenURI.OpenDirectory`)
+- **O portal**: o da sessão usa o `kalangoos-portals.conf` e carrega os backends sem link quebrado, e nem o diário da sessão
+  nem o do app trazem uma recusa dele (fora a da tela de aprovação, seção 6.1). Com o mesmo pedido que o app faz (um script
+  na sessão, não um clique no app), um registro abre no Editor sem perguntar (`OpenURI.OpenFile`), "Abrir a pasta" (a
+  pasta de dados do app, `~/.local/share/kalango`) abre o Arquivos (`OpenURI.OpenDirectory`)
   e "Escolher outra pasta…" abre o seletor do KalangoOS (`FileChooser`, janela `os.kalango.Seletor`, foto
   `mind-seletor.png`); a escolha de uma pasta nele não foi exercitada.
 
@@ -472,5 +477,7 @@ mesma lista.
   diário do portal (o teste o conta no registro).
 - O portal pergunta com o diálogo do GTK quando um tipo de arquivo tem mais de um app (seção 6.1): o KalangoOS ainda não
   tem o próprio `AppChooser` no portal do shell, e ele precisa de desenho antes.
+- O novo ambiente da sessão vale para todos os apps (o portal, e com ele o seletor e a captura de tela do KalangoOS): na VM
+  só o Mind foi exercitado; do Remote e do Audio ela confere a presença e as bibliotecas.
 - O botão "Abrir o Kalango Mind" em Configurações › Agentes › Memória (seção 5.4 do `TELAS.md` do Mind) precisa do
   desenho no Design System antes do código.
