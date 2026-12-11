@@ -98,6 +98,8 @@ fn main() {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let res: Result<(), String> = match a.as_slice() {
         ["__auxiliar"] => sandbox::helper_main(),
+        // Kalango Mind as the caller (`tools::conhecimento`): one request to the service, with the caller's uid and gid
+        ["__mind", sock, ms] => tools::conhecimento::helper_main(sock, ms),
         ["__tarefa", plano] => limits::task_main(plano),
         ["servir", rest @ ..] => {
             let mut cfg = policy::Config::system_default();

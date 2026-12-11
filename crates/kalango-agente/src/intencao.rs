@@ -43,6 +43,35 @@ fn words(f: &str) -> Vec<&str> {
     f.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect()
 }
 
+/// The person asks to keep something ("lembre que eu prefiro…", "guarde que…", "remember that…"): what the engine
+/// proposes to Kalango Mind first. (Not the English "note that…", which also opens an ordinary request.)
+pub fn keeps(request: &str) -> bool {
+    let f = fold(request);
+    let w = words(&f);
+    w.first().is_some_and(|x| ["lembre", "lembra", "guarde", "anote", "memorize", "remember"].contains(x))
+        && w.get(1).is_some_and(|x| ["que", "that"].contains(x))
+}
+
+/// What the person asked to keep, in their own words ("Lembre que eu prefiro respostas curtas." → "Eu prefiro respostas
+/// curtas"): its first sentence after "lembre que", or `None` when there is nothing, or it is longer than `max`.
+pub fn kept_text(request: &str, max: usize) -> Option<String> {
+    if !keeps(request) {
+        return None;
+    }
+    // (after the "que"/"that" of the request: the first one is its second word)
+    let tokens: Vec<&str> = request.split_whitespace().collect();
+    let at = tokens.iter().position(|t| {
+        let w = fold(t);
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        w == "que" || w == "that"
+    })?;
+    let rest = tokens[at + 1..].join(" ");
+    let first = rest.split(['.', '!', '?', ';', '\n']).next().unwrap_or("").trim();
+    let mut c = first.chars();
+    let text: String = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
+    (!text.is_empty() && text.chars().count() <= max).then_some(text)
+}
+
 /// What the rules say: `Some(true)` it is a flow request, `Some(false)` it is not, None they cannot tell.
 pub fn by_rules(request: &str) -> Option<bool> {
     let f = fold(request);
@@ -93,6 +122,11 @@ pub fn by_rules(request: &str) -> Option<bool> {
             ["como", "qual", "quais", "por", "porque", "what", "how", "why", "which", "onde", "quem", "who", "where"].contains(x) && !makes
         });
     if question && !makes {
+        return Some(false);
+    }
+    // something about the person to keep ("lembre que eu prefiro…", "guarde que meu editor é…"): a memory, never a
+    // flow, whatever else it names (the d1 took "lembre que eu prefiro respostas curtas" for a routine)
+    if keeps(request) && !makes {
         return Some(false);
     }
     if flow_word {
@@ -372,6 +406,33 @@ mod tests {
     }
 
     /// One-off requests that look like automations (a connector, an agent, a notice) go to the d1, never straight to the planner.
+    /// Something to keep about the person is a memory (Kalango Mind), never a flow, and the d1 is not asked.
+    #[test]
+    fn something_to_keep_about_the_person_is_never_a_flow() {
+        for r in [
+            "Lembre que eu prefiro respostas curtas.",
+            "Guarde que meu editor é o Helix",
+            "Anote que a reunião de sexta foi cancelada",
+            "Remember that I like short answers",
+            "Lembre que o fluxo de faturas roda na segunda",
+        ] {
+            assert_eq!(by_rules(r), Some(false), "{r}");
+        }
+        // a request to build one still is
+        assert_eq!(by_rules("Crie um fluxo que lembre de mim toda segunda"), Some(true));
+        // what the engine proposes first: the person asks to keep something (not a reminder, not a question)
+        assert!(keeps("Lembre que eu prefiro respostas curtas.") && keeps("Remember that I like tea"));
+        assert!(!keeps("Lembre-me de ligar amanhã") && !keeps("Você lembra que horas são?") && !keeps("O que eu guardei?"));
+        // in the person's own words, the first sentence
+        assert_eq!(kept_text("Lembre que eu prefiro respostas curtas. Obrigado!", 300).as_deref(), Some("Eu prefiro respostas curtas"));
+        assert_eq!(kept_text("remember that my editor is Helix", 300).as_deref(), Some("My editor is Helix"));
+        assert_eq!(kept_text("Lembre que.", 300), None);
+        assert_eq!(kept_text("Lembre que eu prefiro respostas curtas", 10), None);
+        assert_eq!(kept_text("Quero um fluxo", 300), None);
+        assert_eq!(kept_text("— Lembre, que: meu editor é o Helix!", 300).as_deref(), Some("Meu editor é o Helix"));
+        assert!(!keeps("Note that the report is late, send it to Ana"));
+    }
+
     #[test]
     fn requests_that_only_look_like_automations_are_not_decided_by_the_rules() {
         for r in [

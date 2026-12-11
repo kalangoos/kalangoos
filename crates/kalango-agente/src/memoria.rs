@@ -8,6 +8,11 @@
 //! key. `KALANGO_MEMORIA_CHAVEIRO=nao` keeps tests away from any keyring.
 //!
 //! Anonymous mode lasts for the session (a marker in XDG_RUNTIME_DIR): nothing new is remembered while it is on.
+//!
+//! The agent no longer writes here: what it learns about the person is proposed to Kalango Mind (`conhecimento.propor`,
+//! `crate::mind`), and this file is only read until the Mind's context builder (its P5) and then removed. Its old
+//! content is proposed to the Mind's review queue once (`crate::mind::to_migrate`). The person's own page still
+//! corrects, deletes and turns it off (`kalango-agente memoria`).
 
 use serde_json::{json, Value};
 use std::io::Write;
@@ -100,39 +105,6 @@ impl Memoria {
         })
     }
 
-    /// Adds what the person said (the same text again only refreshes it). Returns its id.
-    pub fn lembrar(&mut self, texto: &str, categoria: &str, origem: &str, espaco: Option<String>) -> u64 {
-        let texto = texto.trim().trim_end_matches('.').to_string();
-        let agora = now();
-        if let Some(l) = self.lembrancas.iter_mut().find(|l| l.texto.eq_ignore_ascii_case(&texto)) {
-            l.atualizado = agora;
-            return l.id;
-        }
-        let id = self.proximo.max(1);
-        self.proximo = id + 1;
-        let categoria = if CATEGORIAS.contains(&categoria) { categoria } else { "preferencias" };
-        self.lembrancas.push(Lembranca { id, texto, categoria: categoria.into(), origem: origem.into(), fonte: None, criado: agora, atualizado: agora, espaco, chave: None });
-        id
-    }
-
-    /// Forgets the memories that contain every word of `o_que` (accents and case aside). Returns what was forgotten.
-    pub fn esquecer(&mut self, o_que: &str) -> Vec<String> {
-        let palavras: Vec<String> = simples(o_que).split_whitespace().filter(|w| w.len() > 2).map(str::to_string).collect();
-        if palavras.is_empty() {
-            return vec![];
-        }
-        let mut foram = Vec::new();
-        self.lembrancas.retain(|l| {
-            let t = simples(&l.texto);
-            let sai = palavras.iter().all(|w| t.contains(w.as_str()));
-            if sai {
-                foram.push(l.texto.clone());
-            }
-            !sai
-        });
-        foram
-    }
-
     /// The facts the shell observed now: each key replaces its old version; observed memories whose key is gone (the
     /// habit faded) go too.
     pub fn observar(&mut self, fatos: &[(String, String, String)]) {
@@ -166,24 +138,16 @@ impl Memoria {
     }
 }
 
-/// Lowercase without accents (for matching what to forget).
-fn simples(s: &str) -> String {
-    s.to_lowercase().chars().map(|c| match c {
-        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-        'é' | 'ê' | 'è' | 'ë' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
-        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-        'ú' | 'ù' | 'û' | 'ü' => 'u',
-        'ç' => 'c',
-        c => c,
-    }).collect()
-}
-
 // ------------------------------------------------------------------ where it is kept
 
 fn pasta() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")).join("kalango")
+}
+
+/// Which old memories were already proposed to Kalango Mind (their ids only, never their text).
+pub fn migration_marker() -> PathBuf {
+    pasta().join("memoria-migrada.json")
 }
 
 fn arquivo_aberto() -> PathBuf {
@@ -354,13 +318,17 @@ pub fn espaco_atual() -> Option<String> {
 mod tests {
     use super::*;
 
+    /// What the person said once, as the old memory kept it (the agent no longer adds any).
+    fn said(m: &mut Memoria, texto: &str, espaco: Option<&str>) {
+        let id = m.proximo.max(1);
+        m.proximo = id + 1;
+        m.lembrancas.push(Lembranca { id, texto: texto.into(), categoria: "preferencias".into(), origem: "voce".into(), fonte: None, criado: 1, atualizado: 1, espaco: espaco.map(str::to_string), chave: None });
+    }
+
     #[test]
-    fn remembers_forgets_and_observes() {
+    fn observes_and_reads_back() {
         let mut m = Memoria { proximo: 1, ..Default::default() };
-        let a = m.lembrar("Prefere tema escuro.", "preferencias", "voce", None);
-        assert_eq!(m.lembrar("prefere tema escuro", "preferencias", "voce", None), a, "the same text only refreshes it");
-        m.lembrar("Responder em português, direto ao ponto", "preferencias", "voce", Some("Trabalho".into()));
-        assert_eq!(m.esquecer("portugues"), vec!["Responder em português, direto ao ponto".to_string()]);
+        said(&mut m, "Prefere tema escuro", None);
         assert_eq!(m.lembrancas.len(), 1);
         // observed facts replace their older version and go when the habit is gone
         m.observar(&[("app:term".into(), "Costuma abrir o Terminal entre 20h e 2h".into(), "rotinas".into())]);
@@ -375,8 +343,8 @@ mod tests {
     #[test]
     fn spaces_and_switch() {
         let mut m = Memoria { proximo: 1, ..Default::default() };
-        m.lembrar("geral", "preferencias", "voce", None);
-        m.lembrar("só do trabalho", "projetos", "voce", Some("Trabalho".into()));
+        said(&mut m, "geral", None);
+        said(&mut m, "só do trabalho", Some("Trabalho"));
         assert_eq!(m.para_o_agente(Some("Pessoal")).len(), 2, "not apart: everything");
         m.ajustes.por_espaco = true;
         assert_eq!(m.para_o_agente(Some("Pessoal")).len(), 1);

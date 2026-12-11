@@ -17,6 +17,7 @@ mod gravacao;
 mod disposicao;
 mod kalangod;
 mod memoria;
+mod mind;
 mod atalho;
 mod modelo;
 mod intents;
