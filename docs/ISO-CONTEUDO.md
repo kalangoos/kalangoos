@@ -1,4 +1,4 @@
-# O que vai dentro da ISO: modelos de IA, VirtualDesk e Fluxos
+# O que vai dentro da ISO: modelos de IA, VirtualDesk, Fluxos e Kalango Mind
 
 > **Decisão do mantenedor (2026-11-24): o modelo padrão é o LFM3 e ele NÃO vai dentro da ISO.** Ele só é baixado, no
 > passo "Modelos de IA" do instalador ou em Ajustes/Central de Apps, depois que a pessoa aceita a licença (seção 5). A ISO
@@ -368,3 +368,54 @@ mostram o aviso.
   não há o que mostrar ali; o Qwen3 não está entre os cinco modelos do instalador. O que foi feito nesta rodada **não foi compilado nem
   visto numa captura** (a máquina estava parada): `rustfmt` confirma só a sintaxe; o build, os testes e as capturas lado a lado ficam
   para depois do reinício. O token novo `cor/legenda` não foi necessário.
+
+## 6. Kalango Mind dentro da ISO (feito)
+
+O Kalango Mind (`kalangoos/kalango-mind`, GPL-3.0-or-later) entra como o Remote e o Audio: num commit fixo (`MIND_REF` no
+`release.yml`), compilado num job próprio com cache e manifesto das peças, e copiado pelo `imagem/construir.sh`
+(`KALANGO_MIND_DIR`; `KALANGO_IMAGEM_SEM_APPS=1` o tira junto com os outros). O que vai:
+
+- `/usr/bin/kalango-knowd` (o serviço), `/usr/bin/kalango-mind` (a linha de comando da pessoa) e `/usr/bin/kalango-mind-app`
+  (o app), 17,6 MB juntos antes da compressão;
+- as unidades de usuário do próprio repositório do Mind, `kalango-knowd.socket` e `kalango-knowd.service`, em
+  `/usr/lib/systemd/user/`, com o soquete ligado para toda sessão (`sockets.target.wants`): o systemd só abre
+  `$XDG_RUNTIME_DIR/kalango/know.sock` (0600); o serviço sobe na primeira conexão, fora da fatia dos agentes
+  (`Slice=app.slice`), e sai sozinho depois de 10 min sem pedidos;
+- os limites do plano do Mind (`PLANO.md`, seção 15) por cima da unidade, em `kalango-knowd.service.d/90-kalangoos.conf`
+  (`imagem/mind/kalango-knowd-limites.conf`): `CPUWeight=20`, `IOWeight=20`, `OOMScoreAdjust=500` e
+  `ManagedOOMMemoryPressure=kill`, além do `MemoryHigh=256M`, `MemoryMax=512M`, `Nice=10` e da classe de disco `idle` da
+  unidade. O gerenciador de usuário recebe os controladores `cpu memory pids`: o peso de E/S não chega ao kernel (o disco
+  cede pela classe `idle`), e sem o `systemd-oomd` na imagem a linha do oomd não faz nada;
+- o atalho `os.kalango.Mind.desktop` (nove idiomas) com o ícone do app (`hicolor/128x128`, também como `kalango-mind`, o
+  nome que a janela pede), a entrada na prateleira da Central de Apps (aparece quando o app está instalado), e a licença,
+  o `NOTICE` e o commit em `/usr/share/doc/kalango/mind/`;
+- no `kalangoos-mimeapps.list`, `text/x-log` no Editor e `inode/directory` no Arquivos: o "Ver o registro" e o "Abrir a
+  pasta" do app passam pelo portal e abrem nos apps do sistema (o `FileChooser` já ia para o seletor do shell).
+
+As pastas do Mind (`~/.local/share/kalango/mind` e `%t/kalango/mind-confirm`) já eram protegidas pelo `kalangod`
+(`MIND_PROTECTED`, #70 e #71).
+
+### 6.1 O que a VM provou (2026-12-10)
+
+`imagem/testar-iso.sh instalar` com a ISO local (kernel 7.3.4-kalango, eBPF LSM ativo), na parte `instalado`, confere
+tudo isto, e a mesma lista roda na esteira:
+
+- os arquivos, nenhuma biblioteca faltando, o soquete aberto e o serviço **inativo** até o primeiro pedido; a linha de
+  comando da pessoa recebe a resposta do serviço, que subiu pela ativação do soquete, em
+  `app.slice/kalango-knowd.service`, com os limites valendo no cgroup (`memory.max`, `cpu.weight`, `oom_score_adj`);
+  **7,7 MB** de RAM depois de responder;
+- o portão de confirmação com o `/run/user/UID` de verdade: lembrar cria o item pendente e o código (pasta 700, arquivo
+  600), que a sessão da pessoa lê; pela fatia dos agentes do systemd da pessoa, um processo **não** lê o código, **não**
+  fala com o serviço nem abre o banco por fora dele, **não** confirma e **não** escreve no banco; pelo `kalangod`
+  (a pessoa aprovando cada chamada), `arquivos.ler` e `tarefas.executar` **não** leem o código, **não** alcançam o banco e
+  **não** apagam nem renomeiam arquivos da pasta dele; depois disso o item segue pendente, e a pessoa o confirma com o
+  código, que some;
+- o app abre pelo atalho (pelo GIO, como o lançador) na sessão da pessoa, com a janela `os.kalango.Mind` no niri e o
+  ícone na dock; a foto da tela da VM fica em `mind-app.png`, ao lado do console do teste;
+- um registro abre no Editor e uma pasta no Arquivos, resolvidos pelo GIO com `XDG_CURRENT_DESKTOP=KalangoOS`.
+
+**O que segue aberto** (o teste escreve no registro, sem reprovar): a guarda eBPF confere a abertura de um arquivo pelo
+caminho por onde ele é aberto. Na fatia dos agentes do systemd da pessoa, onde só a guarda vale (o `kalangod` também
+põe Landlock nos comandos dele), um processo ainda **apaga**, **renomeia** e **cria um elo** (hard link) para um arquivo da
+pasta do banco, e lê o arquivo pelo elo. Fechar isso pede ganchos de caminho na guarda (`path_unlink`, `path_rename`,
+`path_link`), fora deste pacote.
