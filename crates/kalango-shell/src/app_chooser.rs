@@ -478,8 +478,10 @@ impl Card {
         }
         c.append(&col);
         r.set_child(Some(&c));
-        // a double click opens with it at once
+        // a double click opens with it at once (in the capture phase: the row's toggle button takes the press for itself,
+        // and a gesture after it sees only the first click)
         let twice = gtk::GestureClick::new();
+        twice.set_propagation_phase(gtk::PropagationPhase::Capture);
         let w = Rc::downgrade(self);
         twice.connect_pressed(move |_, n, _, _| {
             if n == 2 {
@@ -1006,6 +1008,11 @@ mod tests {
             .unwrap();
         }
         std::fs::write(dir.join("config/mimeapps.list"), "[Default Applications]\ntext/markdown=os.kalango.Editor.desktop\n").unwrap();
+        // the design's file, real, in the test's own folder: the line under the title is what fill() reads of it
+        let work = dir.join("Trabalho");
+        std::fs::create_dir_all(&work).unwrap();
+        let file = work.join("Orla · reunião 18-11.md");
+        std::fs::write(&file, "x".repeat(4000)).unwrap();
         let card = Card::new();
         card.fill(&Request {
             app_id: String::new(),
@@ -1015,15 +1022,37 @@ mod tests {
             last_choice: Some("os.kalango.Editor".into()),
             content_type: "text/markdown".into(),
             file_name: "Orla · reunião 18-11.md".into(),
-            uri: None,
+            uri: Some(gio::File::for_path(&file).uri().to_string()),
         });
-        // (the gold's file is in a vault the test does not have: its line as the design writes it)
-        card.summary.set_text("Texto em Markdown · 4 KB · Trabalho/ no cofre");
         let window = gtk::Window::new();
         window.set_decorated(false);
         window.set_child(Some(&card.root));
         window.present();
         o::run(1500);
+        // what fill() made of it: the type as the system names it, the size (read off the screen's thread), the folder
+        let kind = gio::content_type_get_description("text/markdown");
+        assert_eq!(card.summary.text(), format!("{kind} · {} · Trabalho/", crate::arquivos::tamanho(4000)));
+        // the design's line also says the file is in the Mind's vault ("no cofre"), which a portal request does not
+        // tell: for the picture, the line as the design writes it
+        card.summary.set_text("Texto em Markdown · 4 KB · Trabalho/ no cofre");
+        o::run(300);
+        // a double click on a row opens with it, its gesture ahead of the row's button (which takes the press)
+        let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = opened.clone();
+        *card.on_open.borrow_mut() = Some(std::rc::Rc::new(move || flag.set(true)));
+        let row = card.rows.borrow()[1].1.clone();
+        let twice = row
+            .observe_controllers()
+            .iter::<glib::Object>()
+            .filter_map(|c| c.ok()?.downcast::<gtk::GestureClick>().ok())
+            .next()
+            .expect("the row's double click");
+        assert_eq!(twice.propagation_phase(), gtk::PropagationPhase::Capture);
+        twice.emit_by_name::<()>("pressed", &[&1i32, &10f64, &10f64]);
+        assert!(!opened.get(), "one click only chooses");
+        twice.emit_by_name::<()>("pressed", &[&2i32, &10f64, &10f64]);
+        assert!(opened.get(), "a double click opens");
+        *card.on_open.borrow_mut() = None;
         assert_eq!(card.rows.borrow().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["os.kalango.Editor", "firefox", "os.kalango.Terminal"]);
         assert_eq!(card.selected().as_deref(), Some("os.kalango.Editor"));
         assert_eq!(card.remember.label().as_deref(), Some("Lembrar para arquivos .md"));

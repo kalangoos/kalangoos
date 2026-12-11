@@ -774,7 +774,7 @@ impl MindCard {
         match n {
             Some((items, reviews)) => {
                 self.count.set_text(&if items == 1 { tr("1 item").to_string() } else { trf("{n} items", &[("n", grouped(items))]) });
-                self.queue.set_label(&trf("Review queue · {n}", &[("n", reviews.to_string())]));
+                self.queue.set_label(&trf("Review queue · {n}", &[("n", grouped(reviews))]));
             }
             None => self.queue.set_label(tr("Review queue")),
         }

@@ -286,7 +286,6 @@ pub fn side_by_side(a: &Image, b: &Image, bg: [u8; 3], path: &Path) {
     t.save_to_png(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
 
-/// Where the captures go: `$KALANGO_CAPTURAS`, or the test's own folder.
 /// The test's folders taken away at its end, after checking nothing of the person's changed; its captures stay (in `KALANGO_CAPTURAS`, or in the test's own
 /// `capturas`, the only thing then left of it).
 pub fn clean(dir: &Path) {
@@ -304,6 +303,7 @@ pub fn clean(dir: &Path) {
     }
 }
 
+/// Where the captures go: `$KALANGO_CAPTURAS`, or the test's own folder.
 pub fn captures(dir: &Path) -> PathBuf {
     std::env::var_os("KALANGO_CAPTURAS").map(PathBuf::from).unwrap_or_else(|| dir.join("capturas"))
 }
