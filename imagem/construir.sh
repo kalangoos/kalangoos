@@ -141,6 +141,19 @@ cp sessao/dist/kalango-sessao sessao/dist/kalango-entrada-sessao "$C/usr/libexec
 cp sessao/dist/entrada.kdl "$C/usr/share/kalango/"
 sessao/gerar.sh > "$C/usr/share/kalango/niri.kdl"
 printf '\ninclude "~/.config/kalango/atalhos.kdl" optional=true\n' >> "$C/usr/share/kalango/niri.kdl"
+# o ambiente da sessão (o bloco environment do niri.kdl: o nome do KalangoOS, GDK_DEBUG=portals e GTK_USE_PORTAL=1) também
+# para o que o systemd e o D-Bus sobem. O niri o dá só ao que ele mesmo abre, e o niri --session põe
+# XDG_CURRENT_DESKTOP=niri no ambiente do systemd antes de avisar que subiu: o shell (kalango-shell.service), os apps que
+# ele abre e o portal nasciam com "niri" e sem os portais — o portal não lia o kalangoos-portals.conf (sem o seletor de
+# arquivos do KalangoOS, sem o Settings) nem a lista de apps do KalangoOS (kalangoos-mimeapps.list), e o GTK dos apps não
+# passava pelo portal. Logo depois de o niri subir, e antes da sessão gráfica (graphical-session.target, que sobe o
+# shell), o ambiente fica o mesmo da sessão de desenvolvimento e da de teste (sessao/isolada.sh). O "-": se faltar o
+# comando, a sessão sobe assim mesmo, como antes
+AMBIENTE=$(awk '/^environment \{/ {f = 1; next} f && /^\}/ {f = 0} f && NF == 2 {gsub(/"/, "", $2); printf "%s=%s ", $1, $2}' "$C/usr/share/kalango/niri.kdl")
+case "$AMBIENTE" in *XDG_CURRENT_DESKTOP=KalangoOS*GDK_DEBUG=portals*) ;; *) echo "o bloco environment do niri.kdl mudou: $AMBIENTE"; exit 1;; esac
+d usr/lib/systemd/user/niri.service.d
+printf '[Service]\nExecStartPost=-/usr/bin/dbus-update-activation-environment --systemd %s\n' "${AMBIENTE% }" \
+  > "$C/usr/lib/systemd/user/niri.service.d/90-kalangoos.conf"
 cp sessao/dist/kalango.desktop "$C/usr/share/wayland-sessions/"
 cp sessao/dist/kalango-shell.service crates/kalango-aprovacao/dist/kalango-aprovacao.service "$C/usr/lib/systemd/user/"
 sed -i 's#ExecStart=[^ ]*kalango-shell#ExecStart=/usr/bin/kalango-shell#; s#ExecStart=[^ ]*kalango-aprovacao#ExecStart=/usr/bin/kalango-aprovacao#' \
@@ -250,22 +263,27 @@ Esta imagem leva software livre sob a GPL-3.0-or-later (LICENSE, nesta pasta) e 
 2. niri (compositor) com os patches do KalangoOS: commit $NIRI_COMMIT do niri; os patches estão em sessao/niri/*.patch do
    repositório acima (aplicados em ordem sobre esse commit). Niri original: https://github.com/YaLTeR/niri (GPL-3.0-or-later).
 3. Pacotes do Ubuntu: o código-fonte de cada um sai com "apt source <pacote>" (as fontes deb-src do Ubuntu).
-4. Kalango Remote, Kalango Audio, Kalango VirtualDesk: repositórios kalangoos/kalango-remote, kalango-audio e
-   kalango-virtualdesk (o fonte do VirtualDesk também vai ao lado da ISO publicada, ver virtualdesk/FONTE.txt).
+4. Kalango Remote, Kalango Audio, Kalango Mind, Kalango VirtualDesk: repositórios kalangoos/kalango-remote, kalango-audio,
+   kalango-mind e kalango-virtualdesk (o commit do Mind está em mind/COMMIT, nesta pasta; o fonte do VirtualDesk também
+   vai ao lado da ISO publicada, ver virtualdesk/FONTE.txt).
 
 Se algum desses links sair do ar, peça o código-fonte correspondente em até 3 anos a contar da distribuição desta imagem,
 abrindo uma issue no repositório do item 1; ele será enviado em meio físico ou digital pelo custo da mídia.
 FONTE
-# ---- os apps nativos que têm repositório próprio (kalangoos/kalango-remote e kalangoos/kalango-audio), compilados ao
-# lado deste repositório (KALANGO_REMOTE_DIR / KALANGO_AUDIO_DIR mudam onde); KALANGO_IMAGEM_SEM_APPS=1 monta sem eles
+# ---- os apps nativos que têm repositório próprio (kalangoos/kalango-remote, kalangoos/kalango-audio e
+# kalangoos/kalango-mind), compilados ao lado deste repositório (KALANGO_REMOTE_DIR / KALANGO_AUDIO_DIR / KALANGO_MIND_DIR
+# mudam onde); KALANGO_IMAGEM_SEM_APPS=1 monta sem eles
 REMOTO=${KALANGO_REMOTE_DIR:-$ROOT/../kalango-remote}
 AUDIO=${KALANGO_AUDIO_DIR:-$ROOT/../kalango-audio}
+MIND=${KALANGO_MIND_DIR:-$ROOT/../kalango-mind}
 if [ "${KALANGO_IMAGEM_SEM_APPS:-0}" != 1 ]; then
   for f in "$REMOTO/target/release/kalango-remote" "$REMOTO/target/release/kalango-remote-core" "$REMOTO/kalangoos/.deps/bin/cloudflared" \
-           "$AUDIO/target/release/kalango-audio"; do
+           "$AUDIO/target/release/kalango-audio" "$MIND/target/release/kalango-knowd" "$MIND/target/release/kalango-mind" \
+           "$MIND/target/release/kalango-mind-app"; do
     [ -x "$f" ] || { echo "falta $f: compile o Kalango Remote (kalangoos/scripts/deps.sh, cloudflared.sh e cargo build --release" \
-                          "-p kalango-remote -p kalango-remote-core --features kalango-remote-core/linux-pkg-config) e o Kalango Audio" \
-                          "(cargo build --release), ou KALANGO_IMAGEM_SEM_APPS=1"; exit 1; }
+                          "-p kalango-remote -p kalango-remote-core --features kalango-remote-core/linux-pkg-config), o Kalango Audio" \
+                          "(cargo build --release) e o Kalango Mind (cargo build --release --locked -p know-daemon -p know-cli -p know-app)," \
+                          "ou KALANGO_IMAGEM_SEM_APPS=1"; exit 1; }
   done
   # Kalango Remote: o app, o núcleo (o RustDesk, num processo à parte) e o cloudflared juntos — o app acha os outros
   # dois na própria pasta. O núcleo foi compilado no Ubuntu 24.04 e usa a libvpx.so.9; o 26.04 tem a .so.12: vai
@@ -313,6 +331,31 @@ DESK
     d usr/share/icons/hicolor/${s}x${s}/apps
     install -m 644 "$AUDIO/assets/icons/hicolor/${s}x${s}/apps/os.kalango.Audio.png" "$C/usr/share/icons/hicolor/${s}x${s}/apps/"
   done
+  # Kalango Mind: o serviço de conhecimento dos agentes (kalango-knowd), a linha de comando da pessoa (kalango-mind) e o
+  # app (kalango-mind-app). O serviço é de usuário e sobe por ativação de soquete: o systemd da sessão só abre
+  # $XDG_RUNTIME_DIR/kalango/know.sock, o serviço sobe na primeira conexão (o app ou a linha de comando; o shell ainda não fala com ele) e sai
+  # sozinho depois de 10 min sem pedidos. As unidades vêm do repositório do Mind como estão (o ExecStart é
+  # /usr/bin/kalango-knowd; o Slice=app.slice o deixa fora da fatia dos agentes, que ele recusa como chamadores) e os
+  # limites de recurso do plano do Mind entram por cima (imagem/mind/kalango-knowd-limites.conf). As pastas do Mind
+  # (~/.local/share/kalango/mind e %t/kalango/mind-confirm) são protegidas pelo kalangod (MIND_PROTECTED, policy.rs).
+  for b in kalango-knowd kalango-mind kalango-mind-app; do install -m 755 "$MIND/target/release/$b" "$C/usr/bin/$b"; done
+  d usr/lib/systemd/user/sockets.target.wants
+  install -m 644 "$MIND/dist/systemd/kalango-knowd.service" "$MIND/dist/systemd/kalango-knowd.socket" "$C/usr/lib/systemd/user/"
+  ln -s ../kalango-knowd.socket "$C/usr/lib/systemd/user/sockets.target.wants/kalango-knowd.socket"
+  d usr/lib/systemd/user/kalango-knowd.service.d
+  install -m 644 imagem/mind/kalango-knowd-limites.conf "$C/usr/lib/systemd/user/kalango-knowd.service.d/90-kalangoos.conf"
+  # (o soquete só nas contas de gente: a tela de entrada e os outros usuários do sistema não ganham um banco do Mind)
+  d usr/lib/systemd/user/kalango-knowd.socket.d
+  install -m 644 imagem/mind/kalango-knowd-socket.conf "$C/usr/lib/systemd/user/kalango-knowd.socket.d/90-kalangoos.conf"
+  # (a pasta do banco já nasce com a conta: a guarda do kernel do kalangod a conhece desde o começo da sessão, em vez de
+  # aprendê-la até 15 s depois de o serviço criá-la; nada mais muda, o serviço usa a que encontrar)
+  install -d -m 700 "$C/etc/skel/.local/share/kalango/mind"
+  # (o atalho no lançador; o ícone com os dois nomes: o do atalho e o que a janela do app pede, "kalango-mind")
+  install -m 644 imagem/mind/os.kalango.Mind.desktop "$C/usr/share/applications/os.kalango.Mind.desktop"
+  d usr/share/icons/hicolor/128x128/apps
+  install -m 644 "$MIND/crates/know-app/assets/icone-kalango-mind.png" "$C/usr/share/icons/hicolor/128x128/apps/os.kalango.Mind.png"
+  ln -s os.kalango.Mind.png "$C/usr/share/icons/hicolor/128x128/apps/kalango-mind.png"
+  # (a licença, o NOTICE, as crates e o commit: inventario, abaixo)
 fi
 # ---- os dois repositórios privados (kalangoos/kalango-virtualdesk e kalangoos/kalango-fluxos), OPCIONAIS: entram só
 # quando os binários compilados estão ao lado (KALANGO_VIRTUALDESK_DIR / KALANGO_FLUXOS_DIR mudam onde). Sem eles a
@@ -334,12 +377,11 @@ aviso_ou_erro() {  # aviso_ou_erro TEXTO: aviso; na ISO publicável, erro
 # dele, a lista das crates de que foi feito com a licença de cada uma, e o commit de que o binário veio)
 inventario() {  # inventario PASTA-DO-APP DESTINO-NA-CAMADA BINÁRIO
   d "$2"
-  # (só as crates do alvo do binário: sem --filter-platform, o cargo pede metadados de todas as plataformas, que numa
-  # máquina nova não estão baixados e o --offline falha)
-  if ! (cd "$1" && cargo metadata --format-version 1 --locked --offline --filter-platform x86_64-unknown-linux-gnu 2>/dev/null) | python3 -I -c '
-import json, sys
-for p in sorted(json.load(sys.stdin)["packages"], key=lambda p: (p["name"], p["version"])):
-    print(p["name"], p["version"], p.get("license") or "(sem licença declarada)")' > "$C/$2/DEPENDENCIAS.txt"; then
+  # (a lista que o job que compilou o app gravou ao lado dos binários, onde as crates estavam baixadas: a CI monta a
+  # imagem noutra máquina, sem elas)
+  if [ -s "$(dirname "$3")/DEPENDENCIAS.txt" ]; then
+    install -m 644 "$(dirname "$3")/DEPENDENCIAS.txt" "$C/$2/DEPENDENCIAS.txt"
+  elif ! imagem/lista-crates.sh "$1" > "$C/$2/DEPENDENCIAS.txt"; then
     echo "(a lista de dependências não pôde ser gerada nesta construção: cargo metadata falhou)" > "$C/$2/DEPENDENCIAS.txt"
     aviso_ou_erro "$1: sem a lista de dependências (cargo metadata --locked --offline --filter-platform x86_64-unknown-linux-gnu falhou)"
   fi
@@ -356,6 +398,9 @@ for p in sorted(json.load(sys.stdin)["packages"], key=lambda p: (p["name"], p["v
   fi
   return 0
 }
+# (Kalango Mind, GPL-3.0-or-later: a licença, o NOTICE, as crates e o commit de que os binários vieram; o código-fonte é
+# público, FONTE.txt, item 4)
+[ "${KALANGO_IMAGEM_SEM_APPS:-0}" = 1 ] || inventario "$MIND" usr/share/doc/kalango/mind "$MIND/target/release/kalango-knowd"
 if quer KALANGO_IMAGEM_VIRTUALDESK "$VDESK/target/release/kalango-virtualdesk" "o Kalango VirtualDesk"; then
   install -m 755 "$VDESK/target/release/kalango-virtualdesk" "$C/usr/bin/kalango-virtualdesk"
   sed "s|^Exec=.*|Exec=kalango-virtualdesk|" "$VDESK/dist/os.kalango.VirtualDesk.desktop" > "$C/usr/share/applications/os.kalango.VirtualDesk.desktop"
@@ -411,6 +456,12 @@ printf 'network:\n  version: 2\n  renderer: NetworkManager\n' > "$C/etc/netplan/
 chmod 600 "$C/etc/netplan/01-network-manager-all.yaml"
 # os arquivos do sistema que a sessão espera (portais, aplicativos, catálogos de agentes e da loja, manual)
 d usr/share; cp -r sessao/dist/share/. "$C/usr/share/"
+# (sem os links da sessão de desenvolvimento para os arquivos do próprio sistema: gtk.portal e gnome-keyring.portal
+# apontam para /usr/share/xdg-desktop-portal/portals/, e na imagem esse é o lugar deles; copiados, trocavam o arquivo
+# do pacote por um link para si mesmo, e o portal ficava sem o GTK e sem a configuração do KalangoOS. E o
+# kalangoos-portals.conf aponta para etc/ do repositório: na imagem ele já está em /etc/xdg/xdg-desktop-portal/, e o link
+# ficava quebrado)
+find "$C/usr/share/xdg-desktop-portal/portals" -maxdepth 1 -type l \( -lname '/*' -o -xtype l \) -delete
 d etc/xdg; cp -r sessao/dist/etc/xdg/. "$C/etc/xdg/"
 cp wallpapers/sdrustos-16x9-4k.png "$C/usr/share/kalango/papeis-de-parede/padrao.png"
 cp wallpapers/sdrustos-16x9-4k.png "$C/usr/share/kalango/papel-de-parede.png"
@@ -561,6 +612,7 @@ HOOKS=(
   --customize-hook='chroot "$1" systemctl mask getty@tty1.service autovt@tty1.service'
   --customize-hook='chroot "$1" systemctl mask NetworkManager-wait-online.service'
   --customize-hook='[ ! -x "$1/usr/bin/glib-compile-schemas" ] || chroot "$1" glib-compile-schemas /usr/share/glib-2.0/schemas'
+  --customize-hook='[ ! -x "$1/usr/bin/update-desktop-database" ] || chroot "$1" update-desktop-database -q /usr/share/applications'
   --customize-hook='chroot "$1" update-initramfs -u -k all'
   --customize-hook='ln -sf ../usr/lib/os-release "$1/etc/os-release"; rm -f "$1"/etc/update-motd.d/*; rm -f "$1"/etc/legal; : > "$1/etc/motd"'
   # (o mmdebstrap copia o /etc/resolv.conf de quem monta para dentro da raiz — o DNS do computador ou do runner iria na ISO

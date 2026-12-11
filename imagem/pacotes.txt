@@ -16,9 +16,11 @@ libpoppler-glib8t64
 # O início, o hardware e a sessão
 systemd-sysv udev dbus apt ubuntu-keyring kmod initramfs-tools locales iproute2 ca-certificates seatd greetd
 libgl1-mesa-dri libegl-mesa0 mesa-vulkan-drivers libgtk4-layer-shell0 libseat1 libvte-2.91-gtk4-0 rtkit libwayland-server0 libwayland-client0 libwayland-cursor0 libwayland-egl1
-# Os serviços que as telas do KalangoOS controlam
+# Os serviços que as telas do KalangoOS controlam (o desktop-file-utils mantém o índice de apps por tipo de arquivo,
+# /usr/share/applications/mimeinfo.cache, de que o GIO precisa para achar quem abre um tipo: sem ele o portal sempre
+# perguntava com o diálogo do GTK, e o "Abrir com" ficava sem lista)
 network-manager bluez polkitd upower udisks2 pipewire pipewire-pulse wireplumber
-xdg-desktop-portal xdg-desktop-portal-gtk gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire flatpak
+xdg-desktop-portal xdg-desktop-portal-gtk desktop-file-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire flatpak
 # O que o shell chama (fundo, luz noturna, captura) e as fontes do Design System
 swaybg wlsunset grim openssh-client mosh fonts-inter fonts-jetbrains-mono fonts-noto-cjk
 # Kalango Remote (o núcleo: GTK 3, som, codecs, X para a captura de reserva) e Kalango Audio
