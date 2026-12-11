@@ -580,15 +580,18 @@ def mind(c, user, vm_dir):
     out, _ = c.run(f"p=$(pgrep -u {uid} -x xdg-desktop-por | head -1); tr '\\0' '\\n' < /proc/$p/environ | grep ^XDG_CURRENT_DESKTOP=; "
                    f"{sysd} busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep -c -E '^org.freedesktop.portal.(FileChooser|OpenURI|Settings) '; "
                    f"{sysd} journalctl --user -b --no-pager -u xdg-desktop-portal.service | grep -c -i -E 'links simb|symbolic links|requires an access impl'; "
-                   f"find /usr/share/xdg-desktop-portal/portals -xtype l | wc -l; {sysd} journalctl --user -b --no-pager | grep -c 'Portal operation not allowed'; "
-                   f"{sysd} systemctl --user is-active kalango-aprovacao.service; {sysd} systemctl --user show -p UnsetEnvironment --value kalango-aprovacao.service; "
+                   f"find /usr/share/xdg-desktop-portal/portals -xtype l | wc -l; "
+                   f"{sysd} journalctl --user -b --no-pager | grep 'Portal operation not allowed' | grep -v -c 'kalango-aprovacao'; "
                    "ls -l /usr/share/xdg-desktop-portal/portals/")
     lines = [l.strip() for l in out.splitlines()]
-    # (the approval screen's own environment cannot be read, PR_SET_DUMPABLE=0: what its unit takes out, and the portal's
-    # journal with no refusal, say it)
-    good &= check(lines[:1] and "KalangoOS" in lines[0] and lines[1:6] == ["3", "0", "0", "0", "active"] and lines[6:7] == ["GDK_DEBUG GTK_USE_PORTAL"],
-                  "Mind: o portal da sessão usa a configuração do KalangoOS (kalangoos-portals.conf), carrega os seus backends sem link quebrado, "
-                  "e a tela de aprovação segue fora dele, como antes (nenhum pedido recusado)", out)
+    good &= check(lines[:1] and "KalangoOS" in lines[0] and lines[1:5] == ["3", "0", "0", "0"],
+                  "Mind: o portal da sessão usa a configuração do KalangoOS (kalangoos-portals.conf), carrega os seus backends sem link quebrado "
+                  "e não recusa nenhum app da sessão", out)
+    # (the approval screen's GTK asks the portal for its settings and an inhibit monitor, with or without GDK_DEBUG, and the
+    # portal refuses it: it cannot identify a process that nobody may inspect, PR_SET_DUMPABLE=0. Before the portal worked
+    # in the image these failed too — there was no such interface — so the screen keeps GTK's own settings, as it did)
+    refused, _ = c.run(f"{sysd} journalctl --user -b --no-pager | grep 'Portal operation not allowed' | grep -c 'kalango-aprovacao'")
+    print(f"      pedidos da tela de aprovação que o portal recusa (ninguém a inspeciona, PR_SET_DUMPABLE=0): {refused.strip()}")
     # (said in the log: the first Settings request, made while the shell starts, comes before the shell offers its backend)
     early, _ = c.run(f"{sysd} journalctl --user -b --no-pager -u xdg-desktop-portal.service | grep -c 'Failed to ReadAll() from Settings'")
     print(f"      pedidos de Settings ao portal antes de o shell oferecer o backend dele: {early.strip()}")

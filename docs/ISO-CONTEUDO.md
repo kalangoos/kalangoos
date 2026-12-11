@@ -415,9 +415,10 @@ O app do Mind abre diálogos e arquivos pelo portal (`docs/TELAS.md` do Mind, se
 Agora os links da sessão de desenvolvimento ficam fora da imagem (os que apontam para o próprio sistema e os que ficariam
 quebrados nela), e um drop-in do `niri.service` põe o bloco `environment` do `niri.kdl` no ambiente do systemd e do D-Bus
 logo depois de o niri subir, antes de `graphical-session.target`: o mesmo ambiente da sessão de desenvolvimento e da de
-teste (`sessao/isolada.sh`). Menos para a tela de aprovação, que segue como era na imagem: ninguém a inspeciona
-(`PR_SET_DUMPABLE=0`), e por isso o portal recusa os pedidos dela; ela não abre arquivos, e o GTK dela lê os ajustes sem o
-portal (o drop-in dela tira `GDK_DEBUG` e `GTK_USE_PORTAL`).
+teste (`sessao/isolada.sh`). A tela de aprovação, que ninguém pode inspecionar (`PR_SET_DUMPABLE=0`), também não é
+identificada pelo portal, que recusa os pedidos que o GTK dela faz ao subir (os ajustes e um monitor de inibição); antes
+eles também falhavam, porque o portal da imagem nem tinha essas interfaces, e ela segue com os ajustes do próprio GTK. Ela
+não abre arquivos nem links.
 
 E a imagem não tinha o índice dos apps por tipo de arquivo (`/usr/share/applications/mimeinfo.cache`, do
 `desktop-file-utils`): o GIO não achava app nenhum para um tipo, nem o Editor para um texto. O portal só abre um arquivo
@@ -455,8 +456,8 @@ mesma lista.
 - **O app** abre pelo atalho com o ambiente do shell (como o lançador o abre), com a janela `os.kalango.Mind` no niri e o
   ícone na dock (foto da tela da VM, `mind-app.png`); o lançador o mostra e a Central de Apps o tem como instalado, pelo
   que os dois leem do GIO da sessão (`apps.rs` e `app_store_data.rs`), sem foto dessas telas.
-- **O portal**: o da sessão usa o `kalangoos-portals.conf` e carrega os backends sem link quebrado, e a tela de aprovação
-  segue fora dele, sem pedido recusado. Com o mesmo pedido que o app faz (um script na sessão, não um clique no app), um
+- **O portal**: o da sessão usa o `kalangoos-portals.conf`, carrega os backends sem link quebrado e não recusa nenhum app
+  da sessão (só a tela de aprovação, como dito na seção 6.1). Com o mesmo pedido que o app faz (um script na sessão, não um clique no app), um
   registro abre no Editor sem perguntar (`OpenURI.OpenFile`), "Abrir a pasta" abre o Arquivos (`OpenURI.OpenDirectory`)
   e "Escolher outra pasta…" abre o seletor do KalangoOS (`FileChooser`, janela `os.kalango.Seletor`, foto
   `mind-seletor.png`); a escolha de uma pasta nele não foi exercitada.

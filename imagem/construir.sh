@@ -154,11 +154,6 @@ case "$AMBIENTE" in *XDG_CURRENT_DESKTOP=KalangoOS*GDK_DEBUG=portals*) ;; *) ech
 d usr/lib/systemd/user/niri.service.d
 printf '[Service]\nExecStartPost=-/usr/bin/dbus-update-activation-environment --systemd %s\n' "${AMBIENTE% }" \
   > "$C/usr/lib/systemd/user/niri.service.d/90-kalangoos.conf"
-# (menos para a tela de aprovação: ninguém a inspeciona, nem o portal — PR_SET_DUMPABLE=0, e ele recusa quem não consegue
-# identificar —, e ela não abre arquivos; com GDK_DEBUG=portals o GTK dela pedia ao portal o tema e a fonte e era
-# recusado. Ela segue como era na imagem: o GTK lê os ajustes sem o portal)
-d usr/lib/systemd/user/kalango-aprovacao.service.d
-printf '[Service]\nUnsetEnvironment=GDK_DEBUG GTK_USE_PORTAL\n' > "$C/usr/lib/systemd/user/kalango-aprovacao.service.d/90-kalangoos.conf"
 cp sessao/dist/kalango.desktop "$C/usr/share/wayland-sessions/"
 cp sessao/dist/kalango-shell.service crates/kalango-aprovacao/dist/kalango-aprovacao.service "$C/usr/lib/systemd/user/"
 sed -i 's#ExecStart=[^ ]*kalango-shell#ExecStart=/usr/bin/kalango-shell#; s#ExecStart=[^ ]*kalango-aprovacao#ExecStart=/usr/bin/kalango-aprovacao#' \
