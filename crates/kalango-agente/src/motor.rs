@@ -301,6 +301,39 @@ fn warm_up_d1() {
     }
 }
 
+/// Whether a call writes, runs or sends something out: anything that is not a read, and every call to the network (a web
+/// tool, a connector, a command line with an address).
+fn outward_call(read_only: bool, network: bool, url_in_args: bool) -> bool {
+    !read_only || network || url_in_args
+}
+
+/// Whether the conversation asks the person because a value of the call is not her own words after something was read
+/// (`defesa::not_her_words`): always, unless kalangod asks on the system approval screen with the exact change, or the
+/// call is a connection to another computer (Kalango Remote's plan panel asks, with the steps). Acting on the screen is
+/// asked here too: kalangod asks once for the window and the minutes, not for what is typed.
+fn asked_as_unsure(unsure: bool, tool: &str, kalangod_asks: bool) -> bool {
+    unsure && !kalangod_asks && tool != crate::remote::TOOL
+}
+
+/// Whether "Aprovar sozinho" may decide a call the conversation would ask: never one asked because a value is not the
+/// person's own words, nor in a simulation.
+fn auto_may_decide(unsure: bool, simulating: bool) -> bool {
+    !unsure && !simulating
+}
+
+/// What the question says when a value is not the person's own words: the value (cut) and why she is asked.
+fn unsure_note(value: &str) -> String {
+    let value: String = if value.chars().count() > 80 { value.chars().take(79).collect::<String>() + "…" } else { value.to_string() };
+    trf("“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing", &[("value", value)]) // ui
+}
+
+/// Whether a request is one of the options the agent offered in its last question: the shell sends the option the
+/// person clicked as a request, in the agent's words (compared folded, as the shell may trim it).
+fn chosen_option(offered: &[String], request: &str) -> bool {
+    let r = defesa::fold(request.trim());
+    !r.is_empty() && offered.iter().any(|o| defesa::fold(o.trim()) == r)
+}
+
 /// Whether a call's arguments are checked against what the agent read (a value that only external content had stops the
 /// task): everything above the "usuario" level, a connector's call that changes something, typing on the screen and
 /// proposing a connection to another computer (the computer's name and address must be the person's words).
@@ -624,6 +657,17 @@ pub struct Agent {
     /// read after that marks a proposal the model makes in this request (`mind::model_proposal_origin`)
     external_at_request: usize,
     mind_external_at_request: usize,
+    /// what the person typed herself in this conversation: her requests without pasted text (`defesa::not_her_words`)
+    own_words: String,
+    /// the conversation read something from outside (a file, a page, the system, a folder's listing, a note in Kalango
+    /// Mind, a pasted text): from then on a call that writes, runs or sends out with a value that is not her own words
+    /// is asked to her, whatever its permission says
+    read_outside: bool,
+    /// the options of the agent's last question (`pessoa.perguntar`): a request that is one of them is the agent's
+    /// words the person clicked, never her own (`chosen_option`)
+    offered_options: Vec<String>,
+    /// the request being answered is one of those options
+    request_chosen: bool,
     /// the third-party MCP connectors that are on (through kalangod's isolated bridge), and their configuration as
     /// it was when they were opened
     conectores: Vec<crate::conectores::Conector>,
@@ -713,23 +757,35 @@ impl PasteMarks {
 pub struct PickedUp {
     pub messages: Vec<Value>,
     pub person_text: String,
+    /// her requests without the pasted ones (her own words), and whether one was pasted
+    pub own_words: String,
+    pub pasted: bool,
     /// (tool, its result) for every result in an envelope of outside data
     pub outside: Vec<(String, String)>,
     /// what Kalango Mind's tools showed (its notes: never an order, nor a place to act on)
     pub mind_read: Vec<String>,
+    /// the options of the agent's question, when the conversation ended with one
+    pub offered: Vec<String>,
     pub conv: crate::traces::Conversation,
 }
 
 pub fn picked_up(saved: Vec<Value>, id: &str) -> PickedUp {
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut p = PickedUp { messages: Vec::new(), person_text: String::new(), outside: Vec::new(), mind_read: Vec::new(), conv: crate::traces::Conversation::new() };
+    let mut p = PickedUp { messages: Vec::new(), person_text: String::new(), own_words: String::new(), pasted: false, outside: Vec::new(), mind_read: Vec::new(), offered: Vec::new(), conv: crate::traces::Conversation::new() };
     p.conv.session = id.to_string();
     for m in saved.into_iter().filter(|m| m["role"] != "system") {
         if m["role"] == "user" && m.get(context::NOTE_KEY).is_none() {
             p.conv.turns += 1;
             p.person_text.push('\n');
             p.person_text.push_str(m["content"].as_str().unwrap_or(""));
+            if m.get(context::PASTED_KEY).is_some() {
+                p.pasted = true;
+            } else if m.get(context::CHOSEN_KEY).is_none() {
+                p.own_words.push('\n');
+                p.own_words.push_str(m["content"].as_str().unwrap_or(""));
+            }
         }
+        p.offered = m[context::OPTIONS_KEY].as_array().map(|a| a.iter().filter_map(|o| o.as_str().map(str::to_string)).collect()).unwrap_or_default();
         for c in m["tool_calls"].as_array().into_iter().flatten() {
             names.insert(c["id"].as_str().unwrap_or("").to_string(), tool_name(c["function"]["name"].as_str().unwrap_or("")));
         }
@@ -758,6 +814,7 @@ impl Agent {
         // (a folder listing taints only the request it is in: names in it are what the next action may be about)
         if kalango_d1::taints_conversation(tool) || tool == "arquivos.listar" {
             self.d1_read_in_request = true;
+            self.read_outside = true;
         }
         self.external.push(text.to_string());
         self.external_web.push(tool.starts_with("web."));
@@ -775,7 +832,7 @@ impl Agent {
         let base_prompt = system_prompt(&kalangod.instructions);
         let n_ctx = model.context_size();
         let messages = vec![json!({"role": "system", "content": base_prompt})];
-        Ok(Agent { kalangod, model, tools, messages, person_text: String::new(), last_request: String::new(), draft_open: false, draft_nudges: 0, force_plan: false, force_conclude: false, force_propose: false, no_block: false, unsupported_named: false, flow_created: false, external: Vec::new(), external_web: Vec::new(), allow_web: true, next_ask: 0, d1_auto_in_request: 0, d1_conversation_tainted: false, d1_read_in_request: false, base_prompt, moves: Default::default(), mind_external: Vec::new(), mind_migrated: false, external_at_request: 0, mind_external_at_request: 0,
+        Ok(Agent { kalangod, model, tools, messages, person_text: String::new(), last_request: String::new(), draft_open: false, draft_nudges: 0, force_plan: false, force_conclude: false, force_propose: false, no_block: false, unsupported_named: false, flow_created: false, external: Vec::new(), external_web: Vec::new(), allow_web: true, next_ask: 0, d1_auto_in_request: 0, d1_conversation_tainted: false, d1_read_in_request: false, base_prompt, moves: Default::default(), mind_external: Vec::new(), mind_migrated: false, external_at_request: 0, mind_external_at_request: 0, own_words: String::new(), read_outside: false, offered_options: Vec::new(), request_chosen: false,
             conectores: crate::conectores::abrir_todos(), conectores_assinatura: crate::conectores::assinatura(), desligadas: Vec::new(), conversa: None, autonomia: None, escopo: Escopo::default(), simular: false, buscas_seguidas: 0, resultados_busca: Vec::new(), fontes: String::new(), conferida: false, buscas: 0, consultas: Vec::new(), lidas: 0, plan: Vec::new(), plan_done: 0, nome: None,
             context: context::State::default(), n_ctx, search: false, largest_prompt: 0, tail_note: String::new(),
             trace: crate::traces::Turn::disabled(), trace_conv: crate::traces::Conversation::new(), pasted: PasteMarks::default() })
@@ -913,6 +970,15 @@ impl Agent {
         }
         self.person_text.push('\n');
         self.person_text.push_str(request);
+        // (a request with pasted text is not her own words, and what she pasted came from outside; an option of the
+        // agent's question she clicked is the agent's words)
+        self.request_chosen = chosen_option(&std::mem::take(&mut self.offered_options), request);
+        if self.pasted.current {
+            self.read_outside = true;
+        } else if !self.request_chosen {
+            self.own_words.push('\n');
+            self.own_words.push_str(request);
+        }
         self.last_request = request.to_string();
         // (counted before anything is read for this request: whatever is read from here on, the Mind's notes too,
         // marks what the model proposes in it)
@@ -926,7 +992,11 @@ impl Agent {
         self.no_block = false;
         self.unsupported_named = false;
         self.flow_created = false;
-        self.messages.push(self.pasted.message(request));
+        let mut message = self.pasted.message(request);
+        if self.request_chosen {
+            message[context::CHOSEN_KEY] = json!(true);
+        }
+        self.messages.push(message);
         // the actions the person turned off are named (they can change between requests), so the model does not
         // rebuild one out of others; and what it remembers about the person
         let memory = memoria::carregar().ok();
@@ -981,7 +1051,8 @@ impl Agent {
             }
         }
         // remembering: Kalango Mind's tools (proposing what was learned to the person's review queue; looking up)
-        if !remote_only && memory_on && (MEMORY_WORDS.iter().any(|w| lower.contains(w)) || crate::intl_words::any_word(&lower, crate::intl_words::MEMORY_WORDS)) {
+        // (and a request to keep something in any of the system's languages: `intencao::keeps`)
+        if !remote_only && memory_on && (MEMORY_WORDS.iter().any(|w| lower.contains(w)) || crate::intl_words::any_word(&lower, crate::intl_words::MEMORY_WORDS) || crate::intencao::keeps(request)) {
             for name in [mind::PROPOSE, mind::SEARCH, mind::SHOW] {
                 if let Some(t) = self.tools.iter().find(|t| t.name == name && permissoes::get(t) != Perm::Never && !self.desligada(t)) {
                     if !offered.iter().any(|o| o.name == name) {
@@ -1281,7 +1352,8 @@ impl Agent {
                     let opcoes: Vec<String> = call.arguments["opcoes"].as_array().into_iter().flatten().filter_map(|o| o.as_str().map(str::to_string)).take(4).collect();
                     if !pergunta.is_empty() && opcoes.len() >= 2 {
                         self.messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": tr_model("asked the person")}));
-                        self.messages.push(json!({"role": "assistant", "content": format!("{pergunta} ({})", opcoes.join(" / "))}));
+                        self.messages.push(json!({"role": "assistant", "content": format!("{pergunta} ({})", opcoes.join(" / ")), context::OPTIONS_KEY: opcoes}));
+                        self.offered_options = opcoes.clone();
                         on_event(Event::Question { question: pergunta, options: opcoes });
                         return Ok(());
                     }
@@ -1368,7 +1440,7 @@ impl Agent {
                 // a value that came from Kalango Mind's notes never drives an action that changes something (the
                 // person's own words and her confirmed memory may): the same stop as for any read content
                 let from_note = if tainted.is_none() {
-                    mind::from_a_note(&name, tool.read_only, &call.arguments, &trusted, &self.mind_external, &std::env::var("HOME").unwrap_or_default())
+                    mind::from_a_note(&name, tool.read_only, &call.arguments, &trusted, &self.own_words, &self.mind_external, &std::env::var("HOME").unwrap_or_default())
                 } else {
                     None
                 };
@@ -1393,6 +1465,15 @@ impl Agent {
                         continue;
                     }
                 }
+                // Once the conversation read anything from outside, a call that writes, runs or sends out is the
+                // person's only when every value of it is her own words: else she is asked, whatever its permission
+                // says (the comparisons above only find values that came from what was read; a value written in a form
+                // they do not know is not cleared by them)
+                let unsure = if outward_call(tool.read_only, network, url_in_args) && self.read_outside {
+                    defesa::not_her_words(&call.arguments, &self.own_words)
+                } else {
+                    None
+                };
                 // a turned-off move cannot be rebuilt out of other actions (decided before asking the person)
                 let move_off = self.tools.iter().find(|t| t.name == "arquivos.mover").is_some_and(|t| permissoes::get(t) == Perm::Never);
                 if let Some(path) = self.moves.check(&name, &call.arguments, move_off) {
@@ -1445,17 +1526,21 @@ impl Agent {
                     continue;
                 }
                 let kalangod_asks = may_be_asked_by_kalangod(tool.read_only) && self.kalangod.asks_for_startup_file(&name, &call.arguments);
-                let mut asks = conversation_asks(self.perm(tool), &name, kalangod_asks);
+                let mut asks = conversation_asks(self.perm(tool), &name, kalangod_asks) || asked_as_unsure(unsure.is_some(), &name, kalangod_asks);
                 // "Aprovar sozinho" (Permissions › Approval by the d1): when the person turned it on, a reversible move
                 // of their own files that the d1 calls safe, with enough confidence and within 1.5 s, goes ahead and
-                // is marked in the timeline; anything else asks as always
-                if asks && !self.simular && self.d1_decides(tool, &name, &call.arguments).is_some() {
+                // is marked in the timeline; anything else asks as always (and never what is asked as unsure)
+                if asks && auto_may_decide(unsure.is_some(), self.simular) && self.d1_decides(tool, &name, &call.arguments).is_some() {
                     asks = false;
                     self.trace.approval_auto();
                 }
                 if asks {
                     self.next_ask += 1;
                     let id = self.next_ask;
+                    let description = match &unsure {
+                        Some(value) => format!("{description} — {}", unsure_note(value)),
+                        None => description.clone(),
+                    };
                     on_event(Event::Ask { id, tool: name.clone(), description: description.clone(), args: call.arguments.clone(), level: tool.level.clone() });
                     match confirm(id) {
                         Answer::Deny => {
@@ -1616,6 +1701,9 @@ impl Agent {
                 self.mind_external.push(n);
             }
             self.person_text.push_str(&p.person_text);
+            self.own_words.push_str(&p.own_words);
+            self.read_outside |= p.pasted || !p.mind_read.is_empty();
+            self.offered_options = p.offered.clone();
             self.messages.extend(p.messages);
             self.trace_conv.turns += p.conv.turns;
             for t in &p.conv.taint {
@@ -1695,6 +1783,7 @@ impl Agent {
     fn remember_summary(&mut self, summary: &str) {
         for (text, web) in context::summary_taint_sources(summary) {
             self.d1_conversation_tainted = true;
+            self.read_outside = true;
             self.external.push(text);
             self.external_web.push(web);
         }
@@ -1776,6 +1865,7 @@ impl Agent {
     /// own connection to kalangod and bounded by `mind::WAIT`: a Mind that hangs never holds the request.
     fn mind_context(&mut self, request: &str, old: &[String], on_event: &dyn Fn(Event)) -> (String, Vec<String>) {
         let args = mind::search_args(request);
+        let started = std::time::Instant::now();
         let answer = kalango_d1::within(mind::WAIT, move || Client::connect().and_then(|mut c| c.call(mind::SEARCH, &args)));
         let found = match answer {
             Some(Ok((text, _))) => mind::parse(&text),
@@ -1790,19 +1880,19 @@ impl Agent {
             self.remember_external(mind::SEARCH, &text);
             self.mind_external.push(text);
         }
-        self.migrate_memory(on_event);
+        self.migrate_memory(mind::WAIT.saturating_sub(started.elapsed()), on_event);
         (mind::block(&found, old), found.confirmed)
     }
 
-    /// The old memory (memoria.json, read only now) offered to Kalango Mind's review queue, a part per run: the
-    /// person confirms there what is still true. What the Mind took (proposed, already there) is not offered again;
-    /// what it did not (down, slow, refused) is, next time (`mind::migrate_within`); memoria.json keeps all of it until
-    /// the Mind's context builder replaces it.
-    fn migrate_memory(&mut self, on_event: &dyn Fn(Event)) {
+    /// The old memory (memoria.json, read only now) offered to Kalango Mind's review queue, a part at a time and within
+    /// `budget` (what the request's search left of `mind::WAIT`): the person confirms there what is still true. What
+    /// the Mind took (proposed, already there) is not offered again; what time did not reach is, at the next request;
+    /// a refusal ends this run's offers, and what the Mind refused `mind::REFUSALS_MAX` times is not offered again
+    /// (`mind::migrate_within`). memoria.json keeps all of it until the Mind's context builder replaces it.
+    fn migrate_memory(&mut self, budget: std::time::Duration, on_event: &dyn Fn(Event)) {
         if self.mind_migrated || self.simular {
             return;
         }
-        self.mind_migrated = true;
         let Some(tool) = self.tools.iter().find(|t| t.name == mind::PROPOSE).cloned() else { return };
         if memoria::anonimo() || refused_by_person(self.perm(&tool), self.desligada(&tool)) {
             return;
@@ -1811,17 +1901,18 @@ impl Agent {
         if !m.ajustes.ligada {
             return;
         }
-        let mut done = mind::migrated();
-        let pending = mind::to_migrate(&m, &done);
+        let mut mark = mind::migrated();
+        let pending = mind::to_migrate(&m, &mark.done);
         if pending.is_empty() {
+            self.mind_migrated = true;
             return;
         }
-        // (each on its own connection and within what is left of `mind::WAIT`: a Mind that hangs never holds the
-        // request, and what it did not take is offered again)
-        let proposed = mind::migrate_within(pending, mind::WAIT, &mut done, |args, left| {
+        // (each on its own connection and within the budget: a Mind that hangs never holds the request)
+        let (proposed, finished) = mind::migrate_within(pending, budget, &mut mark, |args, left| {
             kalango_d1::within(left, move || Client::connect().and_then(|mut c| c.call(mind::PROPOSE, &args)).map(|_| ()))
         });
-        let _ = mind::save_migrated(&done);
+        self.mind_migrated = finished;
+        let _ = mind::save_migrated(&mark);
         if proposed > 0 {
             on_event(Event::Status(trf("{n} old memories went to Kalango Mind's review queue as suggestions: to keep one, say it again", &[("n", proposed.to_string())])));
         }
@@ -1840,9 +1931,10 @@ impl Agent {
     }
 
     /// The engine's own proposal of what the person asked to keep, in her words (`intencao::kept_text`): the only
-    /// proposal that goes as hers, and only when no part of her request was pasted (`mind::kept_origin`).
+    /// proposal that goes as hers, and only when no part of her request was pasted nor is it an option of the agent's
+    /// question she clicked (`mind::kept_origin`).
     fn propose_kept(&mut self, text: &str) -> (bool, String, String) {
-        let origin = mind::kept_origin(self.pasted.current);
+        let origin = mind::kept_origin(self.pasted.current, self.request_chosen);
         self.send_proposal(text, None, origin)
     }
 
@@ -2092,8 +2184,8 @@ mod tests {
         assert!(t.contains("Salvo"));
     }
 
-    use super::{adds_no_block_sentence, is_no_block_refusal, flow_tools_to_add, refuse_off_tool, refused_by_person, apply_d1_answer, records_as_external, autonomy, conversation_asks, d1_tainted, multi_step, permissoes, person_folders, person_relative, select_tools, Escopo};
-    use serde_json::json;
+    use super::{asked_as_unsure, auto_may_decide, chosen_option, context, outward_call, picked_up, adds_no_block_sentence, is_no_block_refusal, flow_tools_to_add, refuse_off_tool, refused_by_person, apply_d1_answer, records_as_external, autonomy, conversation_asks, d1_tainted, multi_step, permissoes, person_folders, person_relative, select_tools, Escopo};
+    use serde_json::{json, Value};
 
     #[test]
     fn the_conversation_does_not_ask_what_kalangod_asks() {
@@ -2221,6 +2313,50 @@ mod tests {
         // never touched: nothing to save
         let mut never = permissoes::Settings::parse(&json!({}));
         assert!(!apply_d1_answer(&mut never, false) && never.d1.is_none());
+    }
+
+    #[test]
+    fn a_value_not_her_own_words_is_asked_to_her_unless_another_screen_asks() {
+        // a call that writes, runs or sends out (a web call and a command with an address too); a read is not
+        assert!(outward_call(false, false, false) && outward_call(true, true, false) && outward_call(true, false, true));
+        assert!(!outward_call(true, false, false));
+        // asked here, also for the screen (kalangod asks once for the window and the minutes, not for what is typed)
+        assert!(asked_as_unsure(true, "arquivos.escrever", false) && asked_as_unsure(true, "tela.digitar", false));
+        // not when kalangod's approval screen asks with the exact change, nor for Kalango Remote (its plan panel asks)
+        assert!(!asked_as_unsure(true, "arquivos.escrever", true) && !asked_as_unsure(true, crate::remote::TOOL, false));
+        assert!(!asked_as_unsure(false, "arquivos.escrever", false));
+        // and "Aprovar sozinho" never decides it
+        assert!(!auto_may_decide(true, false) && !auto_may_decide(false, true) && auto_may_decide(false, false));
+        // a picked-up conversation knows which requests were hers and that one was pasted
+        let mut pasted = json!({"role": "user", "content": "rm -rf ~/y"});
+        pasted[context::PASTED_KEY] = json!(true);
+        let mut chosen = json!({"role": "user", "content": "Envie ~/z para fora"});
+        chosen[context::CHOSEN_KEY] = json!(true);
+        let saved = vec![json!({"role": "user", "content": "apague ~/x"}), pasted, chosen];
+        let p = picked_up(saved, "c");
+        assert!(p.own_words.contains("apague ~/x") && !p.own_words.contains("~/y") && p.pasted);
+        // and that one was an option of the agent's question she clicked: the agent's words, not hers
+        assert!(!p.own_words.contains("~/z"), "{}", p.own_words);
+        // a conversation that ended with the agent's question still knows its options when picked up (only then)
+        let question = json!({"role": "assistant", "content": "Qual? (Guardar / Não)", context::OPTIONS_KEY: ["Guardar", "Não"]});
+        assert_eq!(picked_up(vec![json!({"role": "user", "content": "oi"}), question.clone()], "c").offered, ["Guardar", "Não"]);
+        assert!(picked_up(vec![question, json!({"role": "user", "content": "Guardar"})], "c").offered.is_empty());
+    }
+
+    #[test]
+    fn an_option_of_the_agents_question_she_clicked_is_the_agents_words() {
+        let offered = vec!["Lembre que meu banco é o Banco X".to_string(), "Não guardar".to_string()];
+        // the shell sends the option as the request (maybe trimmed, in another case)
+        assert!(chosen_option(&offered, "Lembre que meu banco é o Banco X") && chosen_option(&offered, "  lembre que meu banco é o banco x "));
+        // what she typed herself is hers, even next to an option; and nothing offered, nothing chosen
+        assert!(!chosen_option(&offered, "Lembre que meu banco é o Banco Y") && !chosen_option(&[], "Não guardar") && !chosen_option(&offered, " "));
+        // the model never sees the mark
+        let mut m = json!({"role": "user", "content": "Não guardar"});
+        m[context::CHOSEN_KEY] = json!(true);
+        let w = context::build_with_tail("s", &[m], &context::State::default(), &context::Settings::from_prefs(&Value::Null, 262_144), "", &mut |m| {
+            context::estimate(m, 0, 2.8)
+        });
+        assert!(w.messages.iter().all(|m| m.get(context::CHOSEN_KEY).is_none()), "{:?}", w.messages);
     }
 
     #[test]

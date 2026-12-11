@@ -43,50 +43,113 @@ fn words(f: &str) -> Vec<&str> {
     f.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect()
 }
 
-/// The person asks to keep something ("lembre que eu prefiro…", "guarde que…", "remember that…"): what the engine
-/// proposes to Kalango Mind first. (Not the English "note that…", which also opens an ordinary request.)
+/// How a request to keep something starts in the system's languages, folded word by word: the words before what is
+/// kept ("lembre que", "Rappelle-toi que", "Merke dir, dass", "Запомни, что"). (Not the English "note that…", which
+/// also opens an ordinary request, nor a question: "Você lembra que horas são?".)
+const KEEP_LEADS: &[&[&str]] = &[
+    &["lembre", "que"],
+    &["lembra", "que"],
+    &["guarde", "que"],
+    &["anote", "que"],
+    &["memorize", "que"],
+    &["lembre", "se", "que"],
+    &["lembre", "se", "de", "que"],
+    &["remember", "that"],
+    &["recuerda", "que"],
+    &["recuerde", "que"],
+    &["guarda", "que"],
+    &["anota", "que"],
+    &["memoriza", "que"],
+    &["rappelle", "toi", "que"],
+    &["rappelez", "vous", "que"],
+    &["souviens", "toi", "que"],
+    &["souvenez", "vous", "que"],
+    &["retiens", "que"],
+    &["n", "oublie", "pas", "que"],
+    &["ricorda", "che"],
+    &["ricordati", "che"],
+    &["tieni", "a", "mente", "che"],
+    &["memorizza", "che"],
+    &["merke", "dir", "dass"],
+    &["merk", "dir", "dass"],
+    &["denk", "daran", "dass"],
+    &["denke", "daran", "dass"],
+    &["vergiss", "nicht", "dass"],
+    &["merken", "sie", "sich", "dass"],
+    &["запомни", "что"],
+    &["запомните", "что"],
+    &["помни", "что"],
+];
+
+/// The same in Chinese and Japanese, written without spaces: the lead, then a pause (`，`, `：`, `、`) and what is kept.
+const KEEP_LEADS_CJK: &[&str] = &["请记住", "請記住", "记住", "記住", "覚えておいてください", "覚えておいて", "覚えといて"];
+
+/// Where what the person asks to keep starts in the request (a byte index), when it is one.
+fn kept_start(request: &str) -> Option<usize> {
+    let r = request.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let at = request.len() - r.len();
+    for lead in KEEP_LEADS_CJK {
+        if let Some(rest) = r.strip_prefix(lead) {
+            if rest.starts_with(['，', ',', '：', ':', '、', ' ', '\u{3000}']) {
+                return Some(at + lead.len());
+            }
+        }
+    }
+    // the request's first words, with where each ends
+    let mut words: Vec<(String, usize)> = Vec::new();
+    let mut start = None;
+    for (i, c) in request.char_indices().chain(std::iter::once((request.len(), ' '))) {
+        match (c.is_alphanumeric() && i < request.len(), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                words.push((fold(&request[s..i]), i));
+                start = None;
+                if words.len() >= 5 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    KEEP_LEADS.iter().find(|lead| lead.len() <= words.len() && lead.iter().zip(&words).all(|(l, (w, _))| l == w)).map(|lead| words[lead.len() - 1].1)
+}
+
+/// The person asks to keep something ("lembre que eu prefiro…", "guarde que…", "remember that…", in any of the
+/// system's languages): what the engine proposes to Kalango Mind first.
 pub fn keeps(request: &str) -> bool {
-    let f = fold(request);
-    let w = words(&f);
-    w.first().is_some_and(|x| ["lembre", "lembra", "guarde", "anote", "memorize", "remember"].contains(x))
-        && w.get(1).is_some_and(|x| ["que", "that"].contains(x))
+    kept_start(request).is_some()
 }
 
 /// What the person asked to keep, in their own words ("Lembre que eu prefiro respostas curtas." → "Eu prefiro respostas
 /// curtas"): its first sentence after "lembre que", or `None` when there is nothing, or it is longer than `max`.
 pub fn kept_text(request: &str, max: usize) -> Option<String> {
-    if !keeps(request) {
-        return None;
-    }
-    // (after the "que"/"that" of the request: the first one is its second word)
-    let tokens: Vec<&str> = request.split_whitespace().collect();
-    let at = tokens.iter().position(|t| {
-        let w = fold(t);
-        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
-        w == "que" || w == "that"
-    })?;
-    let rest = tokens[at + 1..].join(" ");
-    let first = first_sentence(&rest).trim().trim_end_matches(['.', '!', '?', ';', ':', ',']).trim_end();
+    let at = kept_start(request)?;
+    let rest = request[at..].trim_start_matches(|c: char| c.is_whitespace() || [':', ',', ';', '-', '—', '：', '，', '、'].contains(&c));
+    let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first = first_sentence(&rest).trim().trim_end_matches(['.', '!', '?', ';', ':', ',', '。', '！', '？', '；', '，', '：']).trim_end();
     let mut c = first.chars();
     let text: String = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
     (!text.is_empty() && text.chars().count() <= max).then_some(text)
 }
 
-/// The first sentence of a text: up to a `.`, `!`, `?` or `;` that ends one (followed by a space or the end), so a
-/// number (`2.5 mg`), an address (`ana@exemplo.com`), a version or a site is never cut, nor an abbreviation
-/// (`Dr. Silva`, `Av. Paulista`). What is kept as the person's word must be all of what she said.
+/// The first sentence of a text: up to a `!`, `?` or `;` followed by a space or the end, a Chinese or Japanese full
+/// stop, or a `.` that ends one. What is kept as the person's word must be all of what she said, so a `.` ends it only
+/// before the end or before a space and a word that does not start in lowercase, and never after an abbreviation:
+/// one of the usual ones (`Dr. Silva`, `Prof. Ana`), a word with a dot inside (`a.m.`, `U.S.`) or one or two letters
+/// (`Ed. Central`, `J. Silva`). A number (`2.5 mg`), an address (`ana@exemplo.com`), a version or a site never cuts it.
+/// (Wrongly whole is harmless: she reads it in her review queue; wrongly cut loses her words.)
 fn first_sentence(text: &str) -> &str {
     const SHORT: &[&str] = &[
-        "dr", "dra", "sr", "sra", "srta", "prof", "profa", "av", "r", "n", "no", "nº", "etc", "mr", "mrs", "ms", "st", "jr", "vs",
-        "ex", "p", "pag", "pág", "tel", "cel", "sto", "sta", "eng", "adv", "dept", "depto", "apt", "apto", "ap", "cia", "ltda",
-        "e.g", "i.e", "obs", "min", "máx", "max", "aprox",
+        "dr", "dra", "sr", "sra", "srta", "prof", "profa", "av", "r", "n", "no", "nº", "etc", "mr", "mrs", "ms", "st", "jr", "vs", "ex", "p", "pag",
+        "pág", "tel", "cel", "sto", "sta", "eng", "adv", "dept", "depto", "apt", "apto", "ap", "cia", "ltda", "e.g", "i.e", "obs", "min", "máx",
+        "max", "aprox", "ave", "inc", "ed", "esq", "gen", "gov", "sen", "dep", "pe", "fr",
     ];
     let mut start_of_word = 0;
     for (i, ch) in text.char_indices() {
         if ch.is_whitespace() {
             start_of_word = i + ch.len_utf8();
         }
-        if ch == '\n' {
+        if ch == '\n' || ['。', '！', '？', '；'].contains(&ch) {
             return &text[..i];
         }
         if !['.', '!', '?', ';'].contains(&ch) {
@@ -96,9 +159,13 @@ fn first_sentence(text: &str) -> &str {
         if !(after.is_empty() || after.starts_with(char::is_whitespace)) {
             continue;
         }
-        let word = text[start_of_word..i].trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-        if ch == '.' && SHORT.contains(&word.as_str()) && !after.trim().is_empty() {
-            continue;
+        if ch == '.' && !after.trim().is_empty() {
+            let word = text[start_of_word..i].trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            let abbreviation =
+                SHORT.contains(&word.as_str()) || word.contains('.') || (word.chars().count() <= 2 && word.chars().all(char::is_alphabetic));
+            if abbreviation || after.trim_start().starts_with(char::is_lowercase) {
+                continue;
+            }
         }
         return &text[..i];
     }
@@ -472,6 +539,33 @@ mod tests {
         assert_eq!(kept_text("Lembre que eu acordo às 6h30! Obrigado", 300).as_deref(), Some("Eu acordo às 6h30"));
         assert_eq!(kept_text("Lembre que o PIN é 4821; e me diga as horas", 300).as_deref(), Some("O PIN é 4821"));
         assert!(!keeps("Note that the report is late, send it to Ana"));
+        // and in every language of the system
+        for (request, kept) in [
+            ("Recuerda que prefiero respuestas cortas.", "Prefiero respuestas cortas"),
+            ("Rappelle-toi que je préfère le thé.", "Je préfère le thé"),
+            ("N'oublie pas que mon éditeur est Helix", "Mon éditeur est Helix"),
+            ("Ricorda che preferisco il tè", "Preferisco il tè"),
+            ("Merke dir, dass ich Tee mag.", "Ich Tee mag"),
+            ("Запомни, что я люблю чай.", "Я люблю чай"),
+            ("记住：我喜欢喝茶。", "我喜欢喝茶"),
+            ("覚えておいて、私はお茶が好きです。", "私はお茶が好きです"),
+        ] {
+            assert_eq!(kept_text(request, 300).as_deref(), Some(kept), "{request}");
+        }
+        assert!(!keeps("¿Recuerdas qué hora es?") && !keeps("记住了吗") && !keeps("Erinnerst du dich?"));
+        // no abbreviation cuts her words, listed or not
+        for (request, kept) in [
+            ("Lembre que a reunião semanal é às 10 a.m. de segunda", "A reunião semanal é às 10 a.m. de segunda"),
+            ("Remember that I live on 5th Ave. near the park", "I live on 5th Ave. near the park"),
+            ("Lembre que trabalho no Ed. Central, sala 12", "Trabalho no Ed. Central, sala 12"),
+            ("Remember that I am a U.S. citizen", "I am a U.S. citizen"),
+            ("Lembre que minha orientadora é a Profa. Lima", "Minha orientadora é a Profa. Lima"),
+            ("Lembre que meu tio é o J. Souza. Abra a agenda", "Meu tio é o J. Souza"),
+            ("Remember that I work at the U.S. Embassy", "I work at the U.S. Embassy"),
+            ("Lembre que eu moro no km 5. perto da ponte", "Eu moro no km 5. perto da ponte"),
+        ] {
+            assert_eq!(kept_text(request, 300).as_deref(), Some(kept), "{request}");
+        }
     }
 
     #[test]

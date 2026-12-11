@@ -237,20 +237,44 @@ No motor (`kalango-agente`):
   nota é dado e de pedir à pessoa. Palavras comuns de uma nota podem formar uma busca. Uma conversa guardada leva junto
   o que leu no Mind (`notas-lidas.json`, ao lado das mensagens; os trechos lidos antes de responder ficam só no prompt,
   que não é guardado): retomada por outro processo, depois de reiniciar o shell ou reabrir a conversa, as mesmas
-  paradas valem.
-- O que o agente aprende vira `conhecimento.propor`. Quando a pessoa pede às claras para guardar ("lembre que…"), o
-  próprio motor propõe a primeira frase dela, com as palavras dela (a frase só termina num ponto seguido de espaço ou
-  do fim: um número como `2.5 mg`, um e-mail, um site ou `Dr.` não a cortam), e o modelo só responde (o modelo pequeno às vezes
-  chamava outra ferramenta ou escrevia outra frase); uma frase longa demais fica com o modelo, que tem de propor antes de
-  qualquer outra coisa. Só esse caminho do motor manda a proposta como da pessoa (e não quando parte do pedido foi
-  colada). Uma frase que o modelo escreveu nunca é palavra dela: o motor guarda, no começo de cada pedido, quanto
+  paradas valem. O nome de um arquivo ou pasta que uma nota lida nomeou (ou o da própria nota) dentro de qualquer valor
+  da chamada, em qualquer forma (`$HOME/nota.md`, `${HOME}/nota.md`, `--out=~/nota.md`, `-o~/nota.md`), também para,
+  a não ser que a pessoa tenha escrito esse nome. Essas paradas acham só as formas que conhecem: o lugar de uma nota
+  escrito de outro jeito numa linha de comando (`"$HOME/Documentos/Projetos"`, `~ana/…`, um curinga) não para, cai na
+  regra seguinte e a pessoa é perguntada.
+- Essas comparações com o que foi lido só acham valores que vieram de lá; nenhuma delas limpa um valor, porque um valor
+  sempre pode ser escrito de uma forma que elas não conhecem. Depois que a conversa leu qualquer coisa de fora (um
+  arquivo, uma página, o sistema, a lista de uma pasta, uma nota do Mind, um texto colado), uma chamada que escreve,
+  executa ou manda para fora (rede, conector, linha de comando com endereço) só segue sem perguntar quando cada valor
+  dela é palavra da própria pessoa: aparece inteiro no que ela digitou, sem o que ela colou e sem a opção de uma
+  pergunta do agente que ela clicou (essa opção são palavras do agente). Senão a pessoa é
+  perguntada, qualquer que seja a permissão da ferramenta, com o valor e o motivo na pergunta; o "Aprovar sozinho" não
+  decide essa chamada. Só a tela de aprovação do `kalangod` (que mostra a mudança exata) e o painel de plano do Kalango
+  Remote perguntam no lugar da conversa. Isso vale também para seguir um link de uma página ou abrir um resultado de
+  busca: a pessoa confirma cada um.
+- O que o agente aprende vira `conhecimento.propor`. Quando a pessoa pede às claras para guardar ("lembre que…",
+  "remember that…", "recuerda que…", "rappelle-toi que…", "ricorda che…", "merke dir, dass…", "запомни, что…", "记住：…",
+  "覚えておいて、…"), o próprio motor propõe a primeira frase dela, com as palavras dela, e o modelo só responde (o
+  modelo pequeno às vezes chamava outra ferramenta ou escrevia outra frase). A frase termina num `!`, `?` ou `;`, num
+  ponto final chinês ou japonês, ou num ponto antes do fim ou de uma palavra que não começa em minúscula; nunca depois
+  de uma abreviação (as de costume, uma palavra com ponto dentro como `a.m.` e `U.S.`, ou uma ou duas letras como
+  `Ed.`): na dúvida a frase fica inteira, porque ela a lê na fila de revisão, e cortada perderia as palavras dela. Um
+  número como `2.5 mg`, um e-mail ou um site nunca a cortam. Uma frase longa demais fica com o modelo, que tem de propor
+  antes de qualquer outra coisa. Só esse caminho do motor manda a proposta como da pessoa: não quando parte do pedido
+  foi colada (vai como `arquivo`) nem quando o pedido é a opção de uma pergunta do agente que ela clicou (vai como
+  `ferramenta`: são palavras do agente, que o que ele leu pode ter guiado). Uma frase que o modelo escreveu nunca é
+  palavra dela: o motor guarda, no começo de cada pedido, quanto
   conteúdo de fora a conversa já tinha lido; se o pedido leu algo de fora (arquivo, página ou nota do próprio Mind), a
   proposta vai como `web` ou `arquivo`; senão, como o que a conversa leu antes, ou como do agente (`ferramenta`). Todas
   vão com taint, e a pessoa guarda uma dizendo ela mesma. A `memoria.json` antiga é só de leitura para o agente: na
   primeira conversa com o Mind no ar, o conteúdo dela vai para a fila de revisão como sugestão (nenhuma como
-  palavra da pessoa: o motor antigo as escrevia; o que veio de arquivo vai como arquivo), dentro dos mesmos 1,5 s, e
-  a marca fica em `memoria-migrada.json` só para o que o Mind aceitou: o que ele recusou, perdeu ou não respondeu a
-  tempo vai de novo no próximo pedido. A página Agentes › Memória e o `kalango-agente memoria observar` do shell continuam
+  palavra da pessoa: o motor antigo as escrevia; o que veio de arquivo vai como arquivo), no que a busca do pedido
+  deixou dos mesmos 1,5 s, e a marca fica em `memoria-migrada.json`. O que o Mind aceitou não vai de novo; o que o
+  tempo não alcançou (um Mind lento ou mudo) vai no próximo pedido. Uma recusa encerra as ofertas até o motor abrir de
+  novo (uma fila cheia recusaria todas) e é contada: o que o Mind recusou 3 vezes não vai mais, para que uma lembrança
+  que ela já recusou não segure as outras (a `memoria.json` ainda a tem). No Mind, o que um agente propõe a partir do
+  que leu (e a memória antiga que ele leva) para em 80 das 100 propostas que ele pode ter esperando: as últimas 20 são
+  só para as palavras da própria pessoa. A página Agentes › Memória e o `kalango-agente memoria observar` do shell continuam
   escrevendo nela até a P5, quando ela sai.
 
 Provas: `crates/kalangod/tests/conhecimento.rs` (contrato gravado, sempre na CI; o Mind real com `--ignored`) e

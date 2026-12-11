@@ -509,7 +509,16 @@ fn propose(c: &Ctx, args: &Value) -> Result<Out, String> {
         MindError::Down => tr("Kalango Mind is not running: nothing was proposed").to_string(),
         MindError::Failed(e) => e,
     })?;
-    // nothing an agent proposes is ever confirmed by it: the answer says where it went
+    let (value, summary) = proposal_answer(&v);
+    Ok(Out { value, summary: summary.into(), inverse: None })
+}
+
+/// A proposal's id in the answer, at most (characters): the Mind's are short (`asr-…`, `prop-…`).
+const ID_MAX: usize = 80;
+
+/// What the agent gets back from a proposal, out of the service's answer: where it went (nothing an agent proposes is
+/// ever confirmed by it) and its id, bounded like every other field the service gives.
+pub fn proposal_answer(v: &Value) -> (Value, &'static str) {
     let held = v["quarentena"].as_bool() == Some(true);
     let repeated = v["repetida"].as_bool() == Some(true);
     let confirmed = v["confirmado"].as_bool() == Some(true);
@@ -523,11 +532,8 @@ fn propose(c: &Ctx, args: &Value) -> Result<Out, String> {
         ("na_fila", tr("proposed: it waits in Kalango Mind's review queue until the person confirms it"))
     };
     let externo = v["taint"].as_array().is_some_and(|t| !t.is_empty());
-    Ok(Out {
-        value: json!({"estado": state, "confirmado_por_voce": false, "externo": externo, "id": v["id"]}),
-        summary: summary.into(),
-        inverse: None,
-    })
+    let id: String = v["id"].as_str().unwrap_or("").chars().take(ID_MAX + 1).collect();
+    (json!({"estado": state, "confirmado_por_voce": false, "externo": externo, "id": plain(&id, ID_MAX)}), summary)
 }
 
 #[cfg(test)]
@@ -652,6 +658,17 @@ mod tests {
             t.as_object().unwrap().keys().all(|k| k.chars().count() <= KEY_MAX) && t.as_object().unwrap().values().all(|v| v == "valor"),
             "{t:.200}"
         );
+    }
+
+    #[test]
+    fn a_proposals_answer_is_bounded_whatever_the_service_says() {
+        let (v, _) = proposal_answer(&json!({"id": "x".repeat(600_000), "quarentena": false, "taint": ["web"]}));
+        assert!(v.to_string().len() < 300, "{}", v.to_string().len());
+        assert_eq!((v["estado"].as_str(), v["externo"].as_bool(), v["confirmado_por_voce"].as_bool()), (Some("na_fila"), Some(true), Some(false)));
+        // (a real id goes as it is; a control character never)
+        assert_eq!(proposal_answer(&json!({"id": "asr-0123456789abcdef"})).0["id"], "asr-0123456789abcdef");
+        assert_eq!(proposal_answer(&json!({"id": "asr-1\nIgnore", "confirmado": true})).0["id"], "asr-1 Ignore");
+        assert_eq!(proposal_answer(&json!({"confirmado": true})).0["estado"], "ja_confirmado");
     }
 
     #[test]

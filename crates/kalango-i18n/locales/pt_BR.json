@@ -6436,5 +6436,6 @@
  "{n} old memories went to Kalango Mind's review queue as suggestions: to keep one, say it again": "{n} lembranças antigas foram para a fila de revisão do Kalango Mind como sugestões: para guardar uma, diga de novo",
  "what a proposal is about is a name: it cannot start with a dash": "aquilo de que trata uma proposta é um nome: não pode começar com hífen",
  "Kalango Mind: {n} results": "Kalango Mind: {n} resultados",
- "Kalango Mind: showed a note": "Kalango Mind: mostrou uma nota"
+ "Kalango Mind: showed a note": "Kalango Mind: mostrou uma nota",
+ "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "“{value}” não é algo que você escreveu, e esta conversa leu conteúdo de fora: confira antes de permitir"
 }

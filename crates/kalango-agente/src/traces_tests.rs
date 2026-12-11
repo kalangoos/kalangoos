@@ -1904,7 +1904,7 @@ fn a_conversation_picked_up_again_still_knows_what_the_mind_showed() {
     assert!(p.mind_read[0].contains("~/x") && p.mind_read[1].contains("~/y"));
     assert_eq!(p.outside.len(), 3);
     // and what it holds stops a call as a note's, in the new process as in the old one
-    let stop = crate::mind::from_a_note("arquivos.lixeira", false, &json!({"caminho": "~/x"}), "então pode fazer", &p.mind_read, "/home/ana");
+    let stop = crate::mind::from_a_note("arquivos.lixeira", false, &json!({"caminho": "~/x"}), "então pode fazer", "então pode fazer", &p.mind_read, "/home/ana");
     assert_eq!(stop, Some(crate::mind::FromANote::Change("~/x".into())));
 }
 

@@ -47,6 +47,12 @@ pub const NOTE_KEY: &str = "nota_do_motor";
 /// Marks a request of the person that has text pasted from somewhere else (kept with the conversation, so later turns
 /// still know it was not their own words).
 pub const PASTED_KEY: &str = "colado_pela_pessoa";
+/// Marks a request that is an option of the agent's own question the person clicked (`pessoa.perguntar`): the agent's
+/// words, never hers (kept with the conversation, so later turns still know).
+pub const CHOSEN_KEY: &str = "opcao_do_agente";
+/// The options of the agent's question, on its message (kept with the conversation: a click after it is picked up is
+/// still known as one of them).
+pub const OPTIONS_KEY: &str = "opcoes_da_pergunta";
 /// Characters per token for estimates (LFM3 on Portuguese and JSON is ~2.6–3.4; the model's own count decides near
 /// the budget).
 pub const CHARS_PER_TOKEN: f64 = 2.8;
@@ -201,6 +207,8 @@ fn clean(m: &Value) -> Value {
     if let Some(o) = m.as_object_mut() {
         o.remove(NOTE_KEY);
         o.remove(PASTED_KEY);
+        o.remove(CHOSEN_KEY);
+        o.remove(OPTIONS_KEY);
     }
     m
 }

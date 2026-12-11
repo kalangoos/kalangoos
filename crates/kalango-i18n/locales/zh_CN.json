@@ -6436,5 +6436,6 @@
  "{n} old memories went to Kalango Mind's review queue as suggestions: to keep one, say it again": "{n} 条旧记忆已作为建议进入 Kalango Mind 的审阅队列：要保留其中一条，请再说一遍",
  "what a proposal is about is a name: it cannot start with a dash": "提议所涉及的对象是一个名称：不能以连字符开头",
  "Kalango Mind: {n} results": "Kalango Mind：{n} 条结果",
- "Kalango Mind: showed a note": "Kalango Mind：已显示一条笔记"
+ "Kalango Mind: showed a note": "Kalango Mind：已显示一条笔记",
+ "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "“{value}”不是你写的，而且此对话读取了外部内容：允许前请先检查"
 }

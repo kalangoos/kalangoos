@@ -6436,5 +6436,6 @@
  "{n} old memories went to Kalango Mind's review queue as suggestions: to keep one, say it again": "{n} 件の古い記憶が提案として Kalango Mind の確認待ちリストに入りました。残したいものは、もう一度言ってください",
  "what a proposal is about is a name: it cannot start with a dash": "提案の対象は名前です。ハイフンで始めることはできません",
  "Kalango Mind: {n} results": "Kalango Mind: 結果 {n} 件",
- "Kalango Mind: showed a note": "Kalango Mind: ノートを表示しました"
+ "Kalango Mind: showed a note": "Kalango Mind: ノートを表示しました",
+ "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "「{value}」はあなたが書いたものではなく、この会話は外部の内容を読みました: 許可する前に確認してください"
 }

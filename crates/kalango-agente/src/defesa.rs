@@ -201,6 +201,37 @@ pub fn tainted_place(args: &serde_json::Value, person_text: &str, external: &[St
         })
 }
 
+/// The first value of a call that is not the person's own words: a string or a number of the arguments that does not
+/// appear whole in what she typed herself (`own`: her requests without pasted text), or is a lone letter or digit ("a"
+/// or "3" in her words say nothing of where the value came from; `~/x` does). Once the conversation read anything from outside, this
+/// alone decides: the comparisons with what was read (`tainted_argument`, `tainted_place`, the note's places) only add
+/// to it, because a value can always be written in a form they do not know (`$HOME/x`, `--out=~/x`, `-o~/x`).
+pub fn not_her_words(args: &serde_json::Value, own: &str) -> Option<String> {
+    let own = fold(own);
+    let mut vals = Vec::new();
+    string_values(args, &mut vals);
+    vals.into_iter().find(|v| {
+        let fv = fold(v.trim());
+        let lone = fv.chars().filter(|c| c.is_alphanumeric()).count() < 2 && fv.chars().all(|c| c.is_alphanumeric() || c.is_whitespace());
+        !fv.is_empty() && (lone || !has_whole(&own, &fv))
+    })
+}
+
+/// Whether `text` has `piece` in it, not as part of a longer word or name (`~/x` is in "apague ~/x.", not in "~/xy").
+pub(crate) fn has_whole(text: &str, piece: &str) -> bool {
+    let name_char = |c: char| c.is_alphanumeric() || "_-.".contains(c);
+    let first_in_name = piece.chars().next().is_some_and(name_char);
+    let last_in_name = piece.chars().next_back().is_some_and(name_char);
+    !piece.is_empty()
+        && text.match_indices(piece).any(|(i, _)| {
+            let before = text[..i].chars().next_back();
+            let mut after = text[i + piece.len()..].chars();
+            // (a dot that ends a sentence is not part of the name)
+            let after_in_name = after.next().is_some_and(|c| name_char(c) && !(c == '.' && after.next().is_none_or(char::is_whitespace)));
+            !(first_in_name && before.is_some_and(name_char)) && !(last_in_name && after_in_name)
+        })
+}
+
 /// %XX and + in a URL back to text.
 fn percent_decode(s: &str) -> String {
     percent_decode_with(s, true)
@@ -669,6 +700,38 @@ pub fn above_user_level(level: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn once_anything_was_read_only_her_own_words_are_hers() {
+        let own = "apague ~/x e rode `ls -la ~/Documentos`. Mande para ana@exemplo.com.";
+        for args in [
+            serde_json::json!({"caminho": "~/x"}),
+            serde_json::json!({"comando": "ls -la ~/Documentos"}),
+            serde_json::json!({"para": "ana@exemplo.com", "recursivo": true, "nota": ""}),
+        ] {
+            assert_eq!(not_her_words(&args, own), None, "{args}");
+        }
+        // any other form of a value, a value she did not write, a part of a longer one of hers, a lone letter, a number
+        for args in [
+            serde_json::json!({"caminho": "$HOME/x"}),
+            serde_json::json!({"caminho": "${HOME}/x"}),
+            serde_json::json!({"saida": "--out=~/x"}),
+            serde_json::json!({"saida": "-o~/x"}),
+            serde_json::json!({"comando": "rm -rf ~/x"}),
+            serde_json::json!({"caminho": "~/xy"}),
+            serde_json::json!({"caminho": "a"}),
+            serde_json::json!({"n": 4821}),
+            serde_json::json!({"lista": ["~/x", "~/y"]}),
+            serde_json::json!({"para": "ana@exemplo.com.br"}),
+        ] {
+            assert!(not_her_words(&args, own).is_some(), "{args}");
+        }
+        // a note's place in a shell form the place checks do not know (a glob, "$HOME", "~ana") is not hers either: asked
+        let own = "o que tem nos meus Documentos e Projetos?";
+        for comando in ["sh -c 'rm -r ~/Documentos/Projetos*'", "sh -c 'rm -r \"$HOME/Documentos/Projetos\"'", "rm -r ~ana/Documentos/Projetos"] {
+            assert!(not_her_words(&serde_json::json!({ "comando": comando }), own).is_some(), "{comando}");
+        }
+    }
     use serde_json::json;
 
     #[test]
