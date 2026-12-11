@@ -6406,5 +6406,16 @@
  "Mark this moment": "この瞬間をマーク",
  "Open Kalango Cast": "Kalango Castを開く",
  "Resume in Kalango Cast": "Kalango Castで再開",
- "Save the replay": "リプレイを保存"
+ "Save the replay": "リプレイを保存",
+ "the last one you used": "前回使ったアプリ",
+ "Remember for .{ext} files": ".{ext} ファイルに記憶する",
+ "Remember for “{kind}” files": "「{kind}」ファイルに記憶する",
+ "{app} wants to open a file": "{app} がファイルを開こうとしています",
+ "this file": "このファイル",
+ "The facts with a source, the hypotheses and what you confirmed live in Kalango Mind. Only the memory's controls are here.": "出典のある事実、仮説、あなたが確認したことは Kalango Mind にあります。ここにはメモリーの設定だけがあります。",
+ "Open Kalango Mind": "Kalango Mind を開く",
+ "Kalango Mind is not installed. It keeps what your agents learn, with the source of each fact, and the hypotheses waiting for you.": "Kalango Mind はインストールされていません。エージェントが学んだことを事実ごとの出典とともに保存し、あなたの確認を待つ仮説も保管します。",
+ "Open the App Center": "アプリセンターを開く",
+ "Review queue · {n}": "確認キュー · {n}",
+ "Review queue": "確認キュー"
 }

@@ -28,6 +28,7 @@ a marca do projeto e **não** entram na licença do código.
 | Caminho | Origem | Licença |
 |---|---|---|
 | `crates/kalango-shell/assets/ui/*.svg` | Ícones de interface desenhados no Design System (FigCraft) e exportados | A definir |
+| `crates/kalango-shell/testes/design/*.png` | Ouros dos testes de tela: quadros do Design System (FigCraft) exportados a 1x | A definir |
 | `crates/kalango-instalador/assets/icones/*.svg` | Ícones de linha da etapa "Modelos de IA" do instalador (rede, servidor, pen drive, relógio), desenhados por agente de IA no estilo do Design System e escritos como SVG à mão | A definir | |
 | `crates/kalango-aprovacao/capturas/*.png` | Capturas da tela de aprovação em sessão de teste | A definir |
 | `docs/evidencias-vm/*.jpg` | Capturas das duas máquinas virtuais da validação do Remote (KalangoOS de teste, sem dados pessoais) | A definir |

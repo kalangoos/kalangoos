@@ -6406,5 +6406,16 @@
  "Mark this moment": "Отметить этот момент",
  "Open Kalango Cast": "Открыть Kalango Cast",
  "Resume in Kalango Cast": "Продолжить в Kalango Cast",
- "Save the replay": "Сохранить повтор"
+ "Save the replay": "Сохранить повтор",
+ "the last one you used": "последнее, которым вы пользовались",
+ "Remember for .{ext} files": "Запомнить для файлов .{ext}",
+ "Remember for “{kind}” files": "Запомнить для файлов «{kind}»",
+ "{app} wants to open a file": "{app} хочет открыть файл",
+ "this file": "этот файл",
+ "The facts with a source, the hypotheses and what you confirmed live in Kalango Mind. Only the memory's controls are here.": "Факты с источником, гипотезы и то, что вы подтвердили, хранятся в Kalango Mind. Здесь только настройки памяти.",
+ "Open Kalango Mind": "Открыть Kalango Mind",
+ "Kalango Mind is not installed. It keeps what your agents learn, with the source of each fact, and the hypotheses waiting for you.": "Kalango Mind не установлен. Он хранит то, что узнают ваши агенты, с источником каждого факта, и гипотезы, которые ждут вас.",
+ "Open the App Center": "Открыть Центр приложений",
+ "Review queue · {n}": "Очередь проверки · {n}",
+ "Review queue": "Очередь проверки"
 }

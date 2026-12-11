@@ -6,17 +6,21 @@
 //! The memory belongs to the agent runtime (`kalango-agente memoria …`), which keeps it (encrypted when the system
 //! keyring is there) and uses it. "Observed" memories come from here: `observar_habitos` turns the apps the person
 //! opens (the launch log of "Sugeridos agora") into habits ("usually opens X between 20h and 2h").
+//!
+//! The facts with a source and the hypotheses live in Kalango Mind, an app of its own: its card (design "Memória (o que
+//! o sistema sabe de você) · com o Kalango Mind") opens it from its desktop entry, or its review queue; without the app
+//! it says so and offers the Central de Apps.
 
 use crate::conversa::ui_icon;
 use crate::superficies::{caixa, rotulo};
 use crate::Shell;
 use gtk::prelude::*;
-use gtk::{glib, Align, Orientation};
+use gtk::{gio, glib, Align, Orientation};
 use kalango_i18n::{n_, tr, trf};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::process::{Command, Stdio};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 const CATEGORIAS: &[(&str, &str)] = &[
@@ -69,6 +73,7 @@ pub struct Memoria {
     preenchendo: Cell<bool>,
     /// the memory file as last read (modified time, size): a change elsewhere (the agent) reloads the list
     visto: Cell<(i64, u64)>,
+    mind: Rc<MindCard>,
 }
 
 /// The memory file's (modified time, size), whichever of the two forms exists.
@@ -80,7 +85,7 @@ fn marca_do_arquivo() -> (i64, u64) {
 }
 
 impl Memoria {
-    pub fn new(_shell: &Rc<Shell>, largura_janela: i32) -> Rc<Memoria> {
+    pub fn new(shell: &Rc<Shell>, largura_janela: i32) -> Rc<Memoria> {
         let compacta = largura_janela < 1480;
         let raiz = caixa(Orientation::Horizontal, 0, "");
         raiz.set_vexpand(true);
@@ -178,6 +183,9 @@ impl Memoria {
         l.set_hexpand(true);
         anon.append(&l);
         painel.append(&anon);
+        let mind = MindCard::new(Rc::downgrade(shell), compacta);
+        mind.root.set_margin_top(12);
+        painel.append(&mind.root);
         let espaco = caixa(Orientation::Vertical, 0, "");
         espaco.set_vexpand(true);
         painel.append(&espaco);
@@ -210,9 +218,23 @@ impl Memoria {
         raiz.append(&painel);
 
         let m = Rc::new(Memoria {
-            raiz, lista, resumo, filtros, filtro: Cell::new(0), busca: RefCell::default(), dados: RefCell::new(Value::Null), onde, tamanho: tamanho_v,
-            chaves, anonimo, esquecer_rotulo, confirmando: Cell::new(false), editando: Cell::new(None), preenchendo: Cell::new(false),
+            raiz,
+            lista,
+            resumo,
+            filtros,
+            filtro: Cell::new(0),
+            busca: RefCell::default(),
+            dados: RefCell::new(Value::Null),
+            onde,
+            tamanho: tamanho_v,
+            chaves,
+            anonimo,
+            esquecer_rotulo,
+            confirmando: Cell::new(false),
+            editando: Cell::new(None),
+            preenchendo: Cell::new(false),
             visto: Cell::new((0, 0)),
+            mind,
         });
         m.filtros[0].set_active(true);
         for (i, b) in m.filtros.iter().enumerate() {
@@ -306,6 +328,7 @@ impl Memoria {
     }
 
     pub fn recarregar(self: &Rc<Self>) {
+        self.mind.refresh();
         self.visto.set(marca_do_arquivo());
         let w = Rc::downgrade(self);
         let bin = crate::voz::agent_binary();
@@ -519,6 +542,267 @@ impl Memoria {
     }
 }
 
+/// Kalango Mind's desktop entry (`imagem/mind/os.kalango.Mind.desktop`).
+const MIND_DESKTOP: &str = "os.kalango.Mind.desktop";
+
+/// The card's numbers from `kalango-mind --json stats`: what the Mind knows (its assertions: facts, hypotheses,
+/// confirmed and records) and the reviews waiting for the person.
+pub(crate) fn mind_numbers(json: &str) -> Option<(u64, u64)> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    Some((v["assertions"].as_u64()?, v["reviews_pending"].as_u64().unwrap_or(0)))
+}
+
+/// "1 102" (the design's, in Portuguese), "1,102" in English, "1.102" in German: thousands as the language writes them.
+pub(crate) fn grouped(n: u64) -> String {
+    grouped_in(n, kalango_i18n::active_locale())
+}
+
+pub(crate) fn grouped_in(n: u64, locale: Option<&str>) -> String {
+    let lang = locale.unwrap_or("en").split(['_', '-']).next().unwrap_or("en");
+    let sep = match lang {
+        "de" | "es" | "it" => '.',
+        "pt" | "fr" | "ru" => '\u{a0}',
+        _ => ',',
+    };
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(sep);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The Mind's numbers, only from its service already running: the card never starts it. On the system its socket is
+/// systemd's (kalango-knowd.socket, imagem/mind): a connection would start the service, and create the person's
+/// store, only because the Central opened. So systemd is asked whether the service runs, and the socket is not
+/// touched; without systemd (no socket activation either: a session started by hand) the socket answering is enough.
+fn read_mind_numbers() -> Option<(u64, u64)> {
+    let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?);
+    mind_numbers_in(&runtime, mind_service_running())
+}
+
+/// Whether the card may ask the Mind: what systemd says of its service; with no systemd, whether its socket answers.
+pub(crate) fn may_ask_the_mind(running: Option<bool>, socket_answers: impl FnOnce() -> bool) -> bool {
+    running.unwrap_or_else(socket_answers)
+}
+
+/// Whether `kalango-knowd.service` is active in the session's systemd (asked on the session bus, never starting
+/// anything); None when no systemd answers there.
+fn mind_service_running() -> Option<bool> {
+    const SYSTEMD: &str = "org.freedesktop.systemd1";
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+    let call = |path: &str, iface: &str, method: &str, args: glib::Variant| {
+        bus.call_sync(Some(SYSTEMD), path, iface, method, Some(&args), None, gio::DBusCallFlags::NO_AUTO_START, 2000, gio::Cancellable::NONE)
+    };
+    let unit = match call("/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit", ("kalango-knowd.service",).to_variant()) {
+        Ok(v) => v,
+        // no systemd on this bus
+        Err(e) if e.matches(gio::DBusError::ServiceUnknown) || e.matches(gio::DBusError::NameHasNoOwner) => return None,
+        // systemd answered without the unit loaded (it is not running), or did not answer: not running, as far as
+        // the card goes (a socket left untouched)
+        Err(_) => return Some(false),
+    };
+    let path = unit.child_value(0).get::<glib::variant::ObjectPath>()?;
+    let state = call(path.as_str(), "org.freedesktop.DBus.Properties", "Get", ("org.freedesktop.systemd1.Unit", "ActiveState").to_variant())
+        .ok()
+        .and_then(|v| v.child_value(0).as_variant())
+        .and_then(|v| v.get::<String>());
+    Some(matches!(state.as_deref(), Some("active" | "reloading")))
+}
+
+/// (`runtime`: the session's runtime dir, where the service's socket is; `running`: what systemd says)
+fn mind_numbers_in(runtime: &std::path::Path, running: Option<bool>) -> Option<(u64, u64)> {
+    if !may_ask_the_mind(running, || std::os::unix::net::UnixStream::connect(runtime.join("kalango/know.sock")).is_ok()) {
+        return None;
+    }
+    let bin = glib::find_program_in_path("kalango-mind")?;
+    let mut cmd = Command::new(bin);
+    cmd.args(["--json", "stats"]).stdin(Stdio::null()).stderr(Stdio::null());
+    mind_numbers(&output_within(cmd, std::time::Duration::from_secs(3))?)
+}
+
+/// A command's output when it ends well within `limit`; past it the command is stopped (a service that hangs leaves
+/// no thread waiting on it).
+fn output_within(mut cmd: Command, limit: std::time::Duration) -> Option<String> {
+    use std::io::Read;
+    let mut child = cmd.stdout(Stdio::piped()).spawn().ok()?;
+    let end = std::time::Instant::now() + limit;
+    loop {
+        match child.try_wait().ok()? {
+            Some(status) => {
+                let mut out = String::new();
+                child.stdout.take()?.read_to_string(&mut out).ok()?;
+                return status.success().then_some(out);
+            }
+            None if std::time::Instant::now() >= end => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(25)),
+        }
+    }
+}
+
+/// The Kalango Mind card: its icon and name, how much it knows, where the facts live; "Abrir o Kalango Mind" (its
+/// desktop entry) and its review queue. Without the app: what it is, and the Central de Apps.
+struct MindCard {
+    root: gtk::Box,
+    icon: gtk::Image,
+    glyph: gtk::Image,
+    count: gtk::Label,
+    text: gtk::Label,
+    open: gtk::Button,
+    queue: gtk::Button,
+    installed: Cell<bool>,
+    /// Which read of the numbers counts: the last one asked (an older one coming back later is dropped).
+    reading: Cell<u64>,
+    shell: Weak<Shell>,
+}
+
+impl MindCard {
+    /// `narrow`: in the narrow panel (340 px), the buttons one under the other.
+    fn new(shell: Weak<Shell>, narrow: bool) -> Rc<MindCard> {
+        let root = caixa(Orientation::Vertical, 10, "central-cartao");
+        root.add_css_class("memoria-mind");
+        let head = caixa(Orientation::Horizontal, 8, "");
+        let icon = gtk::Image::new();
+        icon.set_pixel_size(18);
+        icon.set_valign(Align::Center);
+        head.append(&icon);
+        // (no app, no icon of its own: the memory's glyph, drawn on its 16 px grid in the icon's 18 px place)
+        let glyph = ui_icon("cerebro", "#A5A1E2", 16);
+        glyph.set_margin_start(1);
+        glyph.set_margin_end(1);
+        glyph.set_margin_top(1);
+        glyph.set_margin_bottom(1);
+        glyph.set_valign(Align::Center);
+        head.append(&glyph);
+        let name = rotulo("Kalango Mind", "memoria-mind-nome");
+        name.set_xalign(0.0);
+        name.set_hexpand(true);
+        head.append(&name);
+        let count = rotulo("", "memoria-mind-selo");
+        count.set_valign(Align::Center);
+        count.set_visible(false);
+        head.append(&count);
+        root.append(&head);
+        let text = rotulo("", "memoria-mind-texto");
+        text.set_xalign(0.0);
+        text.set_wrap(true);
+        // (a small natural width: it wraps at the card's width, never widens the panel)
+        text.set_max_width_chars(24);
+        text.set_hexpand(true);
+        root.append(&text);
+        // side by side as the design draws them; on the narrow panel one under the other (side by side they are wider than
+        // its 267 px for them, and would widen it). In the wide one (about 400 px) the longest pair of the 8 languages,
+        // French and Russian, is about 305
+        let buttons = caixa(if narrow { Orientation::Vertical } else { Orientation::Horizontal }, 8, "");
+        let open = gtk::Button::with_label("");
+        open.add_css_class("wifi-botao");
+        open.add_css_class("principal");
+        let queue = gtk::Button::with_label("");
+        queue.add_css_class("wifi-botao");
+        queue.add_css_class("memoria-mind-fila");
+        for b in [&open, &queue] {
+            b.set_halign(Align::Start);
+            buttons.append(b);
+        }
+        root.append(&buttons);
+        crate::central::posicao_debug_sempre("memoria abrir o mind", open.upcast_ref());
+        crate::central::posicao_debug_sempre("memoria fila do mind", queue.upcast_ref());
+        let c = Rc::new(MindCard { root, icon, glyph, count, text, open, queue, installed: Cell::new(false), reading: Cell::new(0), shell });
+        let w = Rc::downgrade(&c);
+        c.open.connect_clicked(move |_| {
+            if let Some(c) = w.upgrade() {
+                c.open_it(&[]);
+            }
+        });
+        let w = Rc::downgrade(&c);
+        c.queue.connect_clicked(move |_| {
+            if let Some(c) = w.upgrade() {
+                c.open_it(&["--section", "review"]);
+            }
+        });
+        c
+    }
+
+    /// Whether the app is there (it can be installed or removed while the page is open), and its numbers (on entering
+    /// the page: the Central built for another page reads nothing).
+    fn refresh(self: &Rc<Self>) {
+        let reading = self.reading.get() + 1;
+        self.reading.set(reading);
+        let info = gio::DesktopAppInfo::new(MIND_DESKTOP);
+        let installed = info.is_some();
+        self.installed.set(installed);
+        // (an icon the theme has: a name it lacks would draw the "missing" picture)
+        let theme = gtk::gdk::Display::default().map(|d| gtk::IconTheme::for_display(&d));
+        let icon = info.as_ref().and_then(|i| i.icon()).filter(|i| theme.as_ref().is_some_and(|t| t.has_gicon(i)));
+        if let Some(i) = &icon {
+            self.icon.set_from_gicon(i);
+        }
+        self.icon.set_visible(icon.is_some());
+        self.glyph.set_visible(icon.is_none());
+        if installed {
+            self.text.set_text(tr("The facts with a source, the hypotheses and what you confirmed live in Kalango Mind. Only the memory's controls are here."));
+            self.open.set_label(tr("Open Kalango Mind"));
+        } else {
+            self.text.set_text(tr("Kalango Mind is not installed. It keeps what your agents learn, with the source of each fact, and the hypotheses waiting for you."));
+            self.open.set_label(tr("Open the App Center"));
+        }
+        self.queue.set_visible(installed);
+        if !installed {
+            self.count.set_visible(false);
+            return;
+        }
+        if self.queue.label().is_none_or(|l| l.is_empty()) {
+            self.queue.set_label(tr("Review queue"));
+        }
+        let w = Rc::downgrade(self);
+        crate::lateral::em_segundo_plano(read_mind_numbers, move |n| {
+            if let Some(c) = w.upgrade().filter(|c| c.reading.get() == reading) {
+                c.show_numbers(n);
+            }
+        });
+    }
+
+    /// How much the Mind knows and the reviews waiting; none (its service is not running): no count.
+    fn show_numbers(&self, n: Option<(u64, u64)>) {
+        match n {
+            Some((items, reviews)) => {
+                self.count.set_text(&if items == 1 { tr("1 item").to_string() } else { trf("{n} items", &[("n", grouped(items))]) });
+                self.queue.set_label(&trf("Review queue · {n}", &[("n", grouped(reviews))]));
+            }
+            None => self.queue.set_label(tr("Review queue")),
+        }
+        self.count.set_visible(n.is_some() && self.installed.get());
+    }
+
+    /// Opens the Mind (with a section of it), or, without it, the Central de Apps on it.
+    fn open_it(self: &Rc<Self>, args: &[&str]) {
+        let Some(info) = gio::DesktopAppInfo::new(MIND_DESKTOP) else {
+            if let Some(s) = self.shell.upgrade() {
+                crate::app_store::open(&s, Some("Kalango Mind".into()));
+            }
+            self.refresh();
+            return;
+        };
+        let r = if args.is_empty() { crate::apps::launch_info(&info, &[]) } else { crate::apps::launch_info_with_args(&info, args) };
+        match r {
+            Ok(()) => {
+                crate::apps::record_use("os.kalango.Mind");
+                if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
+                    eprintln!("debug central: Kalango Mind aberto {}", args.join(" "));
+                }
+            }
+            Err(e) => eprintln!("kalango-shell: abrir o Kalango Mind: {e}"),
+        }
+    }
+}
+
 /// The hours window (start hour, length) holding at least 70% of the launches, the shortest one (2 to 8 hours).
 pub(crate) fn janela_de_horas(horas: &[u32]) -> Option<(u32, u32)> {
     let mut hist = [0usize; 24];
@@ -574,6 +858,228 @@ mod tests {
         assert_eq!(janela_de_horas(&[9, 9, 10, 9, 10, 9]), Some((9, 2)));
         // spread over the day: no habit
         assert_eq!(janela_de_horas(&[1, 4, 7, 10, 13, 16, 19, 22]), None);
+    }
+
+    #[test]
+    fn the_mind_card_reads_the_minds_numbers() {
+        let json = r#"{"assertions": 1102, "confirmed": 40, "facts": 900, "reviews_pending": 9, "vaults": 1}"#;
+        assert_eq!(mind_numbers(json), Some((1102, 9)));
+        assert_eq!(mind_numbers(r#"{"assertions": 3}"#), Some((3, 0)));
+        assert_eq!(mind_numbers("kalango-mind: o serviço não respondeu"), None);
+        assert_eq!(grouped_in(1102, Some("pt_BR")), "1\u{a0}102");
+        assert_eq!(grouped_in(999, Some("pt_BR")), "999");
+        assert_eq!(grouped_in(1_234_567, Some("pt_BR")), "1\u{a0}234\u{a0}567");
+        assert_eq!(grouped_in(1102, None), "1,102");
+        assert_eq!(grouped_in(1102, Some("de")), "1.102");
+        assert_eq!(grouped_in(1102, Some("zh_CN")), "1,102");
+    }
+
+    #[test]
+    fn without_the_service_the_mind_is_not_opened_by_the_card() {
+        // a runtime dir with no socket (or a dead one) and no systemd: no numbers, and the command line never runs (it
+        // would create the Mind's store in the person's data)
+        let dir = std::env::temp_dir().join(format!("kalango-mind-card-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("kalango")).unwrap();
+        std::fs::write(dir.join("kalango/know.sock"), "").unwrap();
+        let n = mind_numbers_in(&dir, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(n, None);
+    }
+
+    /// On the system the socket is systemd's and a connection starts the service: while systemd says it does not
+    /// run, the card does not connect (the listener here stands for systemd's socket and gets no one).
+    #[test]
+    fn the_card_does_not_wake_the_mind() {
+        let dir = std::env::temp_dir().join(format!("kalango-mind-wake-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("kalango")).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("kalango/know.sock")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let n = mind_numbers_in(&dir, Some(false));
+        let woken = listener.accept().map(|_| true).unwrap_or_else(|e| e.kind() != std::io::ErrorKind::WouldBlock);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(n, None);
+        assert!(!woken, "the card connected to the Mind's socket while its service was not running");
+        // systemd's answer decides, the socket is only asked without systemd
+        assert!(!may_ask_the_mind(Some(false), || panic!("the socket was touched")));
+        assert!(may_ask_the_mind(Some(true), || panic!("the socket was touched")));
+        assert!(may_ask_the_mind(None, || true) && !may_ask_the_mind(None, || false));
+    }
+
+    #[test]
+    fn a_command_that_hangs_is_given_up() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        let t = std::time::Instant::now();
+        assert_eq!(output_within(cmd, std::time::Duration::from_millis(300)), None);
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
+        let mut cmd = Command::new("echo");
+        cmd.arg("{}");
+        assert_eq!(output_within(cmd, std::time::Duration::from_secs(5)).as_deref(), Some("{}\n"));
+    }
+
+    /// The Kalango Mind card against the design's golds, dark and light (`testes/design/memoria-cartao-mind*.png` with
+    /// the app, `memoria-cartao-sem-mind*.png` without it): each part where the design puts it, within 2 px (4 in the
+    /// light theme), and the picture within the design's.
+    #[test]
+    fn the_mind_card_matches_the_design() {
+        use crate::gold_test as o;
+        let Some(dir) = o::isolated("memoria-mind") else {
+            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+            return;
+        };
+        let entry = dir.join("data/applications").join(MIND_DESKTOP);
+        // (the image's entry, with a program that exists anywhere: the test opens nothing)
+        let text = include_str!("../../../imagem/mind/os.kalango.Mind.desktop").replace("Exec=kalango-mind-app", "Exec=true");
+        std::fs::write(&entry, text).unwrap();
+        let card = MindCard::new(Weak::new(), false);
+        card.refresh();
+        card.root.set_size_request(492, -1);
+        // (its own height, not the window's: the window keeps the size of the card's first, taller state)
+        card.root.set_valign(Align::Start);
+        let window = gtk::Window::new();
+        window.set_decorated(false);
+        window.set_child(Some(&card.root));
+        window.present();
+        o::run(1500);
+        // (the test has no Mind service: its read comes back with no numbers; the design's, as the service would give, and
+        // a read still on its way dropped)
+        card.reading.set(card.reading.get() + 1);
+        card.show_numbers(Some((1102, 9)));
+        o::run(300);
+        assert!(card.installed.get());
+        assert_eq!(card.open.label().as_deref(), Some("Abrir o Kalango Mind"));
+        assert_eq!(card.queue.label().as_deref(), Some("Fila de revisão · 9"));
+        assert_eq!(card.count.text(), "1\u{a0}102 itens");
+        let root = &card.root;
+        let checks = o::Checks::default();
+        let out = o::captures(&dir);
+        let name = nodes_label(&card.root, "Kalango Mind");
+        let set_theme = |estilo: &str| {
+            crate::tema::salvar(&crate::tema::Tema { estilo: estilo.into(), ..crate::tema::ler() });
+            crate::tema::aplicar(&crate::tema::ler());
+            o::run(800);
+        };
+        // one state of the card against its gold: each part where the design puts it, then the picture
+        let compare =
+            |variant: &str, parts: &[(&str, &gtk::Widget, &str, &str, bool)], wrapped: &[&str], icon_mask: &[(usize, usize, usize, usize)]| {
+                let light = variant.ends_with("claro");
+                let backdrop = if light { [244u8, 244, 246] } else { [21, 22, 27] };
+                // where each part is (the light theme's Roboto has shorter lines than Inter: its own gold). The design draws
+                // Roboto from FigCraft's variable font (with a SemiBold) and the system has the static Roboto (Medium for
+                // 600): the light theme's texts, and what they size, differ by up to 4 % more than Inter's
+                let nodes = o::nodes(variant);
+                let (tol, stretch, max_differing, max_mean) = if light { (4.0, 0.04, 0.03, 6.0) } else { (2.0, 0.02, 0.015, 3.0) };
+                let want = (nodes[0].w as i32, nodes[0].h as i32);
+                let got = o::size(root);
+                checks.that(
+                    got.0 == want.0 && f64::from(got.1.abs_diff(want.1)) <= if light { tol } else { 0.0 },
+                    format!("{variant}: the card's size {got:?}, in the design {want:?}"),
+                );
+                for (what, w, layer, kind, size) in parts {
+                    checks.at(&format!("{variant}: {what}"), o::bounds(*w, root), o::node(&nodes, layer, kind), tol, stretch, *size);
+                }
+                let shot = o::render(&window, root);
+                let gold = o::load(&o::gold_dir().join(format!("{variant}.png")));
+                o::side_by_side(&shot, &gold, backdrop, &out.join(format!("{variant}-lado-a-lado.png")));
+                // the texts by where they are inked (GTK's hinted Inter at 12 px runs up to 2.5 % narrower than
+                // FigCraft's: the 446 px line of the card without the app ends 10 px short); the rest pixel by pixel
+                let text_stretch = if light { stretch } else { 0.025 };
+                checks.texts(variant, &shot, &gold, backdrop, &nodes, tol as usize, text_stretch, if light { wrapped } else { &[] });
+                let mut mask = o::text_boxes(&nodes, 3);
+                mask.extend_from_slice(icon_mask);
+                let d = o::diff(&shot, &gold, backdrop, 48, &mask);
+                eprintln!("{variant}: {:.2} % dos pixels diferem, diferença média {:.2}", d.differing * 100.0, d.mean);
+                checks.that(
+                    d.differing < max_differing && d.mean < max_mean,
+                    format!("{variant}: {:.2} % differ, mean {:.2} (see {})", d.differing * 100.0, d.mean, out.display()),
+                );
+                (shot, gold, nodes, backdrop)
+            };
+        // with the Mind: dark then light (the Mind's icon masked: the test has no icon theme with it)
+        for variant in ["memoria-cartao-mind", "memoria-cartao-mind-claro"] {
+            if variant.ends_with("claro") {
+                set_theme("claro");
+            }
+            let icon: &gtk::Widget = if card.icon.is_visible() { card.icon.upcast_ref() } else { card.glyph.upcast_ref() };
+            let parts: [(&str, &gtk::Widget, &str, &str, bool); 6] = [
+                ("ícone", icon, "app/Kalango Mind", "frame", true),
+                ("Kalango Mind", name.upcast_ref(), "Agentes › Memória", "text", false),
+                ("quantos itens", card.count.upcast_ref(), "selo · 1 102 itens", "instance", true),
+                ("o que fica onde", card.text.upcast_ref(), "A memória dos agentes ag", "text", true),
+                ("Abrir o Kalango Mind", card.open.upcast_ref(), "botão · Abrir o Kalango Mind", "instance", true),
+                ("Fila de revisão", card.queue.upcast_ref(), "botão · Fila de revisão · 9", "instance", true),
+            ];
+            // (in the light theme the paragraph breaks its line at another word: Roboto's widths are not FigCraft's)
+            let (shot, gold, nodes, backdrop) = compare(variant, &parts, &["A memória dos agentes ag"], &[(15, 15, 18, 19)]);
+            // the review button's own colour, beside its label (k_surface2 in both themes; the light theme's value swap
+            // alone would make it the card's white, which the masked difference above lets through)
+            let b = o::node(&nodes, "botão · Fila de revisão · 9", "instance");
+            let region = (b.x as usize + 4, b.y as usize + 8, 8, 20);
+            let (got, want) = (o::mean_colour(&shot, backdrop, region), o::mean_colour(&gold, backdrop, region));
+            checks.that((0..3).all(|i| (got[i] - want[i]).abs() < 3.0), format!("{variant}: the review button {got:?}, in the design {want:?}"));
+        }
+        // one item: said in the singular
+        card.show_numbers(Some((1, 0)));
+        assert_eq!(card.count.text(), "1 item");
+        // the narrow panel (340 px: 297 inside its padding and border): the buttons one under the other, the card no wider
+        // than that even at its natural width (the panel's box gives it its natural width when there is room)
+        let narrow = MindCard::new(Weak::new(), true);
+        narrow.refresh();
+        narrow.reading.set(narrow.reading.get() + 1);
+        narrow.show_numbers(Some((1102, 9)));
+        let narrow_window = gtk::Window::new();
+        narrow_window.set_decorated(false);
+        narrow_window.set_child(Some(&narrow.root));
+        narrow_window.present();
+        o::run(500);
+        let (min, natural, _, _) = narrow.root.measure(Orientation::Horizontal, -1);
+        assert!(natural <= 297, "the narrow card asks {min}..{natural} px: it must fit the panel");
+        let (open_at, queue_at) = (o::bounds(&narrow.open, &narrow.root), o::bounds(&narrow.queue, &narrow.root));
+        assert!(queue_at.1 >= open_at.1 + open_at.3, "the review button under the open one: {open_at:?} {queue_at:?}");
+        narrow_window.close();
+        // the app removed while the page is open: the card says so and offers the Central de Apps (design "Memória · sem
+        // o Kalango Mind"), light first (the theme the test is in), then dark; the memory's glyph is ours: not masked
+        std::fs::remove_file(&entry).unwrap();
+        o::run(1500);
+        card.refresh();
+        o::run(300);
+        assert!(!card.installed.get());
+        assert_eq!(card.open.label().as_deref(), Some("Abrir a Central de Apps"));
+        assert!(!card.queue.is_visible() && !card.count.is_visible() && card.glyph.is_visible() && !card.icon.is_visible());
+        assert!(card.text.text().starts_with("O Kalango Mind não está instalado"));
+        for variant in ["memoria-cartao-sem-mind-claro", "memoria-cartao-sem-mind"] {
+            if !variant.ends_with("claro") {
+                set_theme("escuro");
+            }
+            let parts: [(&str, &gtk::Widget, &str, &str, bool); 4] = [
+                ("glifo da memória", card.glyph.upcast_ref(), "glifo · memória", "frame", true),
+                ("Kalango Mind", name.upcast_ref(), "Agentes › Memória", "text", false),
+                ("não está instalado", card.text.upcast_ref(), "O Kalango Mind não está instalado", "text", true),
+                ("Abrir a Central de Apps", card.open.upcast_ref(), "botão · Abrir a Central de Apps", "instance", true),
+            ];
+            compare(variant, &parts, &["O Kalango Mind não está instalado"], &[]);
+        }
+        checks.finish();
+        o::clean(&dir);
+    }
+
+    /// The label with that text inside a widget.
+    #[cfg(test)]
+    fn nodes_label(root: &gtk::Box, text: &str) -> gtk::Label {
+        fn find(w: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+            if let Some(l) = w.downcast_ref::<gtk::Label>().filter(|l| l.text() == text) {
+                return Some(l.clone());
+            }
+            let mut c = w.first_child();
+            while let Some(x) = c {
+                if let Some(l) = find(&x, text) {
+                    return Some(l);
+                }
+                c = x.next_sibling();
+            }
+            None
+        }
+        find(root.upcast_ref(), text).unwrap_or_else(|| panic!("no label «{text}»"))
     }
 
     #[test]

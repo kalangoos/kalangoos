@@ -191,7 +191,7 @@ pub fn mapa(t: &Tema, claro_agora: bool) -> HashMap<String, String> {
     if t.contraste {
         // (the raised surfaces stay a step apart: they mark the chosen and the hovered; the lines are strong but not
         // the text's colour, since some of them are also the background of buttons)
-        let (fundo, elevado, linha, frente) = if claro_agora { ("#FFFFFF", "#E4E4E4", "#505050", "#000000") } else { ("#000000", "#2B2B2B", "#A0A0A0", "#FFFFFF") };
+        let (fundo, elevado, linha, frente) = contrast_steps(claro_agora);
         for (nome, c) in &escuro {
             let novo = match *nome {
                 "k_base" | "k_bg" | "k_panel" | "k_surface" | "k_sunken" | "k_field" | "k_mensagem" | "k_folder" | "k_scrim" => Some(fundo),
@@ -327,6 +327,27 @@ pub fn fonte_display() -> &'static str {
     if e_claro() { "Ubuntu" } else { "URW Gothic" }
 }
 
+/// High contrast's background, raised surface, line and text, for the light or the dark theme.
+fn contrast_steps(claro_agora: bool) -> (&'static str, &'static str, &'static str, &'static str) {
+    if claro_agora {
+        ("#FFFFFF", "#E4E4E4", "#505050", "#000000")
+    } else {
+        ("#000000", "#2B2B2B", "#A0A0A0", "#FFFFFF")
+    }
+}
+
+/// The style sheet's rules that need a token by its name in the light theme. The swap goes value for value, and
+/// k_surface2 shares its dark value (#22232B) with k_mensagem, whose light value (white) wins: the Mind card's review
+/// button (design "Memória · com o Kalango Mind · claro") would be white on the white card.
+fn light_by_name(t: &Tema) -> String {
+    let surface2 = if t.contraste {
+        contrast_steps(true).1.to_string()
+    } else {
+        tokens(CLARO).into_iter().find(|(n, _)| *n == "k_surface2").map(|(_, c)| c).unwrap_or_default()
+    };
+    format!("\nbutton.wifi-botao.memoria-mind-fila {{ background: {surface2}; }}\n")
+}
+
 /// The whole style sheet for this theme.
 pub fn css(t: &Tema, claro_agora: bool) -> String {
     let m = mapa(t, claro_agora);
@@ -334,6 +355,7 @@ pub fn css(t: &Tema, claro_agora: bool) -> String {
     let mut s = trocar_cores(&format!("{ESCURO}\n{estilo}"), &m);
     if claro_agora {
         s = fontes_claras(&s);
+        s += &light_by_name(t);
     }
     s = escalar_cantos(&s, t.cantos);
     if !t.widgets_transparentes {
@@ -616,6 +638,23 @@ mod fluxos_cores {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The light theme's value swap gives k_surface2 (#22232B in the dark, like k_mensagem) k_mensagem's white: the
+    /// Mind card's review button gets k_surface2's own light value by name (in high contrast, the raised step), and
+    /// nothing else changes.
+    #[test]
+    fn the_review_button_keeps_its_token_in_the_light_theme() {
+        let rule =
+            |t: &Tema, light: bool| css(t, light).lines().rfind(|l| l.starts_with("button.wifi-botao.memoria-mind-fila {")).map(str::to_string);
+        let t = Tema::default();
+        assert_eq!(rule(&t, true).as_deref(), Some("button.wifi-botao.memoria-mind-fila { background: #F7F7FA; }"));
+        assert_eq!(rule(&t, false).as_deref(), Some("button.wifi-botao.memoria-mind-fila { background: @k_surface2; }"));
+        let hc = Tema { contraste: true, ..Tema::default() };
+        assert_eq!(rule(&hc, true).as_deref(), Some("button.wifi-botao.memoria-mind-fila { background: #E4E4E4; }"));
+        // the swap itself is as it was: the hex goes to k_mensagem's light value
+        assert_eq!(mapa(&t, true).get("#22232B").map(String::as_str), Some("#FFFFFF"));
+        assert!(css(&t, true).contains("@define-color k_surface2 #FFFFFF;"));
+    }
 
     #[test]
     fn the_light_theme_swaps_the_dark_tokens_for_the_light_ones() {

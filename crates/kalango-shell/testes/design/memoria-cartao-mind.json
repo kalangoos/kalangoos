@@ -1,0 +1,134 @@
+{
+"variant": "memoria-cartao-mind",
+"node_id": 611875,
+"w": 492.0,
+"h": 135.0,
+"nodes": [
+{
+"name": "Kalango Mind",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 492.0,
+"h": 135.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 15.0,
+"y": 15.0,
+"w": 462.0,
+"h": 19.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 15.0,
+"y": 15.5,
+"w": 18.0,
+"h": 18.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 15.0,
+"y": 15.5,
+"w": 18.0,
+"h": 18.0
+},
+{
+"name": "Agentes › Memória",
+"type": "text",
+"x": 41.0,
+"y": 16.5,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 136.0,
+"y": 24.0,
+"w": 264.0,
+"h": 1.0
+},
+{
+"name": "selo · 1 102 itens",
+"type": "instance",
+"x": 408.0,
+"y": 15.0,
+"w": 69.0,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 415.0,
+"y": 18.0,
+"w": 55.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "1 102 itens"
+},
+{
+"name": "A memória dos agentes ag",
+"type": "text",
+"x": 15.0,
+"y": 44.0,
+"w": 462.0,
+"h": 30.0,
+"fill": "#B9BAC4",
+"text": "Os fatos com fonte, as hipóteses e o que você confirmou ficam no Kalango Mind. Aqui ficam só os controles da memória."
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 15.0,
+"y": 84.0,
+"w": 462.0,
+"h": 36.0
+},
+{
+"name": "botão · Abrir o Kalango Mind",
+"type": "instance",
+"x": 15.0,
+"y": 84.0,
+"w": 154.0,
+"h": 36.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 31.0,
+"y": 94.5,
+"w": 122.0,
+"h": 15.0,
+"fill": "#1C1D24",
+"text": "Abrir o Kalango Mind"
+},
+{
+"name": "botão · Fila de revisão · 9",
+"type": "instance",
+"x": 177.0,
+"y": 84.0,
+"w": 133.0,
+"h": 36.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 193.0,
+"y": 94.5,
+"w": 101.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Fila de revisão · 9"
+}
+]
+}

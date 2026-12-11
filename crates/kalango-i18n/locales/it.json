@@ -6406,5 +6406,16 @@
  "Mark this moment": "Segna questo momento",
  "Open Kalango Cast": "Apri Kalango Cast",
  "Resume in Kalango Cast": "Riprendi in Kalango Cast",
- "Save the replay": "Salva il replay"
+ "Save the replay": "Salva il replay",
+ "the last one you used": "l'ultima che hai usato",
+ "Remember for .{ext} files": "Ricorda per i file .{ext}",
+ "Remember for “{kind}” files": "Ricorda per i file «{kind}»",
+ "{app} wants to open a file": "{app} vuole aprire un file",
+ "this file": "questo file",
+ "The facts with a source, the hypotheses and what you confirmed live in Kalango Mind. Only the memory's controls are here.": "I fatti con fonte, le ipotesi e ciò che hai confermato stanno in Kalango Mind. Qui ci sono solo i controlli della memoria.",
+ "Open Kalango Mind": "Apri Kalango Mind",
+ "Kalango Mind is not installed. It keeps what your agents learn, with the source of each fact, and the hypotheses waiting for you.": "Kalango Mind non è installato. Conserva ciò che imparano i tuoi agenti, con la fonte di ogni fatto, e le ipotesi che ti aspettano.",
+ "Open the App Center": "Apri il Centro app",
+ "Review queue · {n}": "Coda di revisione · {n}",
+ "Review queue": "Coda di revisione"
 }
