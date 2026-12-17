@@ -2338,3 +2338,25 @@ fn what_the_mind_showed_goes_into_traces_only_by_its_ids() {
         assert!(raw.contains(kept), "{kept} is kept");
     }
 }
+
+/// The engine's system prompt tells the trace which part is the Mind's (`motor::prompt_with_mind`): built as the engine
+/// builds it, the excerpts and the confirmed memory of the Mind reach no trace, the rest of the prompt does.
+#[test]
+fn the_engines_system_prompt_keeps_the_minds_part_out_of_the_trace() {
+    let s = setup();
+    let t = begin(&s, Config::default(), "e o dentista?");
+    let found = crate::mind::parse(&json!({"disponivel": true, "memoria": [{"texto": "MEMORIA-CONFIRMADA-55"}], "trechos": [{"id": "unit:cc33", "nota": "nota.md", "texto": "TRECHO-DA-NOTA-44"}]}).to_string());
+    let part = crate::mind::block(&found, &[]);
+    assert!(part.contains("TRECHO-DA-NOTA-44") && part.contains("MEMORIA-CONFIRMADA-55"), "the block holds the Mind's text: {part}");
+    let prompt = crate::motor::prompt_with_mind("PROMPT-BASE-KEPT", "", "", &part, vec!["unit:cc33".into()], &t);
+    let input = vec![json!({"role": "system", "content": prompt}), json!({"role": "user", "content": "e o dentista?"})];
+    let c = t.clock();
+    t.chat("m", &input, c, &reply("Ok.", &[]));
+    t.end(&Ok(()));
+    s.rx.wait_for(2);
+    let raw = s.rx.raw();
+    for gone in ["TRECHO-DA-NOTA-44", "MEMORIA-CONFIRMADA-55"] {
+        assert!(!raw.contains(gone), "{gone} went into a trace");
+    }
+    assert!(raw.contains("PROMPT-BASE-KEPT") && raw.contains("unit:cc33"), "the rest of the prompt and the ids are kept");
+}

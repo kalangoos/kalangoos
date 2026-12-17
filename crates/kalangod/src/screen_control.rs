@@ -30,6 +30,15 @@ pub struct Helper {
 }
 
 impl Helper {
+    /// A helper that is any program speaking its line protocol (the tests' stand-in for `kalango-tela`).
+    #[cfg(test)]
+    pub fn from_child(mut child: Child) -> Helper {
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let pid = child.id() as i32;
+        Helper { child, stdin, stdout, pid }
+    }
+
     pub fn request(&mut self, r: Value) -> Result<Value, String> {
         writeln!(self.stdin, "{r}").and_then(|_| self.stdin.flush()).map_err(|e| trf("the screen helper stopped: {e}", &[("e", e.to_string())]))?;
         let mut line = String::new();

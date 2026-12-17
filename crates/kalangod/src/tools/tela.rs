@@ -701,4 +701,121 @@ mod tests {
         });
         assert_eq!((r, sent), (Ok(()), 20));
     }
+
+    /// The stand-in for the screen helper: a program that answers its line protocol with a screen whose keyboard is on
+    /// an editor until the first key it receives opens Kalango Mind (when `opens` is "1"), and writes down where every
+    /// key went ("EDIT" or "MIND"). niri is stood in by a copy of `sleep` named `niri-…` (`check_compositor` reads the
+    /// name of the compositor's program).
+    const FAKE_HELPER: &str = r#"
+import json, sys
+pid, log, opens = int(sys.argv[1]), open(sys.argv[2], "a"), sys.argv[3] == "1"
+mind = False
+def win(i, title, app, x, focused):
+    return {"id": i, "title": title, "app_id": app, "pid": 60, "workspace_id": 1, "is_focused": focused, "is_floating": False,
+            "layout": {"tile_pos_in_workspace_view": [x, 50.0], "window_offset_in_tile": [0.0, 0.0], "window_size": [400, 600]}}
+for line in sys.stdin:
+    r = json.loads(line)
+    op = r.get("op")
+    out = {"ok": True}
+    if op == "estado":
+        wins = [win(21, "Notes", "os.kalango.Editor", 700.0, not mind)]
+        if mind:
+            wins.append(win(20, "Kalango Mind", "os.kalango.Mind", 100.0, True))
+        out.update({"compositor": {"ipc": pid, "wayland": pid},
+                    "saidas": {"winit": {"name": "winit", "logical": {"x": 0, "y": 0, "width": 1280, "height": 800, "scale": 1.0}}},
+                    "espacos": [{"id": 1, "output": "winit", "is_active": True}], "janelas": wins, "camadas": []})
+    elif op in ("digitar", "teclas"):
+        for k in (list(r.get("texto", "")) if op == "digitar" else [r.get("combo", "")] * int(r.get("vezes", 1))):
+            log.write(("MIND " if mind else "EDIT ") + k + "\n")
+            log.flush()
+            mind = mind or opens
+    elif op == "elementos":
+        out["elementos"] = []
+    print(json.dumps(out), flush=True)
+"#;
+
+    /// Runs `tool` with `args` through the real tool (its session, its rules, its helper requests) against the stand-in
+    /// helper; returns where each key went.
+    fn keys_through_the_tool(tool: fn(&Ctx, &Value) -> Result<Out, String>, args: Value, opens: bool) -> Vec<String> {
+        use std::process::{Command, Stdio};
+        let d = tempfile::tempdir().unwrap();
+        let niri = d.path().join("niri-test");
+        std::fs::copy("/bin/sleep", &niri).unwrap();
+        let mut compositor = Command::new(&niri).arg("60").spawn().unwrap();
+        let script = d.path().join("helper.py");
+        std::fs::write(&script, FAKE_HELPER).unwrap();
+        let log = d.path().join("keys.log");
+        let child = Command::new("python3")
+            .arg(&script)
+            .arg(compositor.id().to_string())
+            .arg(&log)
+            .arg(if opens { "1" } else { "0" })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut cfg = crate::policy::Config::system_default();
+        cfg.state_dir = d.path().join("estado");
+        std::fs::create_dir_all(&cfg.state_dir).unwrap();
+        let st = State {
+            timeline: std::sync::Arc::new(crate::timeline::Timeline::open(&cfg.state_dir).unwrap()),
+            approvals: crate::approval::Approvals::open(&cfg.state_dir),
+            folders: crate::allowlist::Store::open(&cfg.state_dir),
+            caches: crate::allowlist::CacheIndex::open(&cfg.state_dir),
+            remote_control: crate::remote_control::RemoteControl::new(d.path().join("rc"), vec![]),
+            screen: Default::default(),
+            d1_marks: Default::default(),
+            cfg,
+        };
+        st.screen.insert(Session {
+            uid: 1000,
+            agent: "Orla".into(),
+            scope: Scope::Screen { output: "winit".into() },
+            scope_title: "tela".into(),
+            until: Instant::now() + Duration::from_secs(60),
+            minutes: 1,
+            max_actions: 10,
+            actions: 0,
+            last_action: None,
+            helper: Helper::from_child(child),
+            look: Look::default(),
+            pointer: None,
+            rect: None,
+        });
+        let peer = Peer {
+            pid: 4242,
+            uid: 1000,
+            gid: 1000,
+            exe: "/usr/bin/kalango-agente".into(),
+            cgroup: String::new(),
+            home: d.path().into(),
+            passwd_home: d.path().into(),
+            user: "t".into(),
+            has_tty: false,
+        };
+        let rule = CallerRule { name: "t".into(), uid: None, exe_prefix: None, cgroup_prefix: None, max_level: Level::Total, allowed_paths: vec![] };
+        let ctx = Ctx { cfg: &st.cfg, peer: &peer, rule: &rule, timeline: &st.timeline, lan: None, state: Some(&st), startup_ok: vec![] };
+        let r = tool(&ctx, &args);
+        let _ = compositor.kill();
+        let _ = compositor.wait();
+        if opens {
+            assert!(r.is_err(), "the keys after the Mind opened are refused");
+        }
+        std::fs::read_to_string(&log).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+
+    /// `tela.digitar` and `tela.teclas` themselves (not only `send_guarded`): when the first key opens Kalango Mind, no
+    /// key after it reaches the Mind; with the keyboard staying where it was, every key goes.
+    #[test]
+    fn the_typing_tools_stop_when_the_mind_opens_midway() {
+        let typed = keys_through_the_tool(digitar, json!({"texto": "abcdef"}), true);
+        assert_eq!(typed, ["EDIT a"], "tela.digitar");
+        let pressed = keys_through_the_tool(teclas, json!({"teclas": "ctrl+k", "vezes": 5}), true);
+        assert_eq!(pressed, ["EDIT ctrl+k"], "tela.teclas");
+        // (controls: nothing opens, every key goes, one by one)
+        let typed = keys_through_the_tool(digitar, json!({"texto": "abc"}), false);
+        assert_eq!(typed, ["EDIT a", "EDIT b", "EDIT c"]);
+        let pressed = keys_through_the_tool(teclas, json!({"teclas": "ctrl+k", "vezes": 3}), false);
+        assert_eq!(pressed, ["EDIT ctrl+k"; 3]);
+    }
 }

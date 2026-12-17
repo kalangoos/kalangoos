@@ -353,6 +353,14 @@ pub(crate) fn kept_messages<'a>(messages: impl IntoIterator<Item = &'a Value>) -
     }).collect()
 }
 
+/// A request's system prompt: the engine's, the note of what is turned off, the old memory and the Mind's part
+/// (`mind::block`). The trace is told which part is the Mind's: Kalango Train keeps only the ids of what the Mind
+/// showed, never its text, which she may forget.
+pub(crate) fn prompt_with_mind(base: &str, off: &str, remembered: &str, from_mind: &str, mind_ids: Vec<String>, trace: &crate::traces::Turn) -> String {
+    trace.set_mind_part(from_mind, mind_ids);
+    format!("{base}{off}{remembered}{from_mind}")
+}
+
 /// Keeps a conversation: the notes it read in Kalango Mind first, then its messages and context. A conversation is never
 /// kept without its notes: picked up, it would not know them as a note's, and a value of theirs would pass for anything
 /// else it read. When they cannot be written, what was kept before stays as it was. Beside the messages goes the
@@ -1339,9 +1347,8 @@ impl Agent {
             items.extend(confirmed.into_iter().filter(|c| !old.iter().any(|o| defesa::fold(o) == defesa::fold(c))));
             on_event(Event::Memory { items });
         }
-        self.messages[0]["content"] = json!(format!("{}{}{}{}", self.base_prompt, turned_off_note(&self.tools), remembered, from_mind));
-        // (Kalango Train keeps only the ids of what the Mind showed: never its text, which she may forget)
-        self.trace.set_mind_part(&from_mind, self.mind_read.ids.iter().cloned().collect());
+        let ids = self.mind_read.ids.iter().cloned().collect();
+        self.messages[0]["content"] = json!(prompt_with_mind(&self.base_prompt, &turned_off_note(&self.tools), &remembered, &from_mind, ids, &self.trace));
         // the old memory in the prompt was written by older engines, from what they read: outside content, never her
         // word (as its proposals to the Mind go marked)
         remember_old_memory(&remembered, &old, &mut self.external, &mut self.external_web, &mut self.read_outside);
