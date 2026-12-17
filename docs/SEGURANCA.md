@@ -364,7 +364,9 @@ No motor (`kalango-agente`):
 - Uma conversa guardada não tem texto do Kalango Mind: a resposta das ferramentas do Mind (`conhecimento.buscar`,
   `conhecimento.ver`) fica guardada como lida, sem o texto, o que ela leu fica em `notas-lidas.json` só pelos ids
   (`unit:…`, `asr-…`), e o registro da conversa no shell (`eventos.jsonl`) guarda essas respostas e a memória lida antes
-  de responder sem o texto. O que a pessoa esquece no Mind não fica copiado ao lado das conversas. Retomada, a conversa
+  de responder sem o texto. O que a pessoa esquece no Mind não fica copiado ao lado das conversas: o esquecer do Mind
+  tira os ids do que ela esqueceu de cada `notas-lidas.json` (um id de pessoa é um hash do nome), troca o arquivo
+  inteiro sem seguir link e conta cada um como leitura que não dá para ler de novo. Retomada, a conversa
   lê de novo pelos ids, como o agente pode ver hoje; o que não dá para ler de novo (esquecido, escondido agora, o Mind
   fora do ar, uma leitura sem id) fica desconhecido, e então todo valor que não é palavra dela conta como de uma nota
   (uma mudança para, uma leitura é recusada). O que o próprio agente respondeu citando uma nota fica, como toda
@@ -373,8 +375,11 @@ No motor (`kalango-agente`):
 - A janela do Kalango Mind (`os.kalango.Mind`, ou com o título "Kalango Mind") é protegida como a Central de agentes:
   um agente com a tela nunca digita nela nem clica nela, nem quando a pessoa liberou essa janela para a sessão (o Mind
   lê sozinho o código de uso único quando ela aperta Confirmar ou Aprovar, e as permissões dele dizem o que cada agente
-  lê).
-- O motor grava os próprios arquivos (a conversa, a prova dela, as notas lidas no Mind e a marca da migração) num
+  lê). Nenhuma das sete ações de tela (`controlar`, `clicar`, `digitar`, `teclas`, `rolar`, `arrastar`, `mover`) chega
+  a ela, e o `tela.ver` (e a imagem depois de cada ação) recusa qualquer região com um pedaço dela; a lista de janelas
+  não a mostra.
+- O motor grava os próprios arquivos (a conversa, a prova dela, as notas lidas no Mind, a marca da migração, a
+  memória antiga e o pid e o último uso de cada servidor de modelo) num
   arquivo temporário de nome aleatório, só criado (`O_CREAT|O_EXCL|O_NOFOLLOW`, 0600), e depois troca pelo nome certo
   (`motor::write_atomic`). Antes o temporário tinha nome previsível (`memoria-migrada.tmp`, numa pasta em que os
   agentes escrevem): um link plantado nele fazia o motor gravar através do link, fora das pastas protegidas, e a troca
