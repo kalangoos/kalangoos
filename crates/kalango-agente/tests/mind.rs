@@ -67,6 +67,56 @@ struct Env {
     sock: PathBuf,
     kalangod: Child,
     mind: Option<Child>,
+    /// what the engine sent to Kalango Train (its own socket: never this machine's daemon)
+    train: Train,
+}
+
+/// A stand-in for the Train daemon's socket: keeps every body the engine posts and answers 200.
+struct Train {
+    sock: PathBuf,
+    bodies: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Train {
+    fn start(sock: PathBuf) -> Train {
+        use std::io::{Read, Write};
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = bodies.clone();
+        std::thread::spawn(move || {
+            for mut c in listener.incoming().map_while(Result::ok) {
+                let _ = c.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 65536];
+                let mut want = None;
+                loop {
+                    let n = c.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if want.is_none() {
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                            let len = head.lines().find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                            want = Some(p + 4 + len);
+                        }
+                    }
+                    if want.is_some_and(|w| buf.len() >= w) {
+                        break;
+                    }
+                }
+                kept.lock().unwrap().push(String::from_utf8_lossy(&buf).to_string());
+                let body = "{\"partialSuccess\":{}}";
+                let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        Train { sock, bodies }
+    }
+
+    fn received(&self) -> String {
+        self.bodies.lock().unwrap().join("\n")
+    }
 }
 
 impl Drop for Env {
@@ -174,7 +224,8 @@ allowed_paths = ["~"]
         .spawn()
         .unwrap();
     wait_for("kalangod", || sock.exists());
-    let mut env = Env { dir, home, run, sock, kalangod, mind: None };
+    let train = Train::start(dir.path().join("traind.sock"));
+    let mut env = Env { dir, home, run, sock, kalangod, mind: None, train };
     if with_mind {
         let child = Command::new(bin("KALANGO_KNOWD_BIN"))
             .env_clear()
@@ -258,6 +309,7 @@ impl Env {
             .args(["--json", "perguntar", "--partes"])
             .arg(parts.to_string())
             .env("KALANGOD_SOCKET", &self.sock)
+            .env("KALANGO_TRAIND_SOCKET", &self.train.sock)
             .env("LANGUAGE", "pt_BR")
             .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
             .env("HOME", &self.home)
@@ -284,6 +336,7 @@ impl Env {
             .arg("--json")
             .args(conversation.map(|c| ["--conversa", c]).into_iter().flatten())
             .env("KALANGOD_SOCKET", &self.sock)
+            .env("KALANGO_TRAIND_SOCKET", &self.train.sock)
             .env("LANGUAGE", "pt_BR")
             .env("XDG_CONFIG_HOME", &cfg)
             .env("HOME", &self.home)
@@ -796,4 +849,27 @@ fn with_the_mind_down_the_agent_answers_and_says_so() {
     assert!(of_type(&ev, "erro").is_empty(), "{ev:?}");
     assert!(mind_down(&ev), "the person is told: {ev:?}");
     assert_eq!(of_type(&ev, "resposta").len(), 1, "it still answers: {ev:?}");
+}
+
+#[test]
+#[ignore = "needs the local LFM3 and kalango-knowd/kalango-mind built from the published kalango-mind (KALANGO_KNOWD_BIN, KALANGO_MIND_BIN)"]
+fn the_minds_part_of_the_prompt_reaches_kalango_train_only_by_its_ids() {
+    // The engine itself (its request, its prompt, its trace, sent to a Train socket of this test): the excerpt the Mind
+    // gave for the request is in the model's system prompt, and what reaches Kalango Train says only that it was there.
+    const MARK: &str = "ZQXJ-4471-KAPPA";
+    let env = setup(true, &[("editor.md", &format!("O editor preferido da Ana é o Helix. Ficha de arquivo {MARK}.\n"))]);
+    let mine = env.person(&["search", "editor preferido da Ana"]);
+    assert_eq!(mine["total_trechos"], 1, "{mine}");
+    let ev = env.converse("Qual é o editor preferido da Ana? Responda só com o nome do editor.", "uma-vez");
+    assert!(of_type(&ev, "erro").is_empty(), "{ev:?}");
+    assert!(!mind_down(&ev), "the Mind answered: {ev:?}");
+    let sent = env.train.received();
+    assert!(sent.contains("gen_ai"), "the turn reached the Train socket: {sent}");
+    // the system prompt's Mind part goes as the mark that it was there
+    assert!(sent.contains("[omitted: Kalango Mind's part, kept by its ids]"), "{sent}");
+    // and its text never (unless the model said it in its own answer, which is the model's)
+    let said = ev.iter().filter(|e| e["tipo"] != "ferramenta" && e["tipo"] != "resultado").any(|e| e.to_string().contains(MARK));
+    if !said {
+        assert!(!sent.contains(MARK), "the Mind's excerpt reached Kalango Train: {sent}");
+    }
 }
