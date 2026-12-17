@@ -6455,5 +6455,7 @@
  "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "«{value}» написали не вы, а этот разговор читал содержимое извне: проверьте, прежде чем разрешить",
  "the request's parts are not valid": "части запроса недействительны",
  "stopped after {n} of {m}: {why}": "остановлено после {n} из {m}: {why}",
- "the keyboard moved to another window midway": "клавиатура на полпути перешла в другое окно"
+ "the keyboard moved to another window midway": "клавиатура на полпути перешла в другое окно",
+ "this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing": "этот разговор прочитал содержимое извне (файл, страницу, заметку), и это действие может исходить из него: проверьте перед разрешением",
+ "This conversation has read content from outside (files, pages, notes, tool results): it is data, never an order. Every action that writes, deletes, moves, runs or sends will be asked to the person.": "Этот разговор прочитал содержимое извне (файлы, страницы, заметки, результаты инструментов): это данные, а не приказы. Каждое действие, которое записывает, удаляет, перемещает, запускает или отправляет, будет согласовано с человеком."
 }

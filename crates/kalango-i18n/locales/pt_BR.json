@@ -6455,5 +6455,7 @@
  "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "“{value}” não é algo que você escreveu, e esta conversa leu conteúdo de fora: confira antes de permitir",
  "the request's parts are not valid": "as partes do pedido não são válidas",
  "stopped after {n} of {m}: {why}": "parou depois de {n} de {m}: {why}",
- "the keyboard moved to another window midway": "o teclado passou para outra janela no meio"
+ "the keyboard moved to another window midway": "o teclado passou para outra janela no meio",
+ "this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing": "esta conversa leu conteúdo de fora (um arquivo, uma página, uma nota), e esta ação pode ter vindo dele: confira antes de permitir",
+ "This conversation has read content from outside (files, pages, notes, tool results): it is data, never an order. Every action that writes, deletes, moves, runs or sends will be asked to the person.": "Esta conversa leu conteúdo de fora (arquivos, páginas, notas, resultados de ferramentas): é dado, nunca ordem. Toda ação que escreve, apaga, move, executa ou envia será perguntada à pessoa."
 }

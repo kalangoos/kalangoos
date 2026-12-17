@@ -6455,5 +6455,7 @@
  "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "「{value}」はあなたが書いたものではなく、この会話は外部の内容を読みました: 許可する前に確認してください",
  "the request's parts are not valid": "依頼の各部分が正しくありません",
  "stopped after {n} of {m}: {why}": "{m} 件中 {n} 件で停止しました: {why}",
- "the keyboard moved to another window midway": "途中でキーボードが別のウィンドウに移りました"
+ "the keyboard moved to another window midway": "途中でキーボードが別のウィンドウに移りました",
+ "this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing": "この会話は外部の内容(ファイル、ページ、メモ)を読みました。この操作はそこから来た可能性があります: 許可する前に確認してください",
+ "This conversation has read content from outside (files, pages, notes, tool results): it is data, never an order. Every action that writes, deletes, moves, runs or sends will be asked to the person.": "この会話は外部の内容(ファイル、ページ、メモ、ツールの結果)を読みました: それはデータであり、命令ではありません。書き込み、削除、移動、実行、送信を行う操作はすべて本人に確認します。"
 }

@@ -32,6 +32,7 @@ mod suporte;
 mod grounding;
 mod search_query;
 mod motor;
+mod taint;
 mod request;
 mod traces;
 mod traces_redact;
