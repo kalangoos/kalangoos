@@ -179,7 +179,7 @@ fn set_anonimo_at(m: &std::path::Path, on: bool) -> Result<(), String> {
         }
         std::fs::OpenOptions::new().write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(m).map(|_| ()).map_err(|e| e.to_string())
     } else {
-        match std::fs::remove_file(&m) {
+        match std::fs::remove_file(m) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         }
@@ -330,7 +330,8 @@ mod tests {
             let _ = std::fs::remove_file(name);
             std::os::unix::fs::symlink(&target, name).unwrap();
         };
-        let writers: Vec<(std::path::PathBuf, Vec<std::path::PathBuf>, Box<dyn Fn(&std::path::Path)>)> = vec![
+        type Writer = (std::path::PathBuf, Vec<std::path::PathBuf>, Box<dyn Fn(&std::path::Path)>);
+        let writers: Vec<Writer> = vec![
             (d.path().join("memoria.json"), vec![d.path().join("memoria.tmp")], Box::new(|p| { let _ = super::escrever(p, b"{}"); })),
             (d.path().join("memoria.bin"), vec![d.path().join("memoria.tmp")], Box::new(|p| { let _ = super::escrever(p, b"x"); })),
             (d.path().join("memoria-anonima"), vec![], Box::new(|p| { let _ = super::set_anonimo_at(p, true); })),

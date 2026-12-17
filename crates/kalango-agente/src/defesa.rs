@@ -461,6 +461,7 @@ pub(crate) fn tainted_argument_in(args: &serde_json::Value, person_text: &str, r
 /// [`tainted_argument`] for a read: only a piece that names a place or carries data (a path, `~`, an address, an
 /// id, a number) counts, not an ordinary word ("receita" from a note may shape a search on this computer; a folder a
 /// note names may not be opened because the note named it).
+#[cfg(test)]
 pub fn tainted_place(args: &serde_json::Value, person_text: &str, external: &[String]) -> Option<String> {
     if external.is_empty() {
         return None;
