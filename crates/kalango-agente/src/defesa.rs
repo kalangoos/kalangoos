@@ -244,11 +244,22 @@ fn decoded_forms(text: &str) -> Vec<String> {
     out
 }
 
-/// A character that shows nothing: it can hide inside a value the model then writes without it.
+/// A character that shows nothing: it can hide inside a value the model then writes without it. Every
+/// default-ignorable code point (Unicode's `Default_Ignorable_Code_Point`, whole: zero-width ones, bidi controls, the
+/// soft hyphen, the combining grapheme joiner, Hangul fillers, Khmer and Mongolian ones, every variation selector, the
+/// BOM, shorthand format controls, musical beams, tags and the code points kept for more of them) and the format
+/// characters that show nothing by themselves (interlinear annotation, Egyptian hieroglyph format controls): the same
+/// set as Kalango Mind's (`know_core::defense::invisible`).
 fn invisible(c: char) -> bool {
-    matches!(c, '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180e}'
-        | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}'
-        | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e007f}')
+    matches!(c as u32,
+        0x00AD | 0x034F | 0x061C | 0x115F..=0x1160 | 0x17B4..=0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F
+        | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFFB
+        | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
+}
+
+/// [`invisible`], for the rest of the engine.
+pub(crate) fn invisible_char(c: char) -> bool {
+    invisible(c)
 }
 
 /// `text` with HTML's character references decoded: numeric (`&#46;`, `&#x2E;`) and the named ones a path or command
@@ -684,7 +695,7 @@ fn is_secret_like(c: &str) -> bool {
 }
 
 fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{00AD}' | '\u{180E}')
+    invisible(c)
 }
 
 /// &#53; &#x35; &amp; … back to text.
@@ -1008,6 +1019,26 @@ pub fn above_user_level(level: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every default-ignorable code point (`DerivedCoreProperties.txt`, Unicode 16) and the format characters that show
+    /// nothing are invisible to the engine, as to Kalango Mind; letters, blanks and marks that show are not.
+    #[test]
+    fn every_default_ignorable_is_invisible() {
+        const UNSEEN: &[(u32, u32)] = &[
+            (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+            (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+            (0xFFA0, 0xFFA0), (0xFFF0, 0xFFFB), (0x13430, 0x1343F), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+        ];
+        for &(a, z) in UNSEEN {
+            for u in a..=z {
+                let c = char::from_u32(u).unwrap();
+                assert!(invisible(c) && is_invisible(c), "U+{u:04X}");
+            }
+        }
+        for c in ['a', 'é', ' ', '\u{3000}', '\u{0301}', 'Ј', '😀', '\u{FFFC}', '\u{E1000}'] {
+            assert!(!invisible(c), "U+{:04X}", c as u32);
+        }
+    }
 
     #[test]
     fn once_anything_was_read_only_her_own_words_are_hers() {

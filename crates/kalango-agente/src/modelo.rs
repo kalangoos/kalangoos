@@ -579,7 +579,7 @@ impl Model {
         let mut child = start_server(&bin, &model, projector.as_deref(), &sock, ctx, log_name, decision)?;
         // The pid file is written before waiting, for every kind: a run that gives up waiting leaves a server that
         // the next run finds (and waits for) and that the idle sweep can end — it used to be an orphan nobody reaped.
-        let _ = std::fs::write(sock.with_extension("pid"), child.id().to_string());
+        let _ = crate::motor::write_atomic(&sock.with_extension("pid"), child.id().to_string().as_bytes());
         // (a mark left by a server of an earlier run would make this new one look idle: the next engine run
         // ended it 0.8 s into its first task — 19/11/2026)
         usado(&sock);
@@ -881,8 +881,13 @@ const OCIOSO: Duration = Duration::from_secs(10 * 60);
 
 /// Marks a server as just used (next to its socket).
 fn usado(sock: &Path) {
-    let marca = sock.with_extension("usado");
-    let _ = std::fs::write(marca, b"");
+    touch_used(sock)
+}
+
+/// [`usado`]: the mark next to `sock`.
+pub(crate) fn touch_used(sock: &Path) {
+    // (never through a link planted at its name: `crate::motor::write_atomic`)
+    let _ = crate::motor::write_atomic(&sock.with_extension("usado"), b"");
 }
 
 /// A server last used (or started) longer than `limit` ago.

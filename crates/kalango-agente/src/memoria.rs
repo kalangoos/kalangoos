@@ -168,12 +168,16 @@ pub fn anonimo() -> bool {
 }
 
 pub fn set_anonimo(on: bool) -> Result<(), String> {
-    let m = anonimo_marca();
+    set_anonimo_at(&anonimo_marca(), on)
+}
+
+/// The anonymous mark at `m`: made empty, never through a link planted at its name (`O_NOFOLLOW`, nothing truncated).
+fn set_anonimo_at(m: &std::path::Path, on: bool) -> Result<(), String> {
     if on {
         if let Some(d) = m.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&m, b"").map_err(|e| e.to_string())
+        std::fs::OpenOptions::new().write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(m).map(|_| ()).map_err(|e| e.to_string())
     } else {
         match std::fs::remove_file(&m) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
@@ -276,12 +280,10 @@ pub fn carregar() -> Result<Memoria, String> {
     }
 }
 
+/// Writes the memory whole, through a temporary file of random name only ever created (`crate::motor::write_atomic`):
+/// `memoria.tmp`, the name it had, was predictable, and a link planted there was written through and renamed into place.
 fn escrever(p: &std::path::Path, dados: &[u8]) -> Result<(), String> {
-    let tmp = p.with_extension("tmp");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
-    f.write_all(dados).map_err(|e| e.to_string())?;
-    f.sync_all().map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, p).map_err(|e| e.to_string())
+    crate::motor::write_atomic(p, dados).map_err(|e| e.to_string())
 }
 
 pub fn salvar(m: &Memoria) -> Result<(), String> {
@@ -317,6 +319,39 @@ pub fn espaco_atual() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Every file the engine keeps of its own (the old memory, open or encrypted, the anonymous mark, a model server's
+    /// pid and last use) is written without following a link planted at its name or at any temporary name it had:
+    /// the link's target is never written, and what is left at the name is a file.
+    #[test]
+    fn the_engines_own_files_never_write_through_a_planted_link() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("alvo");
+        let plant = |name: &std::path::Path| {
+            let _ = std::fs::remove_file(name);
+            std::os::unix::fs::symlink(&target, name).unwrap();
+        };
+        let writers: Vec<(std::path::PathBuf, Vec<std::path::PathBuf>, Box<dyn Fn(&std::path::Path)>)> = vec![
+            (d.path().join("memoria.json"), vec![d.path().join("memoria.tmp")], Box::new(|p| { let _ = super::escrever(p, b"{}"); })),
+            (d.path().join("memoria.bin"), vec![d.path().join("memoria.tmp")], Box::new(|p| { let _ = super::escrever(p, b"x"); })),
+            (d.path().join("memoria-anonima"), vec![], Box::new(|p| { let _ = super::set_anonimo_at(p, true); })),
+            (d.path().join("lfm.pid"), vec![d.path().join("lfm.pid.tmp")], Box::new(|p| { let _ = crate::motor::write_atomic(p, b"1"); })),
+            (d.path().join("lfm.usado"), vec![], Box::new(|p| crate::modelo::touch_used(&p.with_extension("sock")))),
+        ];
+        for (name, temps, write) in &writers {
+            for planted in temps.iter().chain([name]) {
+                std::fs::write(&target, "original").unwrap();
+                plant(planted);
+                write(name);
+                assert_eq!(std::fs::read_to_string(&target).unwrap(), "original", "{} through {}", name.display(), planted.display());
+                let _ = std::fs::remove_file(planted);
+            }
+            // (control: with nothing planted, it is written, as a file)
+            let _ = std::fs::remove_file(name);
+            write(name);
+            assert!(std::fs::symlink_metadata(name).unwrap().file_type().is_file(), "{}", name.display());
+        }
+    }
+
     use super::*;
 
     /// What the person said once, as the old memory kept it (the agent no longer adds any).
