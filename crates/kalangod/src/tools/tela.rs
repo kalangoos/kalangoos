@@ -130,12 +130,16 @@ fn named_window<'a>(screen: &'a Screen, arg: &str) -> Option<&'a screen::Window>
 }
 
 fn window_list(screen: &Screen) -> Vec<Value> {
-    screen.windows.iter().map(|w| json!({"id": w.id, "titulo": w.title, "app": w.app_id, "foco": w.focused})).collect()
+    screen::listed_windows(screen).map(|w| json!({"id": w.id, "titulo": w.title, "app": w.app_id, "foco": w.focused})).collect()
 }
 
 /// A picture of `region` of `output`, its elements (those of `window`), as the model sees them. Stores the look.
 fn look(h: &mut Helper, screen: &Screen, output: &str, region: Rect, window: Option<&screen::Window>, thumb: bool) -> Result<(Value, Look, Option<Vec<u8>>), String> {
     let o = screen.output(output).ok_or_else(|| tr("no screen to look at").to_string())?;
+    // (never a picture with Kalango Mind in it, nor its elements: before anything is captured)
+    if let Some(why) = screen::look_refusal(screen, output, region) {
+        return Err(trf("refused: {why}", &[("why", why)]));
+    }
     let mut req = json!({"op": "capturar", "saida": output, "max_w": IMAGE_MAX, "max_h": IMAGE_MAX});
     req["recorte"] = ImageMap { region, img_w: 0, img_h: 0 }.physical(o.scale);
     if thumb {
@@ -280,7 +284,10 @@ pub fn ensure_session(st: &State, peer: &Peer, rule: &CallerRule, name: &str, ar
             (Scope::Screen { output: o.name.clone() }, tr("the whole screen").to_string(), o.name.clone())
         }
     };
-    // never ask the person for what would be refused anyway
+    // never ask the person for what would be refused anyway: the window itself, whatever is drawn over its middle
+    if let Some(why) = target_window.as_ref().and_then(screen::protected_window) {
+        return Err(trf("refused: {why}", &[("why", why)]));
+    }
     let check = match &target_window {
         Some(w) => Target::Point { output: w.output.clone(), x: w.rect.x + w.rect.w / 2.0, y: w.rect.y + w.rect.h / 2.0 },
         None => Target::Keys,
@@ -340,7 +347,7 @@ fn to_output(l: &Look, x: f64, y: f64) -> Result<(String, f64, f64), String> {
 }
 
 /// One action in the session: the limits, the rules on the screen as it is now, the action, and what changed.
-fn act(c: &Ctx, args: &Value, summary: &dyn Fn(&Session) -> String, run: &dyn Fn(&mut Session, &Screen) -> Result<Option<Target>, String>, targets: &dyn Fn(&Session) -> Result<Vec<Target>, String>) -> Result<Out, String> {
+fn act(c: &Ctx, args: &Value, summary: &dyn Fn(&Session) -> String, run: &dyn Fn(&mut Session, &Screen) -> Result<Option<Target>, String>, targets: &dyn Fn(&Session, &Screen) -> Result<Vec<Target>, String>) -> Result<Out, String> {
     let st = state(c)?;
     let uid = c.peer.uid;
     let _ = args;
@@ -366,7 +373,7 @@ fn act(c: &Ctx, args: &Value, summary: &dyn Fn(&Session) -> String, run: &dyn Fn
             std::thread::sleep(Duration::from_millis(125));
             scr = sc::read_screen(&mut s.helper)?.1;
         }
-        for t in targets(s)? {
+        for t in targets(s, &scr)? {
             if let Some(why) = screen::refusal(&scr, &facts, Some(&s.scope), &t) {
                 return Err(trf("refused: {why}", &[("why", why)]));
             }
@@ -483,7 +490,7 @@ fn clicar(c: &Ctx, args: &Value) -> Result<Out, String> {
             }
             Ok(None)
         },
-        &|s| { let p = point_of(s, args, "elemento")?; Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }]) })
+        &|s, _| { let p = point_of(s, args, "elemento")?; Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }]) })
 }
 
 fn mover(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -491,7 +498,7 @@ fn mover(c: &Ctx, args: &Value) -> Result<Out, String> {
     act(c, args,
         &|s| trf("pointed at {what} in “{w}”", &[("what", element_label(s, &a)), ("w", s.scope_title.clone())]),
         &|s, scr| { let p = point_of(s, args, "elemento")?; move_pointer(s, scr, &p).map(|_| None) },
-        &|s| { let p = point_of(s, args, "elemento")?; Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }]) })
+        &|s, _| { let p = point_of(s, args, "elemento")?; Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }]) })
 }
 
 fn digitar(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -506,7 +513,7 @@ fn digitar(c: &Ctx, args: &Value) -> Result<Out, String> {
     act(c, args,
         &|s| trf("typed {n} characters in “{w}”", &[("n", n.to_string()), ("w", s.scope_title.clone())]),
         &|s, _| s.helper.request(json!({"op": "digitar", "texto": text})).map(|_| None),
-        &|_| Ok(vec![Target::Keys]))
+        &|_, _| Ok(vec![Target::Keys]))
 }
 
 fn teclas(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -524,7 +531,7 @@ fn teclas(c: &Ctx, args: &Value) -> Result<Out, String> {
             }
             Ok(None)
         },
-        &|_| Ok(vec![Target::Keys]))
+        &|_, _| Ok(vec![Target::Keys]))
 }
 
 /// The middle of the session's window (or screen): where scrolling goes when no point is given.
@@ -552,7 +559,12 @@ fn rolar(c: &Ctx, args: &Value) -> Result<Out, String> {
             move_pointer(s, scr, &p)?;
             s.helper.request(json!({"op": "rolar", "saida": p.0, "dx": dx, "dy": dy})).map(|_| None)
         },
-        &|s| Ok(if has_point { let p = point_of(s, args, "elemento")?; vec![Target::Point { output: p.0, x: p.1, y: p.2 }] } else { vec![] }))
+        // (with no point, the middle it scrolls at is checked as any point: Kalango Mind there, the lock screen, an
+        // approval waiting)
+        &|s, scr| {
+            let p = if has_point { point_of(s, args, "elemento")? } else { middle(s, scr).ok_or_else(|| tr("the window is no longer on screen").to_string())? };
+            Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }])
+        })
 }
 
 fn arrastar(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -571,7 +583,7 @@ fn arrastar(c: &Ctx, args: &Value) -> Result<Out, String> {
             }
             s.helper.request(json!({"op": "botao", "saida": a.0, "codigo": 0x110, "pressionado": false})).map(|_| None)
         },
-        &|s| {
+        &|s, _| {
             let a = point_of(s, args, "de")?;
             let b = point_of(s, args, "para")?;
             Ok(vec![Target::Point { output: a.0, x: a.1, y: a.2 }, Target::Point { output: b.0, x: b.1, y: b.2 }])

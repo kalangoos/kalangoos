@@ -56,8 +56,8 @@ pub fn agent_controls(active: bool) {
 fn session_from_answer(answer: Option<Result<serde_json::Value, String>>, heard: Option<u64>) -> bool {
     match answer {
         Some(Ok(v)) => v.get("ativa") != Some(&serde_json::Value::Bool(false)) || heard.is_none() || v.get("sessoes").and_then(serde_json::Value::as_u64) != heard,
-        None => true,
-        Some(Err(_)) => false,
+        // (fails closed: no answer, or an error, is never "no session")
+        None | Some(Err(_)) => true,
     }
 }
 

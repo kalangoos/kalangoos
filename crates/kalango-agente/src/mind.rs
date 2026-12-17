@@ -245,10 +245,12 @@ pub fn from_a_note(name: &str, read_only: bool, args: &Value, trusted: &str, own
         return None;
     }
     let forms = with_home_forms(args, home);
+    // (what was read, indexed once for every form: each value is looked up in time of its own length)
+    let read = defesa::read_index(notes);
     let found = if read_only {
-        forms.iter().find_map(|a| defesa::tainted_place(a, trusted, notes))
+        forms.iter().find_map(|a| defesa::tainted_place_in(a, trusted, &read))
     } else {
-        forms.iter().find_map(|a| defesa::tainted_argument(a, trusted, notes))
+        forms.iter().find_map(|a| defesa::tainted_argument_in(a, trusted, &read))
     };
     // and a place a note named, written another way (`~/x/`, `/home/ana//x`, `~/./x`) or a place inside it
     let found = found.or_else(|| place_from_a_note(args, trusted, notes, home));
@@ -267,10 +269,19 @@ pub fn names_a_notes_file(args: &Value, notes: &[String], own: &str, home: &str)
     let names = note_file_names(notes, own, home);
     let mut vals = Vec::new();
     string_values(args, &mut vals);
-    vals.into_iter().find(|v| {
-        let fv = defesa::fold(v);
-        names.iter().any(|n| defesa::has_name(&fv, n))
-    })
+    let folded: Vec<String> = vals.iter().map(|v| defesa::fold(v)).collect();
+    // (the values indexed once: a name is compared with them only when it is in one of them, so many names and long
+    // values never multiply)
+    let index = defesa::Substrings::new(&folded);
+    let mut hit = vec![false; vals.len()];
+    for n in names.iter().filter(|n| index.contains(n)) {
+        for (k, fv) in folded.iter().enumerate() {
+            if !hit[k] && defesa::has_name(fv, n) {
+                hit[k] = true;
+            }
+        }
+    }
+    vals.into_iter().zip(hit).find(|(_, h)| *h).map(|(v, _)| v)
 }
 
 /// The names of the files and folders the notes name, or are, that the person did not write herself: the last part of
@@ -280,6 +291,8 @@ pub fn names_a_notes_file(args: &Value, notes: &[String], own: &str, home: &str)
 fn note_file_names(notes: &[String], own: &str, home: &str) -> Vec<String> {
     let home = normal_place(home, "").unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
+    // (seen ones, in a set: a note of many names is read once, never each name against all the others)
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for note in notes {
         for token in note.split(|c: char| c.is_whitespace() || "\\\"'`()[]{}<>«»“”‘’,;=|&".contains(c)) {
             let token = token.trim_matches(|c: char| ":!?*".contains(c)).trim_end_matches('.');
@@ -295,14 +308,13 @@ fn note_file_names(notes: &[String], own: &str, home: &str) -> Vec<String> {
             } else {
                 continue;
             };
-            if name.is_empty() || name == "." || name == ".." || name == "~" || she_named(own, name) {
+            if name.is_empty() || name == "." || name == ".." || name == "~" || !seen.insert(name.to_string()) || she_named(own, name) {
                 continue;
             }
             let name = defesa::fold(name);
-            if out.contains(&name) {
-                continue;
+            if seen.insert(format!("\0{name}")) {
+                out.push(name);
             }
-            out.push(name);
         }
     }
     out
@@ -332,7 +344,8 @@ fn file_shaped(word: &str) -> bool {
 /// place, and every request would stop.
 fn place_from_a_note(args: &Value, trusted: &str, notes: &[String], home: &str) -> Option<String> {
     let home = normal_place(home, "").filter(|h| h != "/")?;
-    let named: Vec<String> = notes.iter().flat_map(|n| places_in(n, &home)).filter(|n| n.chars().count() >= 3 && !within(&home, n)).collect();
+    let named: std::collections::HashSet<String> =
+        notes.iter().flat_map(|n| places_in(n, &home)).filter(|n| n.chars().count() >= 3 && !within(&home, n)).collect();
     if named.is_empty() {
         return None;
     }
@@ -340,9 +353,18 @@ fn place_from_a_note(args: &Value, trusted: &str, notes: &[String], home: &str) 
     let mut vals = Vec::new();
     string_values(args, &mut vals);
     let climbs = |v: &str| v.split(|c: char| c == '/' || c.is_whitespace() || "\"'`".contains(c)).any(|s| s == "..");
+    // (the places a note named that hold `p`: `p` and each folder above it, looked up in the set, never each place a
+    // note named against each of the call's)
+    let holding = |p: &str| -> Vec<String> {
+        let mut out: Vec<String> = p.match_indices('/').map(|(i, _)| &p[..i]).filter(|a| !a.is_empty()).chain([p]).filter(|a| named.contains(*a)).map(str::to_string).collect();
+        if named.contains("/") {
+            out.push("/".into());
+        }
+        out
+    };
     vals.iter()
         .flat_map(|v| places_in(v, &home).into_iter().map(move |p| (p, climbs(v))))
-        .find(|(p, climbs)| named.iter().any(|n| within(p, n) && (*climbs || !hers.iter().any(|t| within(p, t) && within(t, n)))))
+        .find(|(p, climbs)| holding(p).iter().any(|n| *climbs || !hers.iter().any(|t| within(p, t) && within(t, n))))
         .map(|(p, _)| p)
 }
 
@@ -366,6 +388,7 @@ fn places_in(text: &str, home: &str) -> Vec<String> {
     const QUOTES: &[char] = &['"', '\'', '`', '“', '”', '‘', '’', '«', '»'];
     let quoted = text.split(QUOTES).skip(1).step_by(2);
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for piece in std::iter::once(text).chain(text.split_whitespace()).chain(quoted) {
         let piece = piece.trim().trim_matches(|c: char| "\"'`()[]{}<>«»“”‘’,;:!?".contains(c)).trim_end_matches('.');
         if piece.contains("://") || !(piece.contains('/') || piece == "~") || piece.contains(['\n', '\r']) {
@@ -376,7 +399,7 @@ fn places_in(text: &str, home: &str) -> Vec<String> {
             continue;
         }
         if let Some(p) = normal_place(piece, home) {
-            if !out.contains(&p) {
+            if seen.insert(p.clone()) {
                 out.push(p);
             }
         }
@@ -714,6 +737,34 @@ mod tests {
         });
         assert!(start.elapsed() < Duration::from_millis(600), "{:?}", start.elapsed());
         assert!(!mark.done.is_empty() && mark.done.len() < 5 && !over, "{mark:?}");
+    }
+
+    /// Checking a call against what the conversation read takes time linear in both: a long note (many words, names
+    /// of files, places) and a call with many values. Each value compared with each note folded again, each name with
+    /// all the others and each place with every place a note named made it quadratic (minutes for this one).
+    #[test]
+    fn checking_a_call_against_long_notes_takes_linear_time() {
+        let home = "/home/ana";
+        let notes_of = |n: usize| vec![(0..n).map(|i| format!("arquivo{i}.md ~/pasta{i}/sub https://example.com/p{i}/doc{i}.pdf")).collect::<Vec<_>>().join(" ")];
+        let took = |n: usize| {
+            let notes = notes_of(n);
+            let words = (0..n).map(|i| format!("palavra{i}x")).collect::<Vec<_>>().join(" ");
+            let paths: Vec<Value> = (0..n / 4).map(|i| json!(format!("~/outra{i}/x"))).collect();
+            let args = json!({"conteudo": words, "caminhos": paths});
+            let t = std::time::Instant::now();
+            for read_only in [false, true] {
+                assert!(from_a_note("arquivos.escrever", read_only, &args, "", "", &notes, home).is_none());
+            }
+            t.elapsed()
+        };
+        // (four times the input: about four times the time when linear, sixteen when quadratic)
+        let (small, big) = (took(2_500), took(10_000));
+        assert!(big < small * 8 && big < Duration::from_secs(30), "{small:?} then {big:?}");
+        let notes = notes_of(20_000);
+        // (control: what a note said is still found, each way)
+        for args in [json!({"conteudo": format!("{} arquivo19999.md", "x ".repeat(1000))}), json!({"caminho": "~/pasta123/sub/a.txt"}), json!({"c": "palavra doc777.pdf"})] {
+            assert!(from_a_note("arquivos.escrever", false, &args, "", "", &notes, home).is_some(), "{args}");
+        }
     }
 
     #[test]

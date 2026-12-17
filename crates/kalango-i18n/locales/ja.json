@@ -4899,6 +4899,7 @@
  "the agents center (permissions, memory, timeline) is never an agent's to change": "エージェントセンター（権限、メモリー、タイムライン）はエージェントが変更するものではありません",
  "Kalango Mind": "Kalango Mind",
  "Kalango Mind (what the agents know and may read) is never an agent's to change": "Kalango Mind（エージェントが知っていること・読めるもの）はエージェントが変更するものではありません",
+ "Kalango Mind is on that part of the screen: an agent never looks at it (it reaches it only through the conhecimento tools)": "Kalango Mind が画面のその部分にあります: エージェントは決してそれを見ません(conhecimento ツールでのみ扱います)",
  "the agents did 1 thing": "エージェントが1件の作業をしました",
  "the agents did nothing meanwhile": "その間、エージェントは何もしませんでした",
  "the agents did {n} things": "エージェントが{n}件の作業をしました",

@@ -4899,6 +4899,7 @@
  "the agents center (permissions, memory, timeline) is never an agent's to change": "智能体中心（权限、记忆、时间线）绝不能由智能体修改",
  "Kalango Mind": "Kalango Mind",
  "Kalango Mind (what the agents know and may read) is never an agent's to change": "Kalango Mind（智能体知道和可以读取的内容）绝不能由智能体修改",
+ "Kalango Mind is on that part of the screen: an agent never looks at it (it reaches it only through the conhecimento tools)": "Kalango Mind 位于屏幕的这一部分:智能体从不查看它(只能通过 conhecimento 工具访问)",
  "the agents did 1 thing": "智能体完成了1件事",
  "the agents did nothing meanwhile": "在此期间智能体什么也没做",
  "the agents did {n} things": "智能体完成了{n}件事",

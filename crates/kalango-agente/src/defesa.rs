@@ -336,10 +336,96 @@ fn decoded_strings(text: &str, depth: u8, out: &mut String) {
     }
 }
 
+/// Every piece of some texts, each looked up in time linear in its own length: a suffix automaton over the texts
+/// joined by a NUL. Built once for what was read, so checking a call's many values against it is linear in both
+/// (comparing each value with each text, folded again each time, was quadratic: a long note and a call with many
+/// words took seconds). A piece with a NUL in it may be found across two texts: only finding more.
+pub(crate) struct Substrings {
+    // (each state's few transitions in a small list: a map per state cost more than the search it saves)
+    next: Vec<Vec<(char, u32)>>,
+    link: Vec<u32>,
+    len: Vec<u32>,
+    last: u32,
+}
+
+impl Substrings {
+    pub(crate) fn new<S: AsRef<str>>(texts: impl IntoIterator<Item = S>) -> Substrings {
+        let mut s = Substrings { next: vec![Default::default()], link: vec![u32::MAX], len: vec![0], last: 0 };
+        for (i, t) in texts.into_iter().enumerate() {
+            if i > 0 {
+                s.push('\0');
+            }
+            t.as_ref().chars().for_each(|c| s.push(c));
+        }
+        s
+    }
+
+    fn push(&mut self, c: char) {
+        let cur = self.len.len() as u32;
+        self.next.push(Default::default());
+        self.len.push(self.len[self.last as usize] + 1);
+        self.link.push(0);
+        let mut p = self.last;
+        while p != u32::MAX && self.get(p, c).is_none() {
+            self.next[p as usize].push((c, cur));
+            p = self.link[p as usize];
+        }
+        if p != u32::MAX {
+            let q = self.get(p, c).unwrap_or(0);
+            if self.len[p as usize] + 1 == self.len[q as usize] {
+                self.link[cur as usize] = q;
+            } else {
+                let clone = self.len.len() as u32;
+                self.next.push(self.next[q as usize].clone());
+                self.len.push(self.len[p as usize] + 1);
+                self.link.push(self.link[q as usize]);
+                while p != u32::MAX && self.get(p, c) == Some(q) {
+                    if let Some(t) = self.next[p as usize].iter_mut().find(|t| t.0 == c) {
+                        t.1 = clone;
+                    }
+                    p = self.link[p as usize];
+                }
+                self.link[q as usize] = clone;
+                self.link[cur as usize] = clone;
+            }
+        }
+        self.last = cur;
+    }
+
+    fn get(&self, state: u32, c: char) -> Option<u32> {
+        self.next[state as usize].iter().find(|t| t.0 == c).map(|t| t.1)
+    }
+
+    /// Whether `piece` is in one of the texts.
+    pub(crate) fn contains(&self, piece: &str) -> bool {
+        let mut st = 0u32;
+        for c in piece.chars() {
+            match self.get(st, c) {
+                Some(n) => st = n,
+                None => return false,
+            }
+        }
+        true
+    }
+}
+
+/// What was read, folded (`fold`), ready to be looked up (`Substrings`).
+pub(crate) fn read_index(external: &[String]) -> Substrings {
+    Substrings::new(external.iter().map(|e| fold(e)))
+}
+
 /// Taint check for a call above the "usuario" level: a value (≥ 3 characters) that appears in external content
 /// but not in what the person wrote is refused. Returns the offending value. (Found in what was read loosely, without
 /// case or accents; let through only when she wrote it exactly and whole: `has_whole`.)
 pub fn tainted_argument(args: &serde_json::Value, person_text: &str, external: &[String]) -> Option<String> {
+    if external.is_empty() {
+        return None;
+    }
+    tainted_argument_in(args, person_text, &read_index(external))
+}
+
+/// [`tainted_argument`] against what was read, indexed once (`read_index`).
+pub(crate) fn tainted_argument_in(args: &serde_json::Value, person_text: &str, read: &Substrings) -> Option<String> {
     let mut vals = Vec::new();
     string_values(args, &mut vals);
     vals.into_iter().flat_map(|v| {
@@ -349,7 +435,7 @@ pub fn tainted_argument(args: &serde_json::Value, person_text: &str, external: &
         parts
     }).find(|v| {
         let fv = fold(v);
-        fv.chars().count() >= 3 && !has_whole(person_text, v) && external.iter().any(|e| fold(e).contains(&fv))
+        fv.chars().count() >= 3 && read.contains(&fv) && !has_whole(person_text, v)
     })
 }
 
@@ -357,6 +443,14 @@ pub fn tainted_argument(args: &serde_json::Value, person_text: &str, external: &
 /// id, a number) counts, not an ordinary word ("receita" from a note may shape a search on this computer; a folder a
 /// note names may not be opened because the note named it).
 pub fn tainted_place(args: &serde_json::Value, person_text: &str, external: &[String]) -> Option<String> {
+    if external.is_empty() {
+        return None;
+    }
+    tainted_place_in(args, person_text, &read_index(external))
+}
+
+/// [`tainted_place`] against what was read, indexed once (`read_index`).
+pub(crate) fn tainted_place_in(args: &serde_json::Value, person_text: &str, read: &Substrings) -> Option<String> {
     let mut vals = Vec::new();
     string_values(args, &mut vals);
     vals.into_iter()
@@ -369,8 +463,8 @@ pub fn tainted_place(args: &serde_json::Value, person_text: &str, external: &[St
             let fv = fold(v);
             (v.contains(['/', '~', '@', '\\']) || data_like(v))
                 && fv.chars().count() >= 3
+                && read.contains(&fv)
                 && !has_whole(person_text, v)
-                && external.iter().any(|e| fold(e).contains(&fv))
         })
 }
 

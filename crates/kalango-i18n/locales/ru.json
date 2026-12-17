@@ -4899,6 +4899,7 @@
  "the agents center (permissions, memory, timeline) is never an agent's to change": "центр агентов (разрешения, память, хронология) агент никогда не меняет",
  "Kalango Mind": "Kalango Mind",
  "Kalango Mind (what the agents know and may read) is never an agent's to change": "Kalango Mind (что агенты знают и могут читать) агент никогда не меняет",
+ "Kalango Mind is on that part of the screen: an agent never looks at it (it reaches it only through the conhecimento tools)": "Kalango Mind находится в этой части экрана: агент никогда на него не смотрит (обращается к нему только через инструменты conhecimento)",
  "the agents did 1 thing": "агенты сделали 1 действие",
  "the agents did nothing meanwhile": "агенты за это время ничего не сделали",
  "the agents did {n} things": "агенты выполнили действий: {n}",

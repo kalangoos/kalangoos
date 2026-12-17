@@ -4899,6 +4899,7 @@
  "the agents center (permissions, memory, timeline) is never an agent's to change": "die Agenten-Zentrale (Berechtigungen, Gedächtnis, Zeitleiste) darf ein Agent nie ändern",
  "Kalango Mind": "Kalango Mind",
  "Kalango Mind (what the agents know and may read) is never an agent's to change": "Kalango Mind (was die Agenten wissen und lesen dürfen) darf ein Agent nie ändern",
+ "Kalango Mind is on that part of the screen: an agent never looks at it (it reaches it only through the conhecimento tools)": "Kalango Mind ist in diesem Teil des Bildschirms: Ein Agent sieht ihn nie an (er erreicht ihn nur über die conhecimento-Werkzeuge)",
  "the agents did 1 thing": "die Agenten haben 1 Sache erledigt",
  "the agents did nothing meanwhile": "die Agenten haben in der Zwischenzeit nichts getan",
  "the agents did {n} things": "die Agenten haben {n} Dinge erledigt",
