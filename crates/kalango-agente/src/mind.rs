@@ -295,8 +295,9 @@ fn note_file_names(notes: &[String], own: &str, home: &str) -> Vec<String> {
     // written and as folded apart, so neither ever stands for the other)
     let (mut seen_raw, mut seen_folded) = (std::collections::HashSet::new(), std::collections::HashSet::new());
     for note in notes {
-        // (control and invisible characters show nothing: a name is read without them, `\0nota.md` is `nota.md`)
-        let note: String = note.chars().filter(|c| !c.is_control() && !defesa::invisible_char(*c)).collect();
+        // (a control character is a break between names, `a.md\nb.md` two of them, never a join; an invisible one
+        // shows nothing and is read without it, `no\u{200B}ta.md` is `nota.md`)
+        let note: String = note.chars().filter(|c| !defesa::invisible_char(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
         for token in note.split(|c: char| c.is_whitespace() || "\\\"'`()[]{}<>«»“”‘’,;=|&".contains(c)) {
             let token = token.trim_matches(|c: char| ":!?*".contains(c)).trim_end_matches('.');
             let name = if let Some((_, rest)) = token.split_once("://") {
@@ -742,18 +743,39 @@ mod tests {
         assert!(!mark.done.is_empty() && mark.done.len() < 5 && !over, "{mark:?}");
     }
 
-    /// A file name a note gives with a control or invisible character in it (`\0nota.md`, `no\u{200B}ta.md`), or
-    /// before the same name written another way, is still the name: no form of it hides another.
+    /// A file name a note gives with a control character before it (`\0nota.md`) or an invisible one in it
+    /// (`no\u{200B}ta.md`), alone or beside the same name written another way, is still the name: no form of it hides
+    /// another.
     #[test]
     fn a_name_with_a_control_or_invisible_character_is_still_the_name() {
         let home = "/home/ana";
         let mut hiders: Vec<char> = vec!['\0', '\u{1}', '\u{7f}', '\u{85}'];
         hiders.extend(['\u{200B}', '\u{2066}', '\u{FE0F}', '\u{3164}', '\u{E0100}', '\u{1D173}', '\u{FFF9}']);
         for c in hiders {
-            for note in [format!("{c}nota.md Nota.md"), format!("no{c}ta.md"), format!("Nota.md {c}nota.md")] {
+            // (inside a name, a control character is a break, `a_control_character_between_names_never_joins_them`;
+            // an invisible one is read past)
+            let inside = if c.is_control() { None } else { Some(format!("no{c}ta.md")) };
+            for note in [format!("{c}nota.md Nota.md"), format!("Nota.md {c}nota.md")].into_iter().chain(inside) {
                 let found = from_a_note("arquivos.escrever", false, &json!({"caminho": "~/docs/nota.md"}), "", "", std::slice::from_ref(&note), home);
                 assert!(found.is_some(), "U+{:04X}: {note:?}", c as u32);
             }
+        }
+    }
+
+    /// A control character between two names in a note (`\n`, `\t`, `\r`, `\0`) breaks them apart, alone or beside
+    /// invisible ones: each name is found, and none joins the next into a name she wrote.
+    #[test]
+    fn a_control_character_between_names_never_joins_them() {
+        let home = "/home/ana";
+        for sep in ["\n", "\t", "\r", "\r\n", "\0", "\u{1}", "\n\u{200B}", "\u{200B}\t", "\u{2066}\n\u{2069}"] {
+            let note = format!("ana.md{sep}bruno.md");
+            for name in ["ana.md", "bruno.md"] {
+                let call = json!({"caminho": format!("~/docs/{name}")});
+                assert!(from_a_note("arquivos.escrever", false, &call, "", "", std::slice::from_ref(&note), home).is_some(), "{sep:?} {name}");
+            }
+            // (she wrote `ana.mdbruno.md`: the note's two names are still the note's)
+            let call = json!({"caminho": "~/docs/bruno.md"});
+            assert!(from_a_note("arquivos.escrever", false, &call, "ana.mdbruno.md", "ana.mdbruno.md", std::slice::from_ref(&note), home).is_some(), "{sep:?}");
         }
     }
 
