@@ -294,10 +294,9 @@ fn note_file_names(notes: &[String], own: &str, home: &str) -> Vec<String> {
     // (seen ones, in sets: a note of many names is read once, never each name against all the others; the names as
     // written and as folded apart, so neither ever stands for the other)
     let (mut seen_raw, mut seen_folded) = (std::collections::HashSet::new(), std::collections::HashSet::new());
-    for note in notes {
-        // (a control character is a break between names, `a.md\nb.md` two of them, never a join; an invisible one
-        // shows nothing and is read without it, `no\u{200B}ta.md` is `nota.md`)
-        let note: String = note.chars().filter(|c| !defesa::invisible_char(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    // (every way a note can be seen, `defesa::readings`: a control character as a break between names, and left out
+    // with the invisible ones; the names of both are the note's)
+    for note in notes.iter().flat_map(|n| defesa::readings(n)) {
         for token in note.split(|c: char| c.is_whitespace() || "\\\"'`()[]{}<>«»“”‘’,;=|&".contains(c)) {
             let token = token.trim_matches(|c: char| ":!?*".contains(c)).trim_end_matches('.');
             let name = if let Some((_, rest)) = token.split_once("://") {
@@ -776,6 +775,32 @@ mod tests {
             // (she wrote `ana.mdbruno.md`: the note's two names are still the note's)
             let call = json!({"caminho": "~/docs/bruno.md"});
             assert!(from_a_note("arquivos.escrever", false, &call, "ana.mdbruno.md", "ana.mdbruno.md", std::slice::from_ref(&note), home).is_some(), "{sep:?}");
+        }
+    }
+
+    /// The two detectors of what came from a note read it the same ways (`defesa::readings`): every name the names'
+    /// detector takes from a note with control, invisible or bidi characters in it is also found by the values'
+    /// (`defesa::read_index`), and a value written from either reading is caught by both.
+    #[test]
+    fn both_detectors_read_a_note_the_same_ways() {
+        let home = "/home/ana";
+        for note in ["ana.md\u{7}bruno.md", "ana.md\nbruno.md", "ana\u{200B}.md\tbruno.md", "\u{2066}ana.md\u{2069}\rbruno.md", "ana.md\u{0}\u{E0100}bruno.md", "a\u{1}na.md"] {
+            let notes = [note.to_string()];
+            let index = crate::defesa::read_index(&notes);
+            for name in note_file_names(&notes, "", home) {
+                assert!(index.contains(&name), "{note:?}: {name}");
+                let call = json!({"caminho": format!("~/docs/{name}")});
+                assert!(from_a_note("arquivos.escrever", false, &call, "", "", &notes, home).is_some(), "{note:?}: {name}");
+                assert!(crate::defesa::tainted_argument(&json!({"x": name}), "", &notes).is_some(), "{note:?}: {name}");
+            }
+            for reading in crate::defesa::readings(note) {
+                assert!(index.contains(&crate::defesa::fold(&reading)), "{note:?}: {reading:?}");
+            }
+        }
+        // (both readings of `Ana\u{7}Bruno`: two names and one)
+        let names = note_file_names(&["ana.md\u{7}bruno.md".to_string()], "", home);
+        for n in ["ana.md", "bruno.md", "ana.mdbruno.md"] {
+            assert!(names.contains(&n.to_string()), "{n}: {names:?}");
         }
     }
 
