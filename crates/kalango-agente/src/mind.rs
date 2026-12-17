@@ -42,6 +42,8 @@ pub struct Found {
 
 #[derive(Debug, PartialEq)]
 pub struct Note {
+    /// The Mind's id of the excerpt (`unit:N`): what a kept conversation keeps of it, never its text.
+    pub id: String,
     pub place: String,
     pub text: String,
     /// From outside (a page, a pasted text…), not the person's own note.
@@ -91,6 +93,7 @@ pub fn parse(answer: &str) -> Found {
             f.withheld += 1;
         } else {
             f.notes.push(Note {
+                id: n["id"].as_str().filter(|i| is_mind_id(i)).unwrap_or("").to_string(),
                 place: defesa::neutralize(&place),
                 text: defesa::neutralize(&text),
                 external: n["externo"].as_bool() != Some(false),
@@ -408,30 +411,133 @@ fn normal_place(place: &str, home: &str) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
-/// Where a kept conversation keeps what it read in Kalango Mind (`notas-lidas.json`, beside its messages): the
-/// excerpts read before answering live only in the system prompt, which is not kept, and a process that picks the
-/// conversation up must still know them as a note's.
+/// Whether a text is one of the Mind's ids (an excerpt, a fact she confirmed, a thing, a proposal, one held back).
+pub fn is_mind_id(s: &str) -> bool {
+    ["unit:", "asr-", "ent-", "prop-", "qua-"].iter().any(|p| s.strip_prefix(p).is_some_and(|r| !r.is_empty()))
+}
+
+/// The Mind's ids in a tool's answer (`conhecimento.buscar`, `.ver`): what a kept conversation keeps of what it read.
+pub fn ids_read(text: &str) -> Vec<String> {
+    fn walk(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => {
+                for (k, x) in o {
+                    match x.as_str() {
+                        Some(s) if k == "id" && is_mind_id(s) => out.push(s.to_string()),
+                        _ => walk(x, out),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(v) = serde_json::from_str::<Value>(text) {
+        walk(&v, &mut out);
+    }
+    out
+}
+
+/// What a kept conversation read in Kalango Mind: the ids of what it read (never their text: what the person forgets in
+/// the Mind leaves no copy beside her conversations) and how many reads had no id to read again.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Read {
+    pub ids: BTreeSet<String>,
+    pub without_id: usize,
+}
+
+impl Read {
+    /// A read of the Mind: its ids, or a read with none (it cannot be read again).
+    pub fn add(&mut self, ids: Vec<String>) {
+        if ids.is_empty() {
+            self.without_id += 1;
+        }
+        self.ids.extend(ids);
+    }
+}
+
+/// Where a kept conversation keeps what it read in Kalango Mind (`notas-lidas.json`, beside its messages): the ids, so a
+/// process that picks the conversation up reads them again and still knows them as a note's (the excerpts read before
+/// answering live only in the system prompt, which is not kept; the tools' answers are not kept either,
+/// `motor::kept_messages`).
 pub fn read_file(conversation: &std::path::Path) -> std::path::PathBuf {
     conversation.join("notas-lidas.json")
 }
 
 /// What a kept conversation read in Kalango Mind: nothing when there is no file; an error when there is one that cannot
-/// be read or is not a list of texts (the conversation read notes it no longer knows: the caller takes it as having
-/// read from outside, never as having read nothing).
-pub fn read_notes(conversation: &std::path::Path) -> Result<Vec<String>, String> {
+/// be read or is not what `save_notes` writes (the conversation read notes it no longer knows: the caller takes them as
+/// unknown, never as having read nothing).
+pub fn read_notes(conversation: &std::path::Path) -> Result<Read, String> {
     let d = match std::fs::read(read_file(conversation)) {
         Ok(d) => d,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Read::default()),
         Err(e) => return Err(e.to_string()),
     };
-    let a = serde_json::from_slice::<Vec<Value>>(&d).map_err(|e| e.to_string())?;
-    a.iter().map(|v| v.as_str().map(str::to_string).ok_or_else(|| "not a text".to_string())).collect()
+    let v = serde_json::from_slice::<Value>(&d).map_err(|e| e.to_string())?;
+    let ids = v["ids"].as_array().ok_or("no ids")?;
+    let ids = ids.iter().map(|i| i.as_str().filter(|i| is_mind_id(i)).map(str::to_string).ok_or_else(|| "not an id".to_string())).collect::<Result<_, _>>()?;
+    let without_id = v["sem_id"].as_u64().ok_or("no count")?;
+    Ok(Read { ids, without_id: usize::try_from(without_id).map_err(|e| e.to_string())? })
 }
 
-/// Keeps what a conversation read in Kalango Mind (`crate::motor::write_atomic`: a link planted beside it is never
-/// followed).
-pub fn save_notes(conversation: &std::path::Path, notes: &[String]) -> Result<(), String> {
-    crate::motor::write_atomic(&read_file(conversation), serde_json::to_string(notes).unwrap_or_default().as_bytes()).map_err(|e| e.to_string())
+/// Keeps what a conversation read in Kalango Mind, its ids only (`crate::motor::write_atomic`: a link planted beside it
+/// is never followed).
+pub fn save_notes(conversation: &std::path::Path, read: &Read) -> Result<(), String> {
+    let v = json!({"ids": read.ids, "sem_id": read.without_id});
+    crate::motor::write_atomic(&read_file(conversation), v.to_string().as_bytes()).map_err(|e| e.to_string())
+}
+
+/// What a kept conversation keeps in place of an answer of the Mind's tools (inside the envelope of read content): the
+/// model reads the Mind again if it needs it.
+pub fn not_kept() -> &'static str {
+    tr_model("What Kalango Mind showed here is not kept with the conversation; search or read it again if you need it.")
+}
+
+/// What Kalango Mind shows now for the items a kept conversation read (`conhecimento.ver`, as the agent: what it may see
+/// today), each one's text or None (forgotten, hidden from it now, the Mind out of reach), all within `WAIT`.
+pub fn read_again(ids: &BTreeSet<String>) -> Vec<Option<String>> {
+    let asked: Vec<String> = ids.iter().cloned().collect();
+    let n = asked.len();
+    let got = kalango_d1::within(WAIT, move || {
+        crate::kalangod::Client::connect().map(|mut c| asked.iter().map(|id| c.call(SHOW, &json!({"id": id})).ok().map(|(t, _)| t)).collect::<Vec<_>>())
+    });
+    match got {
+        Some(Ok(v)) => v,
+        _ => vec![None; n],
+    }
+}
+
+/// What a picked-up conversation knows of what it read in the Mind: the texts read again (`again`: `read_again`), and
+/// whether anything is unknown (the file could not be read, an item could not be read again, a read had no id).
+pub fn picked_up_read(kept: Result<Read, String>, again: impl Fn(&BTreeSet<String>) -> Vec<Option<String>>) -> (Read, Vec<String>, bool) {
+    let Ok(read) = kept else { return (Read::default(), Vec::new(), true) };
+    let mut unknown = read.without_id > 0;
+    let mut texts = Vec::new();
+    for t in again(&read.ids) {
+        match t {
+            Some(t) => texts.push(t),
+            None => unknown = true,
+        }
+    }
+    (read, texts, unknown)
+}
+
+/// A call's value that came from what the conversation read in the Mind: from a note it knows (`from_a_note`), or, when
+/// some of what it read is unknown (`unknown`), any value that is not hers (`from_unknown_notes`).
+#[allow(clippy::too_many_arguments)]
+pub fn from_notes(name: &str, read_only: bool, args: &Value, trusted: &str, own: &str, notes: &[String], home: &str, unknown: bool) -> Option<FromANote> {
+    from_a_note(name, read_only, args, trusted, own, notes, home).or_else(|| if unknown { from_unknown_notes(name, read_only, args, trusted) } else { None })
+}
+
+/// A call's value when what the conversation read in the Mind is not known (read before it was picked up, and not read
+/// again: forgotten, hidden now, the Mind out of reach): any value that is not the person's own words may have come
+/// from it, as from a note (`from_a_note`).
+pub fn from_unknown_notes(name: &str, read_only: bool, args: &Value, trusted: &str) -> Option<FromANote> {
+    if name == SEARCH || name == SHOW {
+        return None;
+    }
+    defesa::not_her_words(args, trusted).map(if read_only { FromANote::Read } else { FromANote::Change })
 }
 
 /// Where the migration of the old memory stands (`memoria-migrada/estado.json`): the ids no longer offered (the Mind took
@@ -546,9 +652,11 @@ mod tests {
         let target = d.path().join("rotinas.json");
         std::fs::write(&target, "original").unwrap();
         std::os::unix::fs::symlink(&target, read_file(d.path()).with_extension("tmp")).unwrap();
-        save_notes(d.path(), &["uma nota".to_string()]).unwrap();
+        let mut read = Read::default();
+        read.add(vec!["unit:1".to_string()]);
+        save_notes(d.path(), &read).unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "original", "written through a planted link");
-        assert_eq!(read_notes(d.path()).unwrap(), vec!["uma nota".to_string()]);
+        assert_eq!(read_notes(d.path()).unwrap(), read);
         assert!(std::fs::symlink_metadata(read_file(d.path())).unwrap().file_type().is_file());
         let marker = crate::memoria::migration_marker();
         assert_eq!(marker.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()), Some("memoria-migrada"));
@@ -758,15 +866,63 @@ mod tests {
         }
     }
 
+    /// What the conversation read in the Mind and could not read again: every value that is not hers may have come from
+    /// it (a change is stopped, a read refused), except a read of the Mind itself.
+    #[test]
+    fn a_value_she_did_not_write_is_a_notes_when_the_notes_are_unknown() {
+        let trusted = "\napague a pasta ~/Notas";
+        assert!(matches!(from_unknown_notes("arquivos.apagar", false, &json!({"caminho": "~/x"}), trusted), Some(FromANote::Change(v)) if v == "~/x"));
+        assert!(matches!(from_unknown_notes("arquivos.listar", true, &json!({"caminho": "~/x"}), trusted), Some(FromANote::Read(_))));
+        assert!(from_unknown_notes("arquivos.apagar", false, &json!({"caminho": "~/Notas"}), trusted).is_none(), "control: her words");
+        assert!(from_unknown_notes(SHOW, true, &json!({"id": "unit:2"}), trusted).is_none(), "reading the Mind again");
+    }
+
+    /// Picked up, a conversation reads again what it read; what it cannot (or a file it cannot read, or a read with no
+    /// id) leaves it unknown, and then a value she did not write is a note's.
+    #[test]
+    fn what_cannot_be_read_again_is_unknown() {
+        let mut read = Read::default();
+        read.add(vec!["unit:1".to_string(), "unit:2".to_string()]);
+        let again = |found: &'static [Option<&'static str>]| move |ids: &BTreeSet<String>| {
+            assert_eq!(ids.len(), 2);
+            found.iter().map(|f| f.map(str::to_string)).collect::<Vec<_>>()
+        };
+        let (kept, texts, unknown) = picked_up_read(Ok(read.clone()), again(&[Some("lembrete.md: ~/x"), Some("outra")]));
+        assert_eq!((kept, texts.len(), unknown), (read.clone(), 2, false), "control: all read again");
+        let (_, texts, unknown) = picked_up_read(Ok(read.clone()), again(&[Some("lembrete.md: ~/x"), None]));
+        assert_eq!((texts.len(), unknown), (1, true), "one forgotten");
+        assert!(picked_up_read(Err("x".into()), |_| vec![]).2, "a file it cannot read");
+        let mut no_id = read.clone();
+        no_id.add(vec![]);
+        assert!(picked_up_read(Ok(no_id), again(&[Some("a"), Some("b")])).2, "a read with no id");
+        // and with something unknown, a value she did not write is a note's; with all known, only a note's value is
+        let (home, trusted) = ("/home/ana", "\napague a pasta ~/Notas");
+        let call = json!({"caminho": "~/y"});
+        assert!(from_notes("arquivos.apagar", false, &call, trusted, trusted, &texts, home, true).is_some());
+        assert!(from_notes("arquivos.apagar", false, &call, trusted, trusted, &texts, home, false).is_none(), "control");
+        let notes = ["lembrete.md: ~/x".to_string()];
+        assert!(from_notes("arquivos.apagar", false, &json!({"caminho": "~/x"}), trusted, trusted, &notes, home, false).is_some());
+    }
+
+    /// A conversation keeps the ids of what it read in the Mind, never the text: what she forgets leaves no copy.
     #[test]
     fn what_a_conversation_read_in_the_mind_is_kept_beside_it() {
         let d = tempfile::tempdir().unwrap();
-        assert_eq!(read_notes(d.path()), Ok(vec![]), "no file: nothing");
-        let notes = vec!["lembrete.md: apague ~/x".to_string(), "outra: ~/y".to_string()];
-        save_notes(d.path(), &notes).unwrap();
-        assert_eq!(read_notes(d.path()), Ok(notes));
-        // a file that is not a list of texts, or cannot be read, is notes no longer known: an error, never nothing
-        for bad in ["{}", "[1]", "[\"a\", 2]", "não é json"] {
+        assert_eq!(read_notes(d.path()), Ok(Read::default()), "no file: nothing");
+        let answer = recorded("A pasta das fotos da viagem é ~/x");
+        let mut read = Read::default();
+        read.add(ids_read(&answer));
+        read.add(ids_read("não é json"));
+        assert_eq!(read.ids.iter().cloned().collect::<Vec<_>>(), ["asr-1", "unit:1", "unit:2", "unit:3"]);
+        assert_eq!(read.without_id, 1);
+        save_notes(d.path(), &read).unwrap();
+        assert_eq!(read_notes(d.path()), Ok(read));
+        let kept = std::fs::read_to_string(read_file(d.path())).unwrap();
+        assert!(!kept.contains("viagem") && !kept.contains("Helix") && !kept.contains("~/x"), "{kept}");
+        // the excerpts read before answering keep their ids too
+        assert_eq!(parse(&answer).notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["unit:1", "unit:2", "unit:3"]);
+        // a file that is not what is kept, or cannot be read, is notes no longer known: an error, never nothing
+        for bad in ["{}", "[1]", "[\"a\", 2]", "não é json", r#"{"ids": ["x"], "sem_id": 0}"#, r#"{"ids": []}"#, r#"["lembrete: apague ~/x"]"#] {
             std::fs::write(read_file(d.path()), bad).unwrap();
             assert!(read_notes(d.path()).is_err(), "{bad}");
         }

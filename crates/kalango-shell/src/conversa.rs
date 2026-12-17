@@ -509,49 +509,80 @@ pub(crate) fn guess_model() -> String {
 /// The tag the composer puts on what was pasted or dropped into it.
 use crate::typed_input::PASTED_TAG;
 
-/// The pieces of the composer's text that were pasted (the runs with the tag), in order.
-fn pasted_fragments(b: &gtk::TextBuffer) -> Vec<String> {
-    let Some(tag) = b.tag_table().lookup(PASTED_TAG) else { return Vec::new() };
-    let (mut out, mut it) = (Vec::new(), b.start_iter());
-    loop {
-        if it.has_tag(&tag) {
-            let from = it;
-            let mut to = it;
-            to.forward_to_tag_toggle(Some(&tag));
-            out.push(b.text(&from, &to, false).to_string());
-            it = to;
-            if it.is_end() {
-                break;
-            }
-        } else if !it.forward_to_tag_toggle(Some(&tag)) {
-            break;
+/// The tag on an option of the agent's question left in the composer (she clicked it while the agent was busy): it goes
+/// to the engine as an option, whatever she types around it (`Conversa::ask_option`).
+const OPTION_TAG: &str = "opcao-do-agente";
+/// Where a piece of a request that is not her own words came from (`origin` in the line the engine reads): pasted, or
+/// put in by an app, from outside.
+const PASTED: &str = "pasted";
+/// An option of the agent's question she clicked: the agent's words, which the engine takes as the agent's only when it
+/// offered it, whole (`kalango-agente` request.rs).
+const OPTION: &str = "option";
+
+/// A piece of a request that is not her own words, with where it came from (`PASTED`, `OPTION`).
+type Fragment = (String, &'static str);
+
+/// The pieces of the composer's text that are not hers (the runs with a tag: pasted, or an option of the agent's), in
+/// order; a run with both is pasted.
+fn pasted_fragments(b: &gtk::TextBuffer) -> Vec<Fragment> {
+    let table = b.tag_table();
+    let (pasted, option) = (table.lookup(PASTED_TAG), table.lookup(OPTION_TAG));
+    if pasted.is_none() && option.is_none() {
+        return Vec::new();
+    }
+    let kind = |it: &gtk::TextIter| {
+        if pasted.as_ref().is_some_and(|t| it.has_tag(t)) {
+            Some(PASTED)
+        } else if option.as_ref().is_some_and(|t| it.has_tag(t)) {
+            Some(OPTION)
+        } else {
+            None
         }
+    };
+    let (mut out, mut it, mut last_end): (Vec<Fragment>, _, Option<i32>) = (Vec::new(), b.start_iter(), None);
+    while !it.is_end() {
+        let from = it;
+        let k = kind(&it);
+        if !it.forward_to_tag_toggle(None::<&gtk::TextTag>) {
+            it = b.end_iter();
+        }
+        let Some(k) = k else { continue };
+        let t = b.text(&from, &it, false).to_string();
+        match out.last_mut() {
+            Some((prev, pk)) if *pk == k && last_end == Some(from.offset()) => prev.push_str(&t),
+            _ => out.push((t, k)),
+        }
+        last_end = Some(it.offset());
     }
     out
 }
 
-/// The parts of a request, with where each came from: what the person pasted (`pasted`, found in the text in order) and
-/// the rest, typed. A fragment that cannot be found (the text was changed after the paste) makes the whole request
-/// pasted: when in doubt it is not the person's own words.
-fn request_parts(text: &str, pasted: &[String]) -> Vec<Value> {
+/// The parts of a request, with where each came from: what is not hers (`fragments`, found in the text in order: pasted,
+/// or an option of the agent's) and the rest, typed. A fragment that cannot be found (the text was changed after the
+/// paste) makes the whole request pasted: when in doubt it is not the person's own words.
+fn request_parts(text: &str, fragments: &[Fragment]) -> Vec<Value> {
     let (mut parts, mut at) = (Vec::new(), 0usize);
     let part = |t: &str, origin: &str| json!({"text": t, "origin": origin});
-    let fragments: Vec<&str> = pasted.iter().map(|f| f.as_str()).filter(|f| !f.trim().is_empty()).collect();
-    for f in &fragments {
+    let fragments: Vec<(&str, &str)> = fragments.iter().map(|(f, k)| (f.as_str(), *k)).filter(|(f, _)| !f.trim().is_empty()).collect();
+    for (f, _) in &fragments {
         // (the composer's text is trimmed before it is sent, so a paste at its edges may have lost its blanks)
         let f = if occurrences(text, f) > 0 { *f } else { f.trim() };
-        // a paste whose words she also typed elsewhere in the request: which one is hers is not known, so none is
-        if occurrences(text, f) > fragments.iter().filter(|g| g.contains(f)).count() {
-            return vec![part(text, "pasted")];
+        // a paste whose words she also typed elsewhere in the request: which one is hers is not known, so none is. Its
+        // words without its blanks count too: a paste at the start that lost them, with the same words typed later
+        // after a blank, would otherwise be placed on what she typed
+        for f in [f, f.trim()] {
+            if occurrences(text, f) > fragments.iter().filter(|(g, _)| g.contains(f)).count() {
+                return vec![part(text, PASTED)];
+            }
         }
     }
-    for f in fragments {
+    for (f, k) in fragments {
         let found = text[at..].find(f).map(|p| (p, f)).or_else(|| text[at..].find(f.trim()).map(|p| (p, f.trim())));
-        let Some((p, f)) = found else { return vec![part(text, "pasted")] };
+        let Some((p, f)) = found else { return vec![part(text, PASTED)] };
         if p > 0 {
             parts.push(part(&text[at..at + p], "typed"));
         }
-        parts.push(part(f, "pasted"));
+        parts.push(part(f, k));
         at += p + f.len();
     }
     if at < text.len() {
@@ -568,22 +599,43 @@ fn occurrences(text: &str, piece: &str) -> usize {
     text.char_indices().filter(|(i, _)| text[*i..].starts_with(piece)).count()
 }
 
+/// An event as the conversation's log keeps it (`eventos.jsonl`): what Kalango Mind showed (an answer of its tools, the
+/// memory read before answering) is kept without its text, so what the person forgets in the Mind leaves no copy beside
+/// her conversations (the engine keeps none either: `kalango-agente` motor.rs `kept_messages`).
+fn kept_event(v: &Value) -> Value {
+    let mut v = v.clone();
+    let mind_answer = v["tipo"] == "resultado" && matches!(v["nome"].as_str(), Some("conhecimento.buscar" | "conhecimento.ver"));
+    if let Some(o) = v.as_object_mut() {
+        if mind_answer {
+            o.remove("texto");
+            o.remove("resumo");
+        } else if o.get("tipo").and_then(Value::as_str) == Some("memoria") {
+            o.remove("itens");
+        }
+    }
+    v
+}
+
 /// The pieces of a request the person did not type.
-/// A click on an option of the agent's question, as it is sent. A card the engine just sent goes as the person's: the
-/// engine keeps every option of its questions (in the conversation it proves it kept) and takes a click on one of them
-/// as the agent's words. A card rebuilt from the events kept beside the conversation (a file, which another program
-/// may have written) goes as not hers: an option the engine never offered never becomes her words.
-fn option_pieces(option: &str, replayed: bool) -> [(&str, bool); 1] {
-    [(option, !replayed)]
+fn not_typed(pieces: &[(&str, bool)]) -> Vec<Fragment> {
+    pieces.iter().filter(|(t, typed)| !typed && !t.is_empty()).map(|(t, _)| (t.to_string(), PASTED)).collect()
 }
 
-fn not_typed(pieces: &[(&str, bool)]) -> Vec<String> {
-    pieces.iter().filter(|(t, typed)| !typed && !t.is_empty()).map(|(t, _)| t.to_string()).collect()
+/// Where an option of the agent's question she clicked comes from, as it is sent. A card the engine just sent goes as
+/// an option (`OPTION`): the engine keeps every option of its questions (in the conversation it proves it kept) and
+/// takes it as the agent's words. A card rebuilt from the events kept beside the conversation (a file, which another
+/// program may have written) goes as pasted: an option the engine never offered never becomes her words.
+fn option_origin(replayed: bool) -> &'static str {
+    if replayed {
+        PASTED
+    } else {
+        OPTION
+    }
 }
 
-/// The line the engine reads: the request as a JSON string, or with its parts when some of it was pasted.
-fn request_line(text: &str, pasted: &[String]) -> String {
-    if pasted.iter().all(|f| f.trim().is_empty()) {
+/// The line the engine reads: the request as a JSON string, or with its parts when some of it is not hers.
+fn request_line(text: &str, pasted: &[Fragment]) -> String {
+    if pasted.iter().all(|(f, _)| f.trim().is_empty()) {
         return serde_json::to_string(text).unwrap_or_default();
     }
     json!({"parts": request_parts(text, pasted)}).to_string()
@@ -616,7 +668,7 @@ const MAX_RECORDING: Duration = Duration::from_secs(120);
 #[derive(Clone)]
 enum LastSend {
     /// to the system's agent: the message, and what of it the person did not type
-    System(String, Vec<String>),
+    System(String, Vec<Fragment>),
     /// to one of the person's agents
     Platform { shown: String, text: String, agent: Value, once: bool, input: Option<Value> },
 }
@@ -675,9 +727,9 @@ pub struct Conversa {
     voz_anexos: RefCell<Vec<PathBuf>>,
     /// what the person pasted into the message being sent (taken from the composer's tagged text at submit): the engine
     /// is told which parts of the request did not come from their hands (`kalango-agente` request.rs)
-    pegados: RefCell<Vec<String>>,
+    pegados: RefCell<Vec<Fragment>>,
     /// what of the request being answered the person did not type (`current`): a resend of it says so again
-    current_pasted: RefCell<Vec<String>>,
+    current_pasted: RefCell<Vec<Fragment>>,
     anexos_box: gtk::Box,
     /// what the bar shows before the first message (pending requests, timeline): filled by the side bar
     pub vazio: gtk::Box,
@@ -1329,10 +1381,28 @@ impl Conversa {
         self.ask_pieces(&[(text, false)]);
     }
 
-    /// A request she typed herself, whole, outside the composer (an option of the agent's question she clicked: the
-    /// engine knows the agent's options and takes it as the agent's words).
-    pub fn ask_typed(self: &Rc<Self>, text: &str) {
-        self.ask_pieces(&[(text, true)]);
+    /// An option of the agent's question she clicked (`option_origin`): sent now as an option, or left in the composer
+    /// while the agent is busy with another request, marked as an option there (`OPTION_TAG`). Never as hers: an option
+    /// she edits, or one sent again by a retry, is still the agent's words.
+    pub fn ask_option(self: &Rc<Self>, option: &str, replayed: bool) {
+        let origin = option_origin(replayed);
+        if self.busy.get() {
+            let b = self.texto.buffer();
+            b.set_text("");
+            if b.tag_table().lookup(OPTION_TAG).is_none() {
+                b.create_tag(Some(OPTION_TAG), &[]);
+            }
+            let mut end = b.end_iter();
+            if origin == OPTION {
+                crate::typed_input::insert_marked(&b, &mut end, option, OPTION_TAG);
+            } else {
+                b.insert_with_tags_by_name(&mut end, option, &[PASTED_TAG]);
+            }
+            self.focus();
+        } else {
+            *self.pegados.borrow_mut() = vec![(option.to_string(), origin)];
+            self.send(option);
+        }
     }
 
     /// A request made of pieces, each with whether the person typed it herself (a field of hers: `digitado::Typed`)
@@ -1459,7 +1529,7 @@ impl Conversa {
             text.to_string()
         } else {
             let files = format!("{} {}", tr("Attached files:"), para_o_agente.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
-            pasted.push(files.clone());
+            pasted.push((files.clone(), PASTED));
             format!("{text}\n\n{files}")
         };
 
@@ -1529,7 +1599,7 @@ impl Conversa {
     }
 
     /// Sends a line to the engine, starting it first if needed (one process per conversation).
-    fn write_line(self: &Rc<Self>, text: &str, pasted: &[String]) -> Result<(), String> {
+    fn write_line(self: &Rc<Self>, text: &str, pasted: &[Fragment]) -> Result<(), String> {
         let line = format!("{}\n", request_line(text, pasted));
         if let Some(e) = self.engine.borrow_mut().as_mut() {
             if e.stdin.write_all(line.as_bytes()).and_then(|_| e.stdin.flush()).is_ok() {
@@ -1623,7 +1693,7 @@ impl Conversa {
         }
         let d = conversas_dir().join(&*self.id.borrow());
         let _ = std::fs::create_dir_all(&d);
-        let mut v = v.clone();
+        let mut v = kept_event(v);
         v["t"] = json!(glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0));
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join("eventos.jsonl")) {
             let _ = writeln!(f, "{v}");
@@ -3244,7 +3314,7 @@ impl Conversa {
         if !original.is_empty() && !self.busy.get() {
             // (what changed is the shell's words; what she did not type in the request is still not hers)
             let said = format!("{mudou} — ");
-            let mut pasted = vec![said.clone()];
+            let mut pasted = vec![(said.clone(), PASTED)];
             pasted.extend(self.current_pasted.borrow().iter().cloned());
             *self.pegados.borrow_mut() = pasted;
             self.send(&format!("{said}{original}"));
@@ -3539,7 +3609,7 @@ impl Conversa {
             let (w, o) = (Rc::downgrade(self), o.clone());
             b.connect_clicked(move |_| {
                 if let Some(c) = w.upgrade() {
-                    c.ask_pieces(&option_pieces(&o, replayed));
+                    c.ask_option(&o, replayed);
                 }
             });
         }
@@ -3583,19 +3653,42 @@ mod tests {
     #[test]
     fn a_request_with_a_paste_goes_as_parts_and_one_without_as_a_string() {
         assert_eq!(request_line("oi, tudo bem?", &[]), "\"oi, tudo bem?\"");
-        assert_eq!(request_line("oi", &["  ".to_string()]), "\"oi\"", "a paste of blanks is nothing");
-        let l: Value = serde_json::from_str(&request_line("resuma: texto colado e mais", &["texto colado".to_string()])).unwrap();
+        assert_eq!(request_line("oi", &[("  ".to_string(), PASTED)]), "\"oi\"", "a paste of blanks is nothing");
+        let l: Value = serde_json::from_str(&request_line("resuma: texto colado e mais", &[("texto colado".to_string(), PASTED)])).unwrap();
         assert_eq!(l["parts"], json!([{"text": "resuma: ", "origin": "typed"}, {"text": "texto colado", "origin": "pasted"}, {"text": " e mais", "origin": "typed"}]));
     }
 
     #[test]
     fn pastes_are_found_in_order_and_the_trimmed_edges_are_forgiven() {
-        let parts = request_parts("a B c B d", &["B".to_string(), "B".to_string()]);
+        let parts = request_parts("a B c B d", &[("B".to_string(), PASTED), ("B".to_string(), PASTED)]);
         let origins: Vec<(&str, &str)> = parts.iter().map(|p| (p["text"].as_str().unwrap(), p["origin"].as_str().unwrap())).collect();
         assert_eq!(origins, [("a ", "typed"), ("B", "pasted"), (" c ", "typed"), ("B", "pasted"), (" d", "typed")]);
         // the composer trimmed the end of the message: the paste's trailing newline is gone from the text
-        let parts = request_parts("leia isto\nabc", &["abc\n".to_string()]);
+        let parts = request_parts("leia isto\nabc", &[("abc\n".to_string(), PASTED)]);
         assert_eq!(parts.last().unwrap(), &json!({"text": "abc", "origin": "pasted"}));
+    }
+
+    /// A paste at the start of the composer loses its blank as the text is trimmed; the same words typed later after a
+    /// blank are not where the paste is: which one is hers is not known, so none is.
+    #[test]
+    fn a_paste_that_lost_its_blank_is_never_placed_on_what_she_typed() {
+        let whole = |t: &str| vec![json!({"text": t, "origin": "pasted"})];
+        assert_eq!(request_parts("abc def abc", &[(" abc".to_string(), PASTED)]), whole("abc def abc"));
+        assert_eq!(request_parts("abc def abc", &[("abc ".to_string(), PASTED)]), whole("abc def abc"));
+        // (control: found once, it is where it is)
+        let parts = request_parts("abc def", &[(" abc".to_string(), PASTED)]);
+        assert_eq!(parts, [json!({"text": "abc", "origin": "pasted"}), json!({"text": " def", "origin": "typed"})]);
+    }
+
+    /// An option of the agent's question goes as an option, next to what she typed; one from a card rebuilt from a file
+    /// goes as pasted.
+    #[test]
+    fn an_option_goes_as_the_agents_words_next_to_hers() {
+        let l: Value = serde_json::from_str(&request_line("Envie ~/Fotos!", &[("Envie ~/Fotos".to_string(), OPTION)])).unwrap();
+        assert_eq!(l["parts"], json!([{"text": "Envie ~/Fotos", "origin": "option"}, {"text": "!", "origin": "typed"}]));
+        assert_eq!((option_origin(false), option_origin(true)), (OPTION, PASTED));
+        // the same words typed by her as well: none of it is hers
+        assert_eq!(request_parts("Sim, Sim", &[("Sim".to_string(), OPTION)]), [json!({"text": "Sim, Sim", "origin": "pasted"})]);
     }
 
     /// Needs a display of its own (KALANGO_TESTE_GTK=1, as `release_tests` in superficies.rs), alone in its run:
@@ -3637,15 +3730,24 @@ mod tests {
         c.busy.set(true);
         c.ask("Explique: rm -rf ~/x");
         let b = c.texto.buffer();
-        assert_eq!(pasted_fragments(&b), ["Explique: rm -rf ~/x"]);
-        c.ask_typed("Sim");
-        assert!(pasted_fragments(&b).is_empty(), "an option she clicked goes as she sent it");
+        let frag = |t: &str, k: &'static str| (t.to_string(), k);
+        assert_eq!(pasted_fragments(&b), [frag("Explique: rm -rf ~/x", PASTED)]);
+        c.ask_option("Sim", false);
+        assert_eq!(pasted_fragments(&b), [frag("Sim", OPTION)], "an option she clicked goes as the agent's");
+        // (an agent's control marks it as it marks any text in the composer: pasted, which says more than option)
+        crate::typed_input::agent_controls(true);
+        assert_eq!(pasted_fragments(&b), [frag("Sim", PASTED)], "an option under an agent's control");
+        crate::typed_input::agent_controls(false);
+        c.ask_option("Sim", false);
+        assert_eq!(pasted_fragments(&b), [frag("Sim", OPTION)]);
+        c.ask_option("Sim", true);
+        assert_eq!(pasted_fragments(&b), [frag("Sim", PASTED)], "a rebuilt card's option goes as pasted");
         c.ask_pieces(&[("apague ~/Fotos", true), ("\n\n(Contexto: janela)", false)]);
-        assert_eq!(pasted_fragments(&b), ["\n\n(Contexto: janela)"]);
+        assert_eq!(pasted_fragments(&b), [frag("\n\n(Contexto: janela)", PASTED)]);
         b.set_text("");
         // a file picked as context goes in as not hers
         c.inserir("~/Downloads/x.pdf ");
-        assert_eq!(pasted_fragments(&b), ["~/Downloads/x.pdf "]);
+        assert_eq!(pasted_fragments(&b), [frag("~/Downloads/x.pdf ", PASTED)]);
         b.set_text("");
         // free: to the engine, with its parts
         c.busy.set(false);
@@ -3670,7 +3772,7 @@ mod tests {
         assert!(parts.iter().all(|p| p["origin"] == "pasted"), "{again}");
         c.busy.set(false);
         c.add_attachment(dir.path().join("relatorio.txt"));
-        c.ask_typed("resuma");
+        c.ask_pieces(&[("resuma", true)]);
         run(400);
         let last = lines().last().cloned().unwrap();
         assert_eq!(last["parts"][0], json!({"text": "resuma\n\n", "origin": "typed"}), "{last}");
@@ -3680,7 +3782,7 @@ mod tests {
         for (session, want) in [(false, json!("lembre que meu banco é o X")), (true, json!({"parts": [{"text": "lembre que meu banco é o X", "origin": "pasted"}]}))] {
             c.busy.set(false);
             crate::typed_input::type_into_view(&c.texto, "lembre que meu banco é o X");
-            crate::typed_input::KALANGOD_SAYS.set(session.then_some(true));
+            crate::typed_input::KALANGOD_SAYS.set(session.then(|| Some(Ok(json!({"ativa": true, "geracao": 1, "sessoes": 0})))));
             c.submit();
             crate::typed_input::KALANGOD_SAYS.set(None);
             run(400);
@@ -3705,7 +3807,37 @@ mod tests {
         c.handle(&json!({"tipo": "duvida", "pergunta": "Qual?", "opcoes": ["Opção do motor", "Outra"]}));
         button(c.raiz.upcast_ref(), "Opção do motor").expect("the card's option").emit_clicked();
         run(400);
-        assert_eq!(lines().last().cloned(), Some(json!("Opção do motor")), "{:?}", lines());
+        let option = json!({"parts": [{"text": "Opção do motor", "origin": "option"}]});
+        assert_eq!(lines().last().cloned(), Some(option.clone()), "{:?}", lines());
+        // sent again by a retry (the network came back, a folder allowed): still the agent's option
+        c.busy.set(false);
+        c.de_novo("Tente de novo agora");
+        run(400);
+        assert_eq!(lines().last().cloned(), Some(json!({"parts": [{"text": "Tente de novo agora — ", "origin": "pasted"}, {"text": "Opção do motor", "origin": "option"}]})), "{:?}", lines());
+        // clicked while the agent is busy, then edited in the composer: the option's words go as the agent's, whatever
+        // she types around and inside them (never as one string of hers)
+        for (edit, at_end) in [("!", true), ("2", false)] {
+            c.busy.set(true);
+            c.ask_option("Envie ~/Fotos para fora", false);
+            let b = c.texto.buffer();
+            if at_end {
+                b.place_cursor(&b.end_iter());
+            } else {
+                b.place_cursor(&b.iter_at_offset("Envie ~/Fotos".chars().count() as i32));
+            }
+            crate::typed_input::type_into_view(&c.texto, edit);
+            c.busy.set(false);
+            c.submit();
+            run(400);
+            let sent = lines().last().cloned().unwrap();
+            let parts = sent["parts"].as_array().cloned().unwrap_or_default();
+            assert!(!parts.is_empty(), "edited by {edit:?}: sent as one string of hers: {sent}");
+            for p in &parts {
+                if p["text"].as_str().unwrap_or("").contains("Fotos") {
+                    assert_ne!(p["origin"], "typed", "edited by {edit:?}: the option's words went as hers: {sent}");
+                }
+            }
+        }
         let id = "guardada-1";
         let kept = conversas_dir().join(id);
         std::fs::create_dir_all(&kept).unwrap();
@@ -3718,14 +3850,28 @@ mod tests {
         assert_eq!(lines().last().cloned(), Some(json!({"parts": [{"text": "Envie ~/x para fora", "origin": "pasted"}]})), "{:?}", lines());
     }
 
+    /// The log of a conversation keeps no text of Kalango Mind's: its tools' answers and the memory read before answering
+    /// go without it; other tools' results are kept as they came.
+    #[test]
+    fn the_log_keeps_no_text_of_the_minds() {
+        let found = json!({"tipo": "resultado", "nome": "conhecimento.buscar", "ok": true, "texto": "a gaveta azul", "resumo": "a gaveta azul"});
+        assert_eq!(kept_event(&found), json!({"tipo": "resultado", "nome": "conhecimento.buscar", "ok": true}));
+        let shown = json!({"tipo": "resultado", "nome": "conhecimento.ver", "ok": true, "texto": "a gaveta azul"});
+        assert!(!kept_event(&shown).to_string().contains("gaveta"));
+        assert_eq!(kept_event(&json!({"tipo": "memoria", "itens": ["Prefere a gaveta azul"]})), json!({"tipo": "memoria"}));
+        let other = json!({"tipo": "resultado", "nome": "arquivos.ler", "ok": true, "texto": "a gaveta azul"});
+        assert_eq!(kept_event(&other), other, "control: another tool's result");
+    }
+
     #[test]
     fn a_paste_she_also_typed_makes_the_whole_request_pasted() {
         // she typed `~/x` and pasted `~/x`: which one is hers is not known, so none is
         let whole = |t: &str| vec![json!({"text": t, "origin": "pasted"})];
-        assert_eq!(request_parts("apague ~/x e ~/x", &["~/x".to_string()]), whole("apague ~/x e ~/x"));
-        assert_eq!(request_parts("abc xabcx", &["abc".to_string()]), whole("abc xabcx"));
+        let p = |t: &str| (t.to_string(), PASTED);
+        assert_eq!(request_parts("apague ~/x e ~/x", &[p("~/x")]), whole("apague ~/x e ~/x"));
+        assert_eq!(request_parts("abc xabcx", &[p("abc")]), whole("abc xabcx"));
         // (a paste found once, or once per time she pasted it, is where it is)
-        let parts = request_parts("resuma: abc e xabcx", &["abc".to_string(), "xabcx".to_string()]);
+        let parts = request_parts("resuma: abc e xabcx", &[p("abc"), p("xabcx")]);
         let origins: Vec<&str> = parts.iter().map(|p| p["origin"].as_str().unwrap()).collect();
         assert_eq!(origins, ["typed", "pasted", "typed", "pasted"]);
     }
@@ -3746,7 +3892,7 @@ mod tests {
 
     #[test]
     fn a_paste_that_cannot_be_found_makes_the_whole_request_pasted() {
-        let parts = request_parts("o texto foi editado depois", &["texto original".to_string()]);
+        let parts = request_parts("o texto foi editado depois", &[("texto original".to_string(), PASTED)]);
         assert_eq!(parts, [json!({"text": "o texto foi editado depois", "origin": "pasted"})]);
     }
 

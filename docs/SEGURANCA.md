@@ -278,7 +278,12 @@ No motor (`kalango-agente`):
   dela) e inteiro (entre espaços, aspas, parênteses ou vírgulas: `~/x` não está em `--out=~/x`, `/x` não está em `~/x`;
   logo depois de uma aspa, só o que as aspas guardam inteiro: `~/Fotos` não está em `"~/Fotos antigas"`) no que ela
   digitou, sem o que ela colou ou arrastou e sem a opção de uma pergunta do agente que ela clicou (essa opção são
-  palavras do agente, de qualquer pergunta da conversa: os botões de uma pergunta antiga continuam na tela). Num campo
+  palavras do agente, de qualquer pergunta da conversa: os botões de uma pergunta antiga continuam na tela). A opção vai
+  ao motor marcada como opção (`origin: "option"`) quando ela clica, quando fica na caixa de texto enquanto o agente
+  trabalha (com uma marca própria, digite ela o que digitar em volta) e quando uma nova tentativa a manda de novo: o
+  motor só a toma como palavras do agente se ofereceu aquela opção inteira, e uma opção mudada por dentro ou que ele
+  nunca ofereceu vale como colada. O que ela digitou ao lado da opção é dela; o "lembre que" da opção nunca vai ao Mind
+  como dela; e um trecho digitado que é uma opção oferecida também é palavra do agente. Num campo
   do shell, só é dela o caractere que uma tecla dela escreveu: o texto que o próprio shell põe no campo (uma conversa
   reaberta, uma sugestão, o histórico), desfazer e refazer, um preenchimento e a palavra inteira de um método de entrada
   não são; depois de um pedido de colar, o campo inteiro deixa de ser dela até ser esvaziado, mesmo que uma tecla
@@ -287,7 +292,11 @@ No motor (`kalango-agente`):
   o que os campos já tinham deixa de ser dela (o agente pode ter digitado antes de o shell saber). O `kalangod` conta as
   sessões que começaram para a pessoa: uma que começou e acabou entre dois estados que o shell ouviu também tira dos
   campos o que eles tinham. Ao mandar o pedido, o shell pergunta ao `kalangod` se há sessão (ele sabe um instante antes
-  do shell); sem resposta a tempo, conta como se houvesse, e com o `kalangod` fora do ar não há sessão. O texto que ela digitou ou ditou e o shell leva a outro campo (da busca da visão geral
+  do shell) e quantas começaram: o pedido só é dela quando o `kalangod` diz que nenhuma dura e que começaram tantas
+  quantas os campos já ouviram (uma que começou e acabou depois disso ainda não tirou nada dos campos). Sem resposta a
+  tempo, com erro, com o `kalangod` fora do ar, sem esses campos na resposta ou quando o shell perdeu o `kalangod` (um
+  novo conta as sessões do zero) e ainda não ouviu o estado dele, o pedido não é dela. O que ela ditou e manda pelo
+  "Executar" do modo de voz passa pela mesma pergunta. O texto que ela digitou ou ditou e o shell leva a outro campo (da busca da visão geral
   para a barra de comando, um ditado para corrigir) continua dela; o que estava marcado como não dela continua não
   sendo. A resposta que a barra de comando mostra enquanto ela digita não é pedido dela: ela ainda não mandou (uma pausa
   no meio da frase a dispara), e nada desse pedido é dela, nem o que ela digitou, nem a instrução da barra e os arquivos
@@ -296,7 +305,8 @@ No motor (`kalango-agente`):
   uma rotina instalada da loja, criada por descrição, importada ou salva antes disso não é dela. A marca de "digitada"
   no `rotinas.json` só vale com a prova do shell: um HMAC-SHA256 do id e do texto da rotina com uma chave que só o shell
   tem (`~/.config/kalango/rotinas.chave`, só ela lê, fora do alcance dos agentes). Um arquivo editado à mão ou por outro
-  programa, uma prova de outra rotina ou de outro texto e uma configuração importada valem como não digitadas. Do mesmo
+  programa, uma prova de outra rotina ou de outro texto e uma configuração importada valem como não digitadas (uma
+  parte de rotinas que não é um objeto vai como veio, sem derrubar o shell: o shell não lê rotina dela). Do mesmo
   jeito, uma conversa guardada só tem palavras dela quando o motor prova que a escreveu (`mensagens.prova`, com a chave
   `~/.config/kalango/conversas.chave`): uma conversa de uma versão antiga, mudada por outro programa ou sem a chave é
   retomada com todo pedido como colado, e a opção de uma pergunta reconstruída dos eventos guardados (`eventos.jsonl`)
@@ -351,6 +361,19 @@ No motor (`kalango-agente`):
   que leu (e a memória antiga que ele leva) para em 80 das 100 propostas que ele pode ter esperando: as últimas 20 são
   só para as palavras da própria pessoa. A página Agentes › Memória e o `kalango-agente memoria observar` do shell continuam
   escrevendo nela até a P5, quando ela sai.
+- Uma conversa guardada não tem texto do Kalango Mind: a resposta das ferramentas do Mind (`conhecimento.buscar`,
+  `conhecimento.ver`) fica guardada como lida, sem o texto, o que ela leu fica em `notas-lidas.json` só pelos ids
+  (`unit:…`, `asr-…`), e o registro da conversa no shell (`eventos.jsonl`) guarda essas respostas e a memória lida antes
+  de responder sem o texto. O que a pessoa esquece no Mind não fica copiado ao lado das conversas. Retomada, a conversa
+  lê de novo pelos ids, como o agente pode ver hoje; o que não dá para ler de novo (esquecido, escondido agora, o Mind
+  fora do ar, uma leitura sem id) fica desconhecido, e então todo valor que não é palavra dela conta como de uma nota
+  (uma mudança para, uma leitura é recusada). O que o próprio agente respondeu citando uma nota fica, como toda
+  resposta dele; e o Kalango Train, quando ela liga a gravação com conteúdo, guarda o que cada turno leu (o esquecer do
+  Mind não chega lá).
+- A janela do Kalango Mind (`os.kalango.Mind`, ou com o título "Kalango Mind") é protegida como a Central de agentes:
+  um agente com a tela nunca digita nela nem clica nela, nem quando a pessoa liberou essa janela para a sessão (o Mind
+  lê sozinho o código de uso único quando ela aperta Confirmar ou Aprovar, e as permissões dele dizem o que cada agente
+  lê).
 - O motor grava os próprios arquivos (a conversa, a prova dela, as notas lidas no Mind e a marca da migração) num
   arquivo temporário de nome aleatório, só criado (`O_CREAT|O_EXCL|O_NOFOLLOW`, 0600), e depois troca pelo nome certo
   (`motor::write_atomic`). Antes o temporário tinha nome previsível (`memoria-migrada.tmp`, numa pasta em que os

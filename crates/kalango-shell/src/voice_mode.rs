@@ -290,8 +290,9 @@ impl VoiceMode {
             eprintln!("debug voz: executar «{text}»");
         }
         if let Some(s) = self.shell.borrow().upgrade() {
-            // what she said, shown to her before "Executar": her words, as dictation into the composer (`request.rs`)
-            s.right_bar().ask_agent_pieces(&[(&text, true)]);
+            // what she said, shown to her before "Executar": her words, as dictation into the composer (`request.rs`),
+            // unless an agent may be typing (its virtual keyboard can start the voice mode and press Enter)
+            s.right_bar().ask_agent_pieces(&[(&text, crate::typed_input::dictated_is_hers())]);
         }
     }
 

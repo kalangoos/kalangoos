@@ -332,7 +332,9 @@ impl Rotinas {
 /// Routines that came from elsewhere (an imported configuration): none is hers, whatever it says (`Rotina::typed`).
 pub fn untyped(v: &Value) -> Value {
     let mut v = v.clone();
-    for r in v["rotinas"].as_array_mut().into_iter().flatten() {
+    // (a part that is not an object, an imported file's list, holds no routine the shell reads: `get_mut`, never an
+    // index, which would panic on it)
+    for r in v.get_mut("rotinas").and_then(Value::as_array_mut).into_iter().flatten() {
         if let Some(o) = r.as_object_mut() {
             o.insert("digitada".into(), json!(false));
             o.remove("prova");
@@ -795,6 +797,10 @@ mod tests {
         assert!(imported["rotinas"][0].get("prova").is_none());
         // (and it is written as not typed: no reader takes it for hers, with or without the proof)
         assert_eq!(imported["rotinas"][0]["digitada"], false);
+        // a part that is a list, or anything else that is not an object, goes as it is (no routine is read from it)
+        for odd in [json!([{"rotinas": []}, 1]), json!("x"), json!(null), json!({"rotinas": {"a": 1}})] {
+            assert_eq!(crate::agent_prefs::imported_part("rotinas", &odd), odd);
+        }
     }
 
     use super::*;

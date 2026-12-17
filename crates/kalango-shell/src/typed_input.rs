@@ -22,9 +22,20 @@ thread_local! {
     static AGENT_CONTROLS: Cell<bool> = const { Cell::new(false) };
     /// What each watched field does when an agent's control begins (false once the field is gone).
     static ON_CONTROL: RefCell<Vec<Box<dyn Fn() -> bool>>> = RefCell::new(Vec::new());
-    /// Test help: what kalangod says of a session at a send (`None`: none).
+    /// How many screen sessions kalangod said had begun, in the last state the fields heard (`sessions_heard`): every
+    /// session up to it has marked the fields (`agent_controls`). None until one is heard, and when the shell lost
+    /// kalangod (a new kalangod counts from zero again).
+    static SESSIONS_HEARD: Cell<Option<u64>> = const { Cell::new(None) };
+    /// Test help: kalangod's answer at a send, as `servicos::kalangod_rpc_reached` gives it (unset: the tests have no
+    /// kalangod, and no session).
     #[cfg(test)]
-    pub(crate) static KALANGOD_SAYS: Cell<Option<bool>> = const { Cell::new(None) };
+    pub(crate) static KALANGOD_SAYS: RefCell<Option<Option<Result<serde_json::Value, String>>>> = const { RefCell::new(None) };
+}
+
+/// The count of sessions in kalangod's state the fields just heard (`agent_screen::tell_fields`, after it marked them),
+/// or None when the shell lost kalangod.
+pub fn sessions_heard(count: Option<u64>) {
+    SESSIONS_HEARD.set(count);
 }
 
 /// An agent's screen session began (`true`) or ended (`false`), as kalangod told the shell (`agent_screen`). An agent
@@ -37,26 +48,39 @@ pub fn agent_controls(active: bool) {
     }
 }
 
-/// kalangod's answer about the screen session, at a send: one lasts. kalangod out of reach (`None`) has none (sessions
-/// are its own); an answer that does not come in time, or is not one, is taken as one.
-fn session_from_answer(answer: Option<Result<serde_json::Value, String>>) -> bool {
+/// kalangod's answer about the screen session, at a send: whether an agent may have typed what is sent. It may unless
+/// kalangod says, plainly, that no session lasts (`"ativa": false`) and that as many have begun as the fields last heard
+/// (`heard`, `"sessoes"`): a session that began and ended since then (the shell hears of one a moment later) marked
+/// nothing yet. kalangod out of reach (`None`), an answer that does not come in time, an error, an answer without
+/// those fields and a field heard of no count: it may (the request is not hers; the person's words are asked again).
+fn session_from_answer(answer: Option<Result<serde_json::Value, String>>, heard: Option<u64>) -> bool {
     match answer {
-        None => false,
-        Some(Ok(v)) => v.get("ativa").is_none_or(|a| a != false),
-        Some(Err(_)) => true,
+        Some(Ok(v)) => v.get("ativa") != Some(&serde_json::Value::Bool(false)) || heard.is_none() || v.get("sessoes").and_then(serde_json::Value::as_u64) != heard,
+        None => true,
+        Some(Err(_)) => false,
     }
 }
 
-/// Whether an agent may be typing now, asked when a request is sent: the shell's own view, else kalangod's (the shell
-/// hears of a session a moment after it begins, and an agent may type and press Enter within that moment).
+/// Whether an agent may be typing now, or may have typed since the fields last heard of its sessions, asked when a
+/// request is sent: the shell's own view, else kalangod's (the shell hears of a session a moment after it begins, and an
+/// agent may type and press Enter within that moment).
 fn agent_may_be_typing() -> bool {
     if AGENT_CONTROLS.get() {
         return true;
     }
     #[cfg(test)]
-    return KALANGOD_SAYS.get().unwrap_or(false);
+    return KALANGOD_SAYS.with_borrow(|a| a.clone()).is_some_and(|a| session_from_answer(a, SESSIONS_HEARD.get()));
     #[cfg(not(test))]
-    session_from_answer(crate::servicos::kalangod_rpc_reached("kalango/tela", serde_json::json!({"acao": "estado"}), Duration::from_millis(500)))
+    session_from_answer(
+        crate::servicos::kalangod_rpc_reached("kalango/tela", serde_json::json!({"acao": "estado"}), Duration::from_millis(500)),
+        SESSIONS_HEARD.get(),
+    )
+}
+
+/// Whether what she dictated is hers as it is sent (voice mode's "Executar"): not while an agent may be typing, whose
+/// virtual keyboard can start the voice mode and press Enter.
+pub fn dictated_is_hers() -> bool {
+    !agent_may_be_typing()
 }
 
 /// Called as a composer's request is sent: while an agent may be typing (`agent_may_be_typing`), all of it is marked
@@ -143,6 +167,15 @@ pub fn set_text_hers(entry: &gtk::Entry, text: &str) {
 pub fn insert_hers(b: &gtk::TextBuffer, at: &mut gtk::TextIter, text: &str) {
     HERS.set(true);
     b.insert(at, text);
+    HERS.set(false);
+}
+
+/// Puts `text` in a composer with a mark of its own (`tag`: an option of the agent's question she clicked), instead of
+/// the pasted mark the composer gives what no key of hers wrote: the mark says whose words they are. What later marks
+/// the composer as not hers (an agent's control, a paste over it) still marks it.
+pub fn insert_marked(b: &gtk::TextBuffer, at: &mut gtk::TextIter, text: &str, tag: &str) {
+    HERS.set(true);
+    b.insert_with_tags_by_name(at, text, &[tag]);
     HERS.set(false);
 }
 
@@ -542,13 +575,42 @@ mod tests {
         b.set_text("");
         type_into_view(&v, "a");
         assert!(wq.all_typed() && pieces(&b) == [("a".to_string(), true)], "control: no session");
-        KALANGOD_SAYS.set(Some(true));
+        let says = |ativa: bool, n: u64| Some(Some(Ok(serde_json::json!({"ativa": ativa, "geracao": 1, "sessoes": n}))));
+        sessions_heard(Some(0));
+        KALANGOD_SAYS.set(says(true, 1));
         let sent = (wq.all_typed(), pieces(&b));
         KALANGOD_SAYS.set(None);
         assert_eq!(sent, (false, vec![("a".to_string(), false)]), "sent in a session the shell had not heard of");
+        // one that began and ended since the fields last heard: nothing is hers either
+        b.set_text("");
+        type_into_view(&v, "a");
+        KALANGOD_SAYS.set(says(false, 1));
+        let sent = (wq.all_typed(), pieces(&b));
+        assert_eq!(sent, (false, vec![("a".to_string(), false)]), "sent after a session the fields never heard of");
+        // (control: no session since the fields last heard, she typed it)
+        sessions_heard(Some(1));
+        b.set_text("");
+        type_into_view(&v, "a");
+        let sent = (wq.all_typed(), pieces(&b));
+        KALANGOD_SAYS.set(None);
+        assert_eq!(sent, (true, vec![("a".to_string(), true)]), "control: hers");
+        // kalangod out of reach, or failing, at the send: not hers
+        for answer in [None, Some(Err("kalangod: erro".to_string()))] {
+            b.set_text("");
+            type_into_view(&v, "a");
+            KALANGOD_SAYS.set(Some(answer.clone()));
+            let sent = (wq.all_typed(), pieces(&b));
+            KALANGOD_SAYS.set(None);
+            assert_eq!(sent, (false, vec![("a".to_string(), false)]), "{answer:?}");
+        }
+        sessions_heard(None);
 
-        // kalangod's states as the shell hears them (`agent_screen::tell_fields`)
+        // kalangod's states as the shell hears them (`agent_screen::tell_fields`): each one is what the fields heard
         let seen = Cell::new(None);
+        KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": false, "geracao": 1, "sessoes": 0})))));
+        crate::agent_screen::tell_fields(&seen, &serde_json::json!({"ativa": false, "geracao": 1, "sessoes": 0}));
+        assert_eq!(SESSIONS_HEARD.get(), Some(0), "the fields heard the count");
+        KALANGOD_SAYS.set(None);
         let state = |active: bool, n: u64| serde_json::json!({"ativa": active, "geracao": 1, "sessoes": n});
         let e = gtk::Entry::new();
         let w = TypedEntry::watch(&e);
@@ -576,14 +638,52 @@ mod tests {
         assert!(w.all_typed(), "control: over, emptied, hers");
     }
 
-    /// kalangod's answer at a send: a session lasts, or none; out of reach, none; no answer in time, or not one, one.
+    /// The shell lost kalangod: a new one counts its sessions from zero again, so the count the fields heard is
+    /// forgotten and a send is not hers until the next state is heard.
+    #[test]
+    fn a_lost_kalangod_leaves_no_count_heard() {
+        let seen = Cell::new(None);
+        crate::agent_screen::tell_fields(&seen, &serde_json::json!({"ativa": false, "geracao": 1, "sessoes": 3}));
+        assert_eq!(SESSIONS_HEARD.get(), Some(3));
+        KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": false, "geracao": 1, "sessoes": 3})))));
+        assert!(!agent_may_be_typing(), "control: as many as heard");
+        crate::agent_screen::lost_kalangod(&seen);
+        let after = agent_may_be_typing();
+        KALANGOD_SAYS.set(None);
+        assert_eq!((seen.get(), SESSIONS_HEARD.get(), after), (None, None, true));
+        sessions_heard(None);
+    }
+
+    /// What she dictated goes as hers only while no agent may be typing.
+    #[test]
+    fn what_she_dictated_is_not_hers_while_an_agent_may_type() {
+        assert!(dictated_is_hers(), "control: no session");
+        KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": true, "sessoes": 1})))));
+        let in_session = dictated_is_hers();
+        KALANGOD_SAYS.set(None);
+        assert!(!in_session, "dictated in an agent's screen session");
+        agent_controls(true);
+        let controlled = dictated_is_hers();
+        agent_controls(false);
+        assert!(!controlled, "dictated while the shell knows an agent controls the screen");
+    }
+
+    /// kalangod's answer at a send: hers only when kalangod says no session lasts and none began since the fields last
+    /// heard; out of reach, no answer in time, an error, a field missing or no count heard: an agent may have typed.
     #[test]
     fn a_session_is_taken_as_one_unless_kalangod_says_none() {
-        assert!(session_from_answer(Some(Ok(serde_json::json!({"ativa": true, "geracao": 3})))));
-        assert!(!session_from_answer(Some(Ok(serde_json::json!({"ativa": false, "geracao": 3})))));
-        assert!(!session_from_answer(None));
-        assert!(session_from_answer(Some(Err("Resource temporarily unavailable (os error 11)".into()))));
-        assert!(session_from_answer(Some(Err("kalangod: erro".into()))), "an error kalangod sent is no answer");
-        assert!(session_from_answer(Some(Ok(serde_json::json!({"geracao": 3})))));
+        let state = |ativa: bool, n: u64| Some(Ok(serde_json::json!({"ativa": ativa, "geracao": 3, "sessoes": n})));
+        // (control: no session, as many begun as the fields heard)
+        assert!(!session_from_answer(state(false, 4), Some(4)));
+        assert!(session_from_answer(state(true, 4), Some(4)), "a session lasts");
+        assert!(session_from_answer(state(false, 5), Some(4)), "a session began and ended since the fields last heard");
+        assert!(session_from_answer(state(false, 4), None), "the fields heard of no count");
+        assert!(session_from_answer(None, Some(4)), "kalangod out of reach");
+        assert!(session_from_answer(Some(Err("Resource temporarily unavailable (os error 11)".into())), Some(4)));
+        assert!(session_from_answer(Some(Err("kalangod: erro".into())), Some(4)), "an error kalangod sent is no answer");
+        assert!(session_from_answer(Some(Ok(serde_json::json!({"geracao": 3, "sessoes": 4}))), Some(4)), "no ativa");
+        assert!(session_from_answer(Some(Ok(serde_json::json!({"ativa": false, "geracao": 3}))), Some(4)), "no sessoes");
+        assert!(session_from_answer(Some(Ok(serde_json::json!({"ativa": false, "geracao": 3}))), None), "no sessoes, no count heard");
+        assert!(session_from_answer(Some(Ok(serde_json::json!({"ativa": "false", "sessoes": 4}))), Some(4)), "not a plain false");
     }
 }

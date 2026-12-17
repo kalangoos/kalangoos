@@ -47,6 +47,15 @@ pub(crate) fn tell_fields(seen: &Cell<Option<u64>>, v: &Value) {
     if !active {
         crate::typed_input::agent_controls(false);
     }
+    // (the fields are marked for every session up to this count: a send compares kalangod's count with it)
+    crate::typed_input::sessions_heard(count);
+}
+
+/// The shell lost kalangod (its wait failed): a new kalangod counts its sessions from zero again, so the count the
+/// fields heard means nothing until the next state (every send is not hers until then).
+pub(crate) fn lost_kalangod(seen: &Cell<Option<u64>>) {
+    seen.set(None);
+    crate::typed_input::sessions_heard(None);
 }
 
 /// The person stopped the agent (the banner's button): kalangod ends the session at once.
@@ -89,18 +98,26 @@ impl AgentScreen {
 
     /// kalangod's state, waited for in a thread (a long wait: no polling while nothing changes).
     fn listen(self: &Rc<Self>) {
-        let (tx, rx) = std::sync::mpsc::channel::<Value>();
+        // (None: the wait failed, kalangod may have started again)
+        let (tx, rx) = std::sync::mpsc::channel::<Option<Value>>();
         std::thread::spawn(move || {
             let mut since = u64::MAX;
             loop {
                 match crate::servicos::kalangod_rpc_wait("kalango/tela", json!({"acao": "estado", "geracao": since, "max_s": 30}), std::time::Duration::from_secs(40)) {
                     Ok(v) => {
                         since = v["geracao"].as_u64().unwrap_or(u64::MAX);
-                        if tx.send(v).is_err() {
+                        if tx.send(Some(v)).is_err() {
                             return;
                         }
                     }
-                    Err(_) => std::thread::sleep(std::time::Duration::from_secs(5)),
+                    Err(_) => {
+                        // (the next state at once, whatever its generation: a new kalangod counts from zero)
+                        since = u64::MAX;
+                        if tx.send(None).is_err() {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                    }
                 }
             }
         });
@@ -110,6 +127,10 @@ impl AgentScreen {
             let mut last = None;
             while let Ok(v) = rx.try_recv() {
                 // (every state, not only the last: one that showed a session matters to the fields)
+                let Some(v) = v else {
+                    lost_kalangod(&a.sessions_seen);
+                    continue;
+                };
                 tell_fields(&a.sessions_seen, &v);
                 last = Some(v);
             }

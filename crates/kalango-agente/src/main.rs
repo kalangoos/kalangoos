@@ -1474,8 +1474,7 @@ fn main() {
             let Some(r) = parsed.as_ref().and_then(request::from_parts).filter(|r| !r.text.trim().is_empty()) else {
                 fail(tr("the request's parts are not valid").to_string());
             };
-            agent.pasted.pending = r.pasted;
-            Some(r.text)
+            Some(agent.pasted.expect(r))
         }
         _ => None,
     };
@@ -1593,10 +1592,7 @@ fn main() {
         }
         // a line can also be a JSON string (a request with line breaks, from the shell)
         let request = match parts {
-            Some(r) => {
-                agent.pasted.pending = r.pasted;
-                r.text
-            }
+            Some(r) => agent.pasted.expect(r),
             None => serde_json::from_str::<String>(line.trim()).unwrap_or_else(|_| line.trim().to_string()),
         };
         if let Err(e) = agent.ask(&request, &emit, &mut confirm) {

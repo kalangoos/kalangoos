@@ -204,6 +204,11 @@ pub fn protected_window(w: &Window) -> Option<String> {
     if t == "Agents" || t == tr("Agents") || app == "os.kalango.Agentes" {
         return Some(tr("the agents center (permissions, memory, timeline) is never an agent's to change").into());
     }
+    // (Kalango Mind: it reads her one-time code by itself when she presses Confirm or Approve, and its grants say what
+    // each agent may read; a click or a key of an agent's there would confirm what an agent asked to remember)
+    if app == "os.kalango.Mind" || t == "Kalango Mind" || t == tr("Kalango Mind") {
+        return Some(tr("Kalango Mind (what the agents know and may read) is never an agent's to change").into());
+    }
     None
 }
 
@@ -420,6 +425,29 @@ mod tests {
         assert!(protected_window(&w("bash", "kitty")).is_some());
         assert!(protected_window(&w("Agents", "os.kalango.Shell")).is_some());
         assert!(protected_window(&w("Calculator", "os.kalango.Calculadora")).is_none());
+        assert!(protected_window(&w("Kalango Mind", "os.kalango.Mind")).is_some());
+        assert!(protected_window(&w("Mind", "os.kalango.Mind")).is_some(), "by its app id, whatever its title");
+        assert!(protected_window(&w("Kalango Mind", "kalango-mind-dev")).is_some(), "by its title, whatever its app id");
+    }
+
+    /// Kalango Mind's window, even the one she allowed the session (`Scope::Window`): no key typed into it
+    /// (`tela.digitar`, `tela.teclas`) and no click on it (`tela.clicar`), so an agent never presses its Confirm.
+    #[test]
+    fn the_mind_window_is_never_typed_into_nor_clicked() {
+        let s = parse_screen(&json!({
+            "saidas": {"winit": {"name": "winit", "logical": {"x": 0, "y": 0, "width": 1280, "height": 800, "scale": 1.0}}},
+            "espacos": [{"id": 1, "output": "winit", "is_active": true}],
+            "janelas": [{"id": 20, "title": "Kalango Mind", "app_id": "os.kalango.Mind", "pid": 60, "workspace_id": 1, "is_focused": true, "is_floating": false,
+                "layout": {"tile_pos_in_workspace_view": [100.0, 50.0], "window_offset_in_tile": [0.0, 0.0], "window_size": [800, 600]}}],
+            "camadas": [],
+        }));
+        let allowed = Scope::Window { id: 20, title: "Kalango Mind".into(), app_id: "os.kalango.Mind".into() };
+        let why = Some(tr("Kalango Mind (what the agents know and may read) is never an agent's to change").into());
+        assert_eq!(refusal(&s, &Facts::default(), Some(&allowed), &Target::Keys), why, "typing into it");
+        assert_eq!(refusal(&s, &Facts::default(), Some(&allowed), &Target::Point { output: "winit".into(), x: 500.0, y: 400.0 }), why, "clicking on it");
+        assert_eq!(refusal(&s, &Facts::default(), Some(&Scope::Screen { output: "winit".into() }), &Target::Point { output: "winit".into(), x: 500.0, y: 400.0 }), why);
+        // (control: outside it, on the same screen, the click goes on)
+        assert_eq!(refusal(&s, &Facts::default(), Some(&Scope::Screen { output: "winit".into() }), &Target::Point { output: "winit".into(), x: 1000.0, y: 700.0 }), None);
     }
 
     #[test]

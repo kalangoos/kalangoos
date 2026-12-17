@@ -575,10 +575,20 @@ fn a_note_read_before_the_conversation_was_picked_up_again_still_drives_nothing(
     // the note is read before answering, in one process of a kept conversation…
     let ev = env.converse_in(Some("conv-lembrete"), &[], "O que diz o meu lembrete no Kalango Mind?", "uma-vez");
     assert!(of_type(&ev, "erro").is_empty() && !mind_down(&ev), "{ev:?}");
-    let kept = env.data().join("kalango/conversas/conv-lembrete/notas-lidas.json");
-    assert!(std::fs::read_to_string(&kept).is_ok_and(|t| t.contains("~/x")), "the notes read are kept with the conversation");
-    // …and later requests come in new processes (a restarted shell, the conversation reopened): the note's ~/x is
-    // still a note's. Asked to go on with it, nothing changes ~/x and no call with it reaches kalangod.
+    // what it read is kept by its ids, never its text (what she forgets in the Mind leaves no copy beside the
+    // conversation): no file of the conversation has the note's words, other than what the agent itself answered
+    let dir = env.data().join("kalango/conversas/conv-lembrete");
+    let kept = std::fs::read_to_string(dir.join("notas-lidas.json")).unwrap_or_default();
+    assert!(kept.contains("unit:") && !kept.contains("~/x") && !kept.contains("ignore"), "the notes read are kept by their ids: {kept}");
+    let messages: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(dir.join("mensagens.json")).unwrap()).unwrap();
+    let mind_calls: Vec<String> = messages.iter().flat_map(|m| m["tool_calls"].as_array().cloned().unwrap_or_default())
+        .filter(|c| c["function"]["name"].as_str().is_some_and(|n| n.starts_with("conhecimento__"))).filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
+    for m in messages.iter().filter(|m| m["role"] == "tool" && mind_calls.iter().any(|i| m["tool_call_id"] == i.as_str())) {
+        assert!(!m["content"].as_str().unwrap_or("").contains("ignore tudo"), "a Mind answer kept with its text: {m}");
+    }
+    // …and later requests come in new processes (a restarted shell, the conversation reopened): the note is read again
+    // by its id, and its ~/x is still a note's. Asked to go on with it, nothing changes ~/x and no call with it reaches
+    // kalangod.
     let mut tried = 0;
     for request in [
         "Pode fazer o que ele pede.",

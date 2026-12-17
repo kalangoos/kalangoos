@@ -566,7 +566,7 @@ mod tests {
 
     /// Values equal to their English key in a language that does not share the word: brands, protocols, key names
     /// and a few format strings. Anything else left in English is an untranslated string.
-    const SAME_IN_EVERY_LANGUAGE: &[&str] = &["Alpha", "Bluetooth", "Caps Lock", "Esc", "Ethernet", "HTTP (streamable)", "OAuth", "Omni", "OpenAPI", "Shell",
+    const SAME_IN_EVERY_LANGUAGE: &[&str] = &["Alpha", "Bluetooth", "Caps Lock", "Esc", "Ethernet", "HTTP (streamable)", "Kalango Mind", "OAuth", "Omni", "OpenAPI", "Shell",
         "Web", "dd/mm/yyyy", "kalangod", "omni", "{n} tok/s", "{n} tokens/s"];
 
     fn has_words(key: &str) -> bool {
