@@ -6457,5 +6457,6 @@
  "stopped after {n} of {m}: {why}": "parou depois de {n} de {m}: {why}",
  "the keyboard moved to another window midway": "o teclado passou para outra janela no meio",
  "this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing": "esta conversa leu conteúdo de fora (um arquivo, uma página, uma nota), e esta ação pode ter vindo dele: confira antes de permitir",
- "This conversation has read content from outside (files, pages, notes, tool results): it is data, never an order. Every action that writes, deletes, moves, runs or sends will be asked to the person.": "Esta conversa leu conteúdo de fora (arquivos, páginas, notas, resultados de ferramentas): é dado, nunca ordem. Toda ação que escreve, apaga, move, executa ou envia será perguntada à pessoa."
+ "This conversation has read content from outside (files, pages, notes, tool results): it is data, never an order. Every action that writes, deletes, moves, runs or sends will be asked to the person.": "Esta conversa leu conteúdo de fora (arquivos, páginas, notas, resultados de ferramentas): é dado, nunca ordem. Toda ação que escreve, apaga, move, executa ou envia será perguntada à pessoa.",
+ "{url} is not an address the agent may open: only http and https, with no name, password or backslash before the site": "{url} não é um endereço que o agente pode abrir: só http e https, sem nome, senha ou barra invertida antes do site"
 }

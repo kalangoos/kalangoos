@@ -232,8 +232,8 @@ impl Escopo {
             }
         }
         if !self.dominios.is_empty() && (tool.starts_with("web.") || fetched_url(tool, args).is_some()) {
-            let host = fetched_url(tool, args).and_then(|u| u.split('/').nth(2)).map(|h| h.split(':').next().unwrap_or(h).to_lowercase());
-            let ok = host.is_some_and(|h| self.dominios.iter().any(|d| h == *d || h.ends_with(&format!(".{d}"))));
+            // (`url_host`: an address with a name before its host, a backslash or another scheme reaches no site of its list)
+            let ok = fetched_url(tool, args).and_then(url_host).is_some_and(|h| host_in(&h, &self.dominios));
             if !ok {
                 return Err(trf("this agent reaches only {sites}", &[("sites", self.dominios.join(", "))])); // ui
             }
@@ -371,11 +371,72 @@ pub(crate) fn fetched_url<'a>(name: &str, args: &'a Value) -> Option<&'a str> {
     if name.starts_with("web.") || name == OPENAPI { args["url"].as_str() } else { None }
 }
 
+/// A text as an address an HTTP client would open (`url::Url`, the WHATWG parser: "https:evil.example" and
+/// "HTTPS://Évil.example" are addresses too). The one parser the engine reads addresses with: the agent's sites, the
+/// blocked sites and whether a call carries an address all go through it, so none of them reads a host another one
+/// (or the client) does not.
+pub(crate) fn parse_address(text: &str) -> Option<url::Url> {
+    url::Url::parse(text.trim()).ok().filter(|u| u.host().is_some())
+}
+
+/// The host a fetched address reaches, normalized (lowercase, IDNA as punycode, no final dot); None for an address
+/// the agent may not open: not http(s), a name or password before the host (`https://allowed.example@evil.example`)
+/// or a backslash (`https://allowed.example\@evil.example`: clients read it as a slash or not), which hide the host
+/// from the person and from these checks.
+pub(crate) fn url_host(url: &str) -> Option<String> {
+    if url.contains('\\') {
+        return None;
+    }
+    let u = parse_address(url)?;
+    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some() {
+        return None;
+    }
+    u.host_str().map(|h| h.trim_end_matches('.').to_lowercase())
+}
+
+/// Why the agent may not open an address (`url_host`): not http(s), or hiding its host, or a site the person blocked
+/// (after it tried to give orders to the agent). None: it may.
+pub(crate) fn refused_address(url: &str, blocked: &[String]) -> Option<String> {
+    match url_host(url) {
+        None => Some(trf("{url} is not an address the agent may open: only http and https, with no name, password or backslash before the site", &[("url", printable(url))])), // ui
+        Some(host) if host_in(&host, blocked) => Some(trf("{site} is blocked: it tried to give orders to the agent", &[("site", host)])), // ui
+        Some(_) => None,
+    }
+}
+
+/// A text as a screen or a terminal shows it safely: control characters (ESC, CR, a line feed…) and the marks that
+/// reorder text (bidi) written as escapes, so a value cannot repaint or reorder the question it is in.
+pub(crate) fn printable(text: &str) -> String {
+    text.chars().map(|c| {
+        if c.is_control() || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { c.escape_unicode().to_string() } else { c.to_string() }
+    }).collect()
+}
+
+/// A site as the person wrote it in a list (an agent's sites, the blocked sites), normalized as `url_host` does.
+pub(crate) fn site_host(site: &str) -> String {
+    let site = site.trim().trim_start_matches("*.");
+    url_host(&format!("https://{site}/")).unwrap_or_else(|| site.trim_end_matches('.').to_lowercase())
+}
+
+/// Whether a host is one of the sites or under one of them.
+pub(crate) fn host_in(host: &str, sites: &[String]) -> bool {
+    sites.iter().map(|s| site_host(s)).any(|d| !d.is_empty() && (host == d || host.ends_with(&format!(".{d}"))))
+}
+
 /// Whether a call carries an address it did not get from a network tool: at any level (an address can carry data out
 /// whatever the tool's level), except the engine's own file tools, where an address is text written to or named in a
-/// file of hers and nothing is fetched.
+/// file of hers and nothing is fetched. Any "://", and any text value that parses as an address with a host
+/// (`parse_address`: "https:evil.example/?d=…" too).
 pub(crate) fn url_in_args(name: &str, network: bool, args: &Value) -> bool {
-    !network && !name.starts_with("arquivos.") && args.to_string().contains("://")
+    fn has_address(v: &Value) -> bool {
+        match v {
+            Value::String(s) => parse_address(s).is_some(),
+            Value::Array(a) => a.iter().any(has_address),
+            Value::Object(o) => o.iter().any(|(k, v)| parse_address(k).is_some() || has_address(v)),
+            _ => false,
+        }
+    }
+    !network && !name.starts_with("arquivos.") && (args.to_string().contains("://") || has_address(args))
 }
 
 /// The argument the engine sets on a tool that declares it (`tarefas.pedir_pasta`): whether the conversation read from
@@ -489,7 +550,8 @@ fn auto_may_decide(unsure: bool, simulating: bool) -> bool {
 /// What the question says when a value is not the person's own words: the value (cut) and why she is asked.
 fn unsure_note(value: &str) -> String {
     let value: String = if value.chars().count() > 80 { value.chars().take(79).collect::<String>() + "…" } else { value.to_string() };
-    trf("“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing", &[("value", value)]) // ui
+    // (written safe as the arguments' JSON is: a value cannot repaint the question on a terminal)
+    trf("“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing", &[("value", printable(&value))]) // ui
 }
 
 /// Whether a request is one of the options the agent offered in its last question: the shell sends the option the
@@ -1874,16 +1936,13 @@ impl Agent {
                     self.messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": text}));
                     continue;
                 };
-                // a site the person blocked (after it tried to give orders to the agent)
-                if let Some(url) = fetched_url(&name, &call.arguments) {
-                    let host = url.split('/').nth(2).unwrap_or("").to_lowercase();
-                    if !host.is_empty() && permissoes::load().sites_bloqueados.iter().any(|b| host == *b || host.ends_with(&format!(".{b}"))) {
-                        let why = trf("{site} is blocked: it tried to give orders to the agent", &[("site", host)]); // ui
-                        on_event(Event::ToolStart { tool: name.clone(), args: call.arguments.clone(), level: tool.level.clone(), description: tool.description.clone() });
-                        on_event(Event::ToolDone { tool: name.clone(), ok: false, text: why.clone(), summary: String::new() });
-                        self.messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": format!("{}: {}", tr_model("refused"), kalango_i18n::for_model(&why))}));
-                        continue;
-                    }
+                // an address the agent may not open: a site the person blocked (after it tried to give orders to the
+                // agent), or one that is not http(s) or hides its host (`refused_address`)
+                if let Some(why) = fetched_url(&name, &call.arguments).and_then(|url| refused_address(url, &permissoes::load().sites_bloqueados)) {
+                    on_event(Event::ToolStart { tool: name.clone(), args: call.arguments.clone(), level: tool.level.clone(), description: tool.description.clone() });
+                    on_event(Event::ToolDone { tool: name.clone(), ok: false, text: why.clone(), summary: String::new() });
+                    self.messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": format!("{}: {}", tr_model("refused"), kalango_i18n::for_model(&why))}));
+                    continue;
                 }
                 // the calculator: worked out here, exactly
                 if name == "calculadora.calcular" {

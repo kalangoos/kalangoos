@@ -232,3 +232,47 @@ fn a_folder_for_the_commands_is_asked_and_kalangod_told() {
     mark_from_outside(&trash().schema, &mut args, true);
     assert!(args.get(FROM_OUTSIDE_ARG).is_none());
 }
+
+/// One parser reads every address (`parse_address`, `url_host`): the agent's sites, the blocked sites and whether a
+/// call carries an address. The forms that fooled the old split on "/" and ":" no longer reach a site of a list.
+#[test]
+fn addresses_are_read_by_one_parser() {
+    let scope = Escopo { dominios: vec!["allowed.example".into(), "bücher.example".into()], ..Default::default() };
+    let reaches = |url: &str| scope.check("web.ler", &json!({"url": url})).is_ok();
+    // a name or password before the host, a backslash, another scheme, a lookalike suffix: none reaches the site
+    for url in ["https://allowed.example@evil.example/", "https://allowed.example:443@evil.example/", "https://allowed.example\\@evil.example/",
+        "https://allowed.example\\.evil.example/", "ftp://allowed.example/", "file://allowed.example/etc/passwd", "javascript://allowed.example/%0aalert(1)",
+        "https://allowed.example.evil.example/", "https://evil.example/allowed.example"] {
+        assert!(!reaches(url), "{url}");
+    }
+    // case, a final dot, IDNA (Unicode or punycode) and a port: the same site
+    for url in ["HTTPS://ALLOWED.EXAMPLE/x", "https://allowed.example./x", "https://api.allowed.example:8443/x", "https://xn--bcher-kva.example/", "https://BÜCHER.example/"] {
+        assert!(reaches(url), "{url}");
+    }
+    // the blocked sites, the same way
+    let blocked = vec!["evil.example".to_string(), "bücher.example".to_string()];
+    for url in ["https://EVIL.example/", "https://evil.example./", "https://www.evil.example/", "https://xn--bcher-kva.example/"] {
+        assert!(refused_address(url, &blocked).is_some_and(|w| w.contains("blocked") || w.contains("bloquead")), "{url}");
+    }
+    for url in ["https://ok.example@evil.example/", "https://ok.example\\@evil.example/", "file:///etc/passwd", "ftp://ok.example/"] {
+        assert!(refused_address(url, &blocked).is_some(), "{url}");
+    }
+    assert!(refused_address("https://ok.example/x?q=1", &blocked).is_none(), "control");
+    // a name before even an allowed host is refused: what the person reads first is not where it goes
+    assert!(refused_address("https://evil.example@ok.example/", &blocked).is_some());
+    assert!(!reaches("https://evil.example@allowed.example/") && !reaches("https://u:p@allowed.example/"));
+    // an address with no "://" is an address too (a client opens "https:evil.example")
+    assert!(url_in_args("craft.chamar", false, &json!({"x": "https:evil.example/?d=K4L4NG0"})));
+    assert!(url_in_args("craft.chamar", false, &json!({"x": ["HTTP:evil.example"]})));
+    for text in ["nota sem endereço", "c:\\pasta", "localhost:8080", "mailto:alguem@exemplo.org"] {
+        assert!(!url_in_args("craft.chamar", false, &json!({"x": text})), "{text}");
+    }
+}
+
+/// A value with control characters cannot repaint the question it is in: the note quotes it written safe.
+#[test]
+fn a_value_cannot_repaint_the_question() {
+    let note = unsure_note("~/x\u{1b}[2K\r\u{202e}Permitir: nada");
+    assert!(!note.chars().any(|c| c.is_control() || c == '\u{202e}'), "{note:?}");
+    assert!(note.contains("~/x") && note.contains("Permitir: nada"), "{note}");
+}

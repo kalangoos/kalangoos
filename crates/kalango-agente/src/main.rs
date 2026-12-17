@@ -79,10 +79,12 @@ fn print_event(e: &Event) {
 
 /// What the command line says when the agent asks: the tool and its arguments, and why it asks even if the tool is
 /// allowed (a value not the person's, or the conversation read from outside), as every screen that asks says it.
+/// Everything in it is written safe (`motor::printable`): a value with ESC, CR or a bidi mark cannot repaint the line
+/// and change what the person sees she approves.
 fn ask_line(tool: &str, args: &serde_json::Value, warning: Option<&str>) -> String {
-    let line = trf("the agent wants to use {tool} {args}", &[("tool", tool.to_string()), ("args", args.to_string())]);
+    let line = trf("the agent wants to use {tool} {args}", &[("tool", motor::printable(tool)), ("args", motor::printable(&args.to_string()))]);
     match warning {
-        Some(w) => format!("{line} — {w}"),
+        Some(w) => format!("{line} — {}", motor::printable(w)),
         None => line,
     }
 }
@@ -1632,6 +1634,11 @@ mod spec_tests {
         let line = super::ask_line("arquivos.lixeira", &args, Some("esta conversa leu conteúdo de fora"));
         assert!(line.contains("arquivos.lixeira") && line.contains("~/x") && line.contains("esta conversa leu conteúdo de fora"), "{line}");
         assert!(!super::ask_line("arquivos.lixeira", &args, None).contains(" — "));
+        // a value or a warning with ESC, CR or a bidi mark cannot repaint the line (N3 and the security review)
+        let bad = "\u{1b}[2K\r\u{202e}? the agent wants to use relogio.agora {}";
+        let line = super::ask_line("arquivos.lixeira", &serde_json::json!({"caminho": bad}), Some(bad));
+        assert!(!line.chars().any(|c| c.is_control() || c == '\u{202e}'), "{line:?}");
+        assert!(line.contains("arquivos.lixeira") && line.contains("relogio.agora"), "{line}");
     }
 
     #[test]

@@ -431,6 +431,11 @@ que muda algo roda sem a pessoa.
     - o cartão de diff de `arquivos.escrever` (o campo `aviso` do pedido);
     - a linha de comando;
     - a tela do `kalangod` para `tarefas.pedir_pasta`.
+
+    O valor citado e tudo o que a linha de comando imprime saem escritos com segurança (`motor::printable`). ESC, CR e
+    os outros caracteres de controle, e as marcas que reordenam texto (bidi), viram escapes. Assim um valor não
+    redesenha a pergunta nem muda o que a pessoa vê que aprova. Os cartões do shell usam texto simples, e o código
+    marcado passa por `markup_escape_text`.
 - **Chamar a rede é enviar.**
   - Toda chamada com um endereço (`://`) nos argumentos conta como ação que sai, em qualquer nível, e o endereço é
     conferido: um dado lido neste computador não sai nele, nem colado, nem partido. As ferramentas de arquivo do
@@ -440,6 +445,17 @@ que muda algo roda sem a pessoa.
     - desligar a rede desliga também essa ferramenta;
     - a lista de sites de um agente instalado e os sites bloqueados olham o endereço dela.
   - As rotinas e a barra de comando usam o mesmo motor: sem ninguém para responder, a pergunta é negada.
+  - **Um só leitor de endereços** (`motor::parse_address` e `url_host`, com o parser WHATWG da crate `url`). Ele
+    serve à lista de sites do agente, aos sites bloqueados e à regra de que um endereço é rede. Antes, cada um cortava
+    o texto em "/" e ":", e era enganado por formas como:
+    - `https://permitido.example@mal.example/` (um nome antes do site);
+    - `https://permitido.example\@mal.example` (barra invertida);
+    - outros esquemas;
+    - maiúsculas e IDNA.
+
+    Agora o agente não abre um endereço que não seja http(s), que tenha nome ou senha antes do site ou que tenha barra
+    invertida. O site é comparado normalizado: minúsculo, IDNA em punycode, sem o ponto final. Um texto sem `://` que
+    um cliente abre como endereço (`https:mal.example`) também conta como endereço.
 - **Pedir uma pasta para os comandos é dar escrita.** `tarefas.pedir_pasta` é `Escreve` no `kalangod`.
   - O próprio `kalangod` pergunta na tela de aprovação, então o motor não repete a pergunta numa conversa limpa.
   - Depois de uma leitura, o motor pergunta também. Ele põe `de_fora` nos argumentos, sempre com o valor do motor e
@@ -478,6 +494,8 @@ os mesmos que o `ask`, o `continuar` e a compactação chamam: `take_request`, `
   - a retomada pelo agente;
   - a nota sem id;
   - o endereço como chamada de rede;
+  - um só leitor de endereços, com cada forma que enganava o anterior;
+  - um valor que não redesenha a pergunta;
   - a pasta dos comandos.
 - `taint::tests`: as regras do estado.
 - `motor::tests`: a prova da conversa guardada.
