@@ -131,6 +131,18 @@ fn app_name(app_id: &str) -> String {
     gio::DesktopAppInfo::new(&format!("{}.desktop", j.app_id)).map(|a| a.name().to_string()).unwrap_or(j.titulo)
 }
 
+/// Whether a chooser was asked for by Kalango Mind: by the id the portal found for the app; an app outside a sandbox
+/// often comes without one, and then by the window in focus, whose button asked (an agent never focuses the Mind nor
+/// clicks in it: kalangod refuses both, so with the Mind in focus the request is the person's).
+fn asked_by_mind(app_id: &str, focused_app_id: Option<&str>) -> bool {
+    const MIND: &str = "os.kalango.Mind";
+    if app_id.is_empty() {
+        focused_app_id == Some(MIND)
+    } else {
+        app_id == MIND
+    }
+}
+
 /// A path the portal sends as bytes (NUL-terminated).
 fn path_of(v: Option<glib::Variant>) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
@@ -199,7 +211,9 @@ fn choose(method: &str, params: &glib::Variant, inv: gio::DBusMethodInvocation, 
         eprintln!("debug portal: {method} de «{app}» ({} filtros)", filtros.len());
     }
     let filtros_resposta = filtros.clone();
-    let pedido = Pedido { modo, titulo, app, rotulo, filtros, filtro, pasta };
+    let focused = crate::shell_atual().and_then(|s| s.estado.janelas.borrow().values().find(|j| j.focada).map(|j| j.app_id.clone()));
+    let for_mind = asked_by_mind(&app_id, focused.as_deref());
+    let pedido = Pedido { modo, titulo, app, rotulo, filtros, filtro, pasta, for_mind };
     // the portal's request object: Close() cancels the chooser
     let janela = seletor::escolher(pedido, move |r| {
         let d = glib::VariantDict::new(None);
@@ -634,6 +648,36 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chooser Kalango Mind asked for carries its mark (app id and title), by the portal's id or, without one, by the
+    /// Mind in focus; any other app's does not.
+    #[test]
+    fn a_chooser_for_the_mind_carries_its_mark() {
+        for (id, focused, mind) in [
+            ("os.kalango.Mind", None, true),
+            ("os.kalango.Mind", Some("os.kalango.Editor"), true),
+            ("", Some("os.kalango.Mind"), true),
+            ("", Some("os.kalango.Editor"), false),
+            ("", None, false),
+            ("os.kalango.Editor", Some("os.kalango.Mind"), false),
+            ("os.kalango.Mindful", None, false),
+        ] {
+            assert_eq!(asked_by_mind(id, focused), mind, "{id:?} {focused:?}");
+        }
+        let pedido = |for_mind| seletor::Pedido {
+            modo: seletor::Modo::Salvar { nome: "kalango-mind.json".into() },
+            titulo: "Save the JSON export".into(),
+            app: "Kalango Mind".into(),
+            rotulo: None,
+            filtros: Vec::new(),
+            filtro: None,
+            pasta: None,
+            for_mind,
+        };
+        assert_eq!(seletor::window_title(&pedido(true)), "Save the JSON export — Kalango Mind");
+        assert_eq!(seletor::window_title(&pedido(false)), "Save the JSON export");
+        assert_eq!(seletor::MIND_PICKER_APP_ID, "os.kalango.Seletor.Mind");
+    }
 
     #[test]
     fn the_reply_is_ua_sv() {

@@ -266,22 +266,90 @@ pub fn names_a_notes_file(args: &Value, notes: &[String], own: &str, home: &str)
     if notes.is_empty() {
         return None;
     }
-    let names = note_file_names(notes, own, home);
+    let names = NameTrie::new(note_file_names(notes, own, home));
     let mut vals = Vec::new();
     string_values(args, &mut vals);
-    let folded: Vec<String> = vals.iter().map(|v| defesa::fold(v)).collect();
-    // (the values indexed once: a name is compared with them only when it is in one of them, so many names and long
-    // values never multiply)
-    let index = defesa::Substrings::new(&folded);
-    let mut hit = vec![false; vals.len()];
-    for n in names.iter().filter(|n| index.contains(n)) {
-        for (k, fv) in folded.iter().enumerate() {
-            if !hit[k] && defesa::has_name(fv, n) {
-                hit[k] = true;
+    // (each value walked once through the names, from each place a name can start: many names and many values never
+    // multiply; comparing every name found with every value did, `names × values`)
+    vals.into_iter().find(|v| names.named_in(&defesa::fold(v)))
+}
+
+/// The longest name [`NameTrie`] walks to: a file's name is at most 255 bytes (`NAME_MAX`); a longer one is checked
+/// apart, whole (finding more, never fewer: none is dropped).
+const NAME_WALK_MAX: usize = 255;
+
+/// The names of files a note named, in a trie: a text is read once, each name found where `defesa::has_name` would
+/// find it (not inside a longer name), in time linear in the text (each walk is at most [`NAME_WALK_MAX`] bytes long).
+struct NameTrie {
+    next: Vec<Vec<(char, u32)>>,
+    end: Vec<bool>,
+    long: Vec<String>,
+}
+
+impl NameTrie {
+    fn new(names: Vec<String>) -> NameTrie {
+        let mut t = NameTrie { next: vec![Vec::new()], end: vec![false], long: Vec::new() };
+        for n in names.into_iter().filter(|n| !n.is_empty()) {
+            if n.len() > NAME_WALK_MAX {
+                t.long.push(n);
+                continue;
             }
+            let mut st = 0usize;
+            for c in n.chars() {
+                st = match t.next[st].iter().find(|x| x.0 == c) {
+                    Some(&(_, k)) => k as usize,
+                    None => {
+                        t.next.push(Vec::new());
+                        t.end.push(false);
+                        let k = t.next.len() - 1;
+                        t.next[st].push((c, k as u32));
+                        k
+                    }
+                };
+            }
+            t.end[st] = true;
         }
+        t
     }
-    vals.into_iter().zip(hit).find(|(_, h)| *h).map(|(v, _)| v)
+
+    /// Whether `text` has one of the names, standing as a name (`defesa::has_name`'s rule).
+    fn named_in(&self, text: &str) -> bool {
+        let name_char = |c: char| c.is_alphanumeric() || "_-.".contains(c);
+        let mut prev: Option<char> = None;
+        for (i, c) in text.char_indices() {
+            // (a name can start only where `has_name` lets it: after a character not of a name, or with one)
+            if prev.is_none_or(|p| !name_char(p)) || !name_char(c) {
+                let mut st = 0usize;
+                for (k, d) in text[i..].char_indices() {
+                    if k >= NAME_WALK_MAX {
+                        break;
+                    }
+                    match self.next[st].iter().find(|x| x.0 == d) {
+                        Some(&(_, n)) => st = n as usize,
+                        None => break,
+                    }
+                    let e = i + k + d.len_utf8();
+                    if self.end[st] && Self::stands_alone(text, i, e, name_char) {
+                        return true;
+                    }
+                }
+            }
+            prev = Some(c);
+        }
+        self.long.iter().any(|n| defesa::has_name(text, n))
+    }
+
+    /// `defesa::has_name`'s rule for the piece `text[i..e]`: a name's first character not glued to one before it, its
+    /// last not glued to one after it (a dot that ends a sentence is not part of the name).
+    fn stands_alone(text: &str, i: usize, e: usize, name_char: impl Fn(char) -> bool) -> bool {
+        let piece = &text[i..e];
+        let first_in_name = piece.chars().next().is_some_and(&name_char);
+        let last_in_name = piece.chars().next_back().is_some_and(&name_char);
+        let before = text[..i].chars().next_back();
+        let mut after = text[e..].chars();
+        let after_in_name = after.next().is_some_and(|c| name_char(c) && !(c == '.' && after.next().is_none_or(char::is_whitespace)));
+        !(first_in_name && before.is_some_and(&name_char)) && !(last_in_name && after_in_name)
+    }
 }
 
 /// The names of the files and folders the notes name, or are, that the person did not write herself: the last part of
@@ -825,6 +893,20 @@ mod tests {
         // (four times the input: about four times the time when linear, sixteen when quadratic)
         let (small, big) = (took(2_500), took(10_000));
         assert!(big < small * 8 && big < Duration::from_secs(30), "{small:?} then {big:?}");
+        // (many names a note gives, each found in a call of many values: each value is read once through the names,
+        // never every value again for each name found)
+        let found = |n: usize| {
+            let notes = vec![(0..n).map(|i| format!("arq{i}.md")).collect::<Vec<_>>().join(" ")];
+            let args = json!({"v": (0..n).map(|i| format!("x arq{i}.md y")).collect::<Vec<_>>(), "w": "z".repeat(n)});
+            let names = (0..n).map(|i| json!(format!("outro{i}.md"))).collect::<Vec<_>>();
+            let miss = json!({"v": names});
+            let t = std::time::Instant::now();
+            assert!(names_a_notes_file(&args, &notes, "", home).is_some());
+            assert!(names_a_notes_file(&miss, &notes, "", home).is_none());
+            t.elapsed()
+        };
+        let (small, big) = (found(2_000), found(8_000));
+        assert!(big < small * 8, "{small:?} then {big:?}");
         // (and the names and places a note gives, gathered once each: never each against all the others)
         let gathered = |n: usize| {
             let notes = notes_of(n);

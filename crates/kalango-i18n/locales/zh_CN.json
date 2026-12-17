@@ -6453,5 +6453,7 @@
  "Kalango Mind: {n} results": "Kalango Mind：{n} 条结果",
  "Kalango Mind: showed a note": "Kalango Mind：已显示一条笔记",
  "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "“{value}”不是你写的，而且此对话读取了外部内容：允许前请先检查",
- "the request's parts are not valid": "请求的各部分无效"
+ "the request's parts are not valid": "请求的各部分无效",
+ "stopped after {n} of {m}: {why}": "在 {m} 个中的第 {n} 个后停止：{why}",
+ "the keyboard moved to another window midway": "键盘中途转到了另一个窗口"
 }

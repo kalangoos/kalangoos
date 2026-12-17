@@ -512,8 +512,44 @@ fn digitar(c: &Ctx, args: &Value) -> Result<Out, String> {
     let n = text.chars().count();
     act(c, args,
         &|s| trf("typed {n} characters in “{w}”", &[("n", n.to_string()), ("w", s.scope_title.clone())]),
-        &|s, _| s.helper.request(json!({"op": "digitar", "texto": text})).map(|_| None),
+        &|s, scr| {
+            // one character at a time, each after a fresh look at where the keyboard goes
+            let chars: Vec<String> = text.chars().map(String::from).collect();
+            let first = scr.focused().map(|w| w.id);
+            send_guarded(s, &chars, |s| keys_now(c, s, first), |s, ch| s.helper.request(json!({"op": "digitar", "texto": ch})).map(|_| ()))
+                .map(|_| None)
+        },
         &|_, _| Ok(vec![Target::Keys]))
+}
+
+/// Sends `units` one by one, `check` before each: a sequence that moves the keyboard midway (a key that opens Kalango
+/// Mind, a password prompt that takes the focus) stops there, never typing on into what opened. Checked once for the
+/// whole sequence, the 2nd to the 20th repeat of a key went wherever the 1st had sent the focus.
+fn send_guarded<S, U>(s: &mut S, units: &[U], mut check: impl FnMut(&mut S) -> Result<(), String>, mut send: impl FnMut(&mut S, &U) -> Result<(), String>) -> Result<(), String> {
+    for (i, u) in units.iter().enumerate() {
+        if let Err(why) = check(s) {
+            return Err(if i == 0 { why } else { trf("stopped after {n} of {m}: {why}", &[("n", i.to_string()), ("m", units.len().to_string()), ("why", why)]) });
+        }
+        send(s, u)?;
+    }
+    Ok(())
+}
+
+/// Whether the keyboard may still be used, as the screen is now: the rules for keys (`screen::refusal`: Kalango Mind,
+/// the approval, a terminal, the session's scope), and the focus still on the window the action began in (another
+/// window that took it was never checked for a password field).
+fn keys_now(c: &Ctx, s: &mut Session, first: Option<u64>) -> Result<(), String> {
+    let st = state(c)?;
+    let facts = sc::facts(&st.screen, &st.approvals, c.peer.uid);
+    let scr = sc::read_screen(&mut s.helper)?.1;
+    keys_refusal(&scr, &facts, &s.scope, first).map_or(Ok(()), |why| Err(trf("refused: {why}", &[("why", why)])))
+}
+
+/// [`keys_now`]'s rule, on a screen already read.
+fn keys_refusal(scr: &Screen, facts: &screen::Facts, scope: &Scope, first: Option<u64>) -> Option<String> {
+    screen::refusal(scr, facts, Some(scope), &Target::Keys).or_else(|| {
+        (scr.focused().map(|w| w.id) != first).then(|| tr("the keyboard moved to another window midway").to_string())
+    })
 }
 
 fn teclas(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -525,11 +561,11 @@ fn teclas(c: &Ctx, args: &Value) -> Result<Out, String> {
     let k2 = k.clone();
     act(c, args,
         &|s| trf("pressed {keys} in “{w}”", &[("keys", k2.clone()), ("w", s.scope_title.clone())]),
-        &|s, _| {
-            for _ in 0..times {
-                s.helper.request(json!({"op": "teclas", "combo": k}))?;
-            }
-            Ok(None)
+        &|s, scr| {
+            let first = scr.focused().map(|w| w.id);
+            let units = vec![k.clone(); times as usize];
+            send_guarded(s, &units, |s| keys_now(c, s, first), |s, combo| s.helper.request(json!({"op": "teclas", "combo": combo})).map(|_| ()))
+                .map(|_| None)
         },
         &|_, _| Ok(vec![Target::Keys]))
 }
@@ -603,5 +639,66 @@ fn soltar(c: &Ctx, _args: &Value) -> Result<Out, String> {
     match st.screen.end(c.peer.uid, EndReason::Agent, &st.remote_control) {
         Some((w, n)) => Ok(Out::read(json!({"devolvida": true, "acoes": n}), trf("gave “{w}” back to the person after {n} actions", &[("w", w), ("n", n.to_string())]))),
         None => Ok(Out::read(json!({"devolvida": false}), tr("there was no screen session"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen_with_focus(focused: (u64, &str, &str)) -> Screen {
+        let win = |id: u64, title: &str, app: &str, x: f64| {
+            json!({"id": id, "title": title, "app_id": app, "pid": 60, "workspace_id": 1, "is_focused": id == focused.0, "is_floating": false,
+                "layout": {"tile_pos_in_workspace_view": [x, 50.0], "window_offset_in_tile": [0.0, 0.0], "window_size": [400, 600]}})
+        };
+        screen::parse_screen(&json!({
+            "saidas": {"winit": {"name": "winit", "logical": {"x": 0, "y": 0, "width": 1280, "height": 800, "scale": 1.0}}},
+            "espacos": [{"id": 1, "output": "winit", "is_active": true}],
+            "janelas": [win(21, "Notes", "os.kalango.Editor", 700.0), win(focused.0, focused.1, focused.2, 100.0)],
+            "camadas": [],
+        }))
+    }
+
+    /// A key sequence that opens Kalango Mind (or anything that takes the keyboard) midway stops before the next key:
+    /// every key event is sent only after a fresh look, and none reaches the Mind.
+    #[test]
+    fn keys_stop_when_the_mind_takes_the_keyboard_midway() {
+        let scope = Scope::Screen { output: "winit".into() };
+        let facts = screen::Facts::default();
+        let editor = screen_with_focus((21, "Notes", "os.kalango.Editor"));
+        for (when, then) in [
+            (screen_with_focus((20, "Kalango Mind", "os.kalango.Mind")), "the Mind"),
+            (screen_with_focus((22, "Save the JSON export", "os.kalango.Seletor.Mind")), "the Mind's chooser"),
+            (screen_with_focus((23, "Other", "os.kalango.Calculadora")), "another window"),
+        ] {
+            for at in [0usize, 1, 5, 19] {
+                // the screens as each look sees them: the editor until `at`, then what opened
+                let mut looks = 0usize;
+                let mut sent = Vec::new();
+                let units: Vec<usize> = (0..20).collect();
+                let r = send_guarded(
+                    &mut (),
+                    &units,
+                    |_| {
+                        let scr = if looks < at { &editor } else { &when };
+                        looks += 1;
+                        keys_refusal(scr, &facts, &scope, Some(21)).map_or(Ok(()), Err)
+                    },
+                    |_, u| {
+                        sent.push(*u);
+                        Ok(())
+                    },
+                );
+                assert!(r.is_err(), "{then} at {at}");
+                assert_eq!(sent, (0..at).collect::<Vec<_>>(), "{then} at {at}: nothing after it opened");
+            }
+        }
+        // (the focus staying where it was: every key goes)
+        let mut sent = 0;
+        let r = send_guarded(&mut (), &[0; 20], |_| keys_refusal(&editor, &facts, &scope, Some(21)).map_or(Ok(()), Err), |_, _| {
+            sent += 1;
+            Ok(())
+        });
+        assert_eq!((r, sent), (Ok(()), 20));
     }
 }

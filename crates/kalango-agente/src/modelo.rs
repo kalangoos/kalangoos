@@ -406,11 +406,29 @@ fn server_binary() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("KALANGO_LLAMA_SERVER") {
         return Some(p.into());
     }
-    let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../poc/.deps/src/llama.cpp/build/bin/llama-server"));
+    let checkout = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let mut candidates = vec![PathBuf::from("/usr/lib/kalango/llama-server")];
     candidates.extend(std::env::var_os("PATH").iter().flat_map(std::env::split_paths).map(|d| d.join("llama-server")));
-    candidates.push(dev);
+    candidates.push(checkout.join(DEV_SERVER));
+    // (a git worktree has no poc/.deps of its own: the main checkout's, which `poc/setup-deps.sh` built)
+    candidates.extend(main_checkout(&checkout).map(|m| m.join(DEV_SERVER)));
     candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Where `poc/setup-deps.sh` builds llama.cpp's server, inside a checkout.
+const DEV_SERVER: &str = "poc/.deps/src/llama.cpp/build/bin/llama-server";
+
+/// The main checkout of a git worktree at `dir` (its `.git` is a file, `gitdir: <main>/.git/worktrees/<name>`), or None.
+fn main_checkout(dir: &std::path::Path) -> Option<PathBuf> {
+    let git = std::fs::read_to_string(dir.join(".git")).ok()?;
+    worktree_main(&git)
+}
+
+/// [`main_checkout`] from the text of a worktree's `.git` file.
+fn worktree_main(git_file: &str) -> Option<PathBuf> {
+    let gitdir = git_file.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
+    let (main, _) = gitdir.rsplit_once("/.git/worktrees/")?;
+    Some(PathBuf::from(main))
 }
 
 fn post(endpoint: &Endpoint, target: &str, body: &Value, timeout: Duration) -> Result<Value, String> {
@@ -1285,5 +1303,24 @@ mod confidence_tests {
         assert_eq!(Confidence::from_logprobs(&json!({"content": [{"token": "a"}]})), None);
         let c = Confidence::from_logprobs(&json!({"content": [{"logprob": "x"}, {"logprob": -1.0}]})).unwrap();
         assert!((c.mean_prob - (-1.0_f64).exp()).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod server_tests {
+    use super::{main_checkout, worktree_main};
+    use std::path::PathBuf;
+
+    /// From a git worktree the model server is found where the main checkout built it (`poc/setup-deps.sh`).
+    #[test]
+    fn a_worktree_finds_the_main_checkouts_server() {
+        assert_eq!(worktree_main("gitdir: /src/kalangoos/.git/worktrees/agentes\n"), Some(PathBuf::from("/src/kalangoos")));
+        assert_eq!(worktree_main("gitdir: relative/x\n"), None);
+        assert_eq!(worktree_main(""), None);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".git"), "gitdir: /src/kalangoos/.git/worktrees/agentes\n").unwrap();
+        assert_eq!(main_checkout(dir.path()), Some(PathBuf::from("/src/kalangoos")));
+        std::fs::create_dir_all(dir.path().join("plain/.git")).unwrap();
+        assert_eq!(main_checkout(&dir.path().join("plain")), None, "a main checkout is no worktree");
     }
 }

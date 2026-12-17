@@ -6453,5 +6453,7 @@
  "Kalango Mind: {n} results": "Kalango Mind: {n} resultados",
  "Kalango Mind: showed a note": "Kalango Mind: mostró una nota",
  "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "“{value}” no es algo que hayas escrito, y esta conversación leyó contenido de fuera: revísalo antes de permitirlo",
- "the request's parts are not valid": "las partes del pedido no son válidas"
+ "the request's parts are not valid": "las partes del pedido no son válidas",
+ "stopped after {n} of {m}: {why}": "se detuvo tras {n} de {m}: {why}",
+ "the keyboard moved to another window midway": "el teclado pasó a otra ventana a mitad de camino"
 }

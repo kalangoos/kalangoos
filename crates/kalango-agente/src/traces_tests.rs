@@ -2300,3 +2300,41 @@ fn ids_are_random_and_never_zero() {
     let s1 = new_session_id();
     assert!(s1.starts_with("s-") && s1.len() == 18);
 }
+
+// ---------------------------------------------------------------- Kalango Mind in the traces
+
+/// What Kalango Mind showed (its tools' results, its part of the system prompt) goes into a trace only as the ids of
+/// what it showed, never its text, with content recording on (the default): what she forgets in the Mind is nowhere in
+/// Kalango Train. The rest of the system prompt and the other tools' results are kept as before.
+#[test]
+fn what_the_mind_showed_goes_into_traces_only_by_its_ids() {
+    let s = setup();
+    let t = begin(&s, Config::default(), "o que eu disse sobre o dentista?");
+    let note = "Dentista Dra. Bia Souza, terça 14h, CONSULTA-SECRETA-77";
+    let answer = format!("{{\"itens\":[{{\"id\":\"unit:aa11\",\"texto\":\"{note}\"}},{{\"id\":\"asr-bb22\",\"texto\":\"prefere manhã\"}}]}}");
+    let part = format!("\n\nExcerpts of their notes in Kalango Mind:\n{}", crate::defesa::envelope(crate::mind::SEARCH, &format!("- nota.md: {note}")));
+    t.set_mind_part(&part, vec!["unit:aa11".into()]);
+    let input = vec![
+        json!({"role": "system", "content": format!("PROMPT-BASE-KEPT{part}")}),
+        json!({"role": "user", "content": "o que eu disse sobre o dentista?"}),
+        assistant_call("c1", crate::mind::SEARCH, "{\"consulta\":\"dentista\"}"),
+        json!({"role": "tool", "tool_call_id": "c1", "content": crate::defesa::envelope(crate::mind::SEARCH, &answer)}),
+        assistant_call("c2", crate::mind::SHOW, "{\"id\":\"unit:aa11\"}"),
+        json!({"role": "tool", "tool_call_id": "c2", "content": answer.clone()}),
+        assistant_call("c3", "arquivos.listar", "{}"),
+        json!({"role": "tool", "tool_call_id": "c3", "content": "LISTA-DE-ARQUIVOS-KEPT"}),
+    ];
+    t.observe(&Event::ToolStart { tool: crate::mind::SEARCH.into(), args: json!({"consulta": "dentista"}), level: "observar".into(), description: String::new() });
+    t.observe(&Event::ToolDone { tool: crate::mind::SEARCH.into(), ok: true, text: answer.clone(), summary: String::new() });
+    let c = t.clock();
+    t.chat("m", &input, c, &reply("Anotado.", &[]));
+    t.end(&Ok(()));
+    s.rx.wait_for(3);
+    let raw = s.rx.raw();
+    for gone in ["CONSULTA-SECRETA-77", "Bia Souza", "prefere manhã"] {
+        assert!(!raw.contains(gone), "{gone} went into a trace");
+    }
+    for kept in ["unit:aa11", "asr-bb22", "PROMPT-BASE-KEPT", "LISTA-DE-ARQUIVOS-KEPT", "kalango.mind.ids"] {
+        assert!(raw.contains(kept), "{kept} is kept");
+    }
+}

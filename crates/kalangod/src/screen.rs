@@ -212,10 +212,14 @@ pub fn protected_window(w: &Window) -> Option<String> {
     None
 }
 
-/// Kalango Mind's window (and its dialogs, which carry its app id): by its app id, or a title that says it, whatever
-/// else the title says.
+/// Kalango Mind's window, its own dialogs (which carry its app id), and the system's file chooser opened for it (its
+/// export, its vault folder: the shell gives that chooser the app id `os.kalango.Seletor.Mind` and the Mind's name in
+/// its title, `arquivos_seletor::Pedido::for_mind`; an agent steering it would pick where what she knows is written):
+/// by app id, or a title that says it, whatever else the title says. A chooser opened for any other app is not.
 pub fn mind_window(w: &Window) -> bool {
-    w.app_id == "os.kalango.Mind" || w.title.contains("Kalango Mind") || w.title.contains(tr("Kalango Mind"))
+    matches!(w.app_id.as_str(), "os.kalango.Mind" | "os.kalango.Seletor.Mind")
+        || w.title.contains("Kalango Mind")
+        || w.title.contains(tr("Kalango Mind"))
 }
 
 /// Why a picture of `region` of `output` may not be taken: a window no agent ever sees is in it, wholly or in part
@@ -485,8 +489,11 @@ mod tests {
         for (title, app) in [
             ("Kalango Mind", "os.kalango.Mind"),
             ("Revisão", "os.kalango.Mind"),
-            ("Save the JSON export", "os.kalango.Mind"),
             ("Kalango Mind — Revisão", "kalango-mind-dev"),
+            // (the system's chooser, opened for the Mind's export: the shell's marks, each on its own)
+            ("Save the JSON export", "os.kalango.Seletor.Mind"),
+            ("Save the JSON export — Kalango Mind", "os.kalango.Seletor"),
+            ("Choose another folder… — Kalango Mind", "os.kalango.Seletor"),
         ] {
             for focused in [true, false] {
                 let s = parse_screen(&json!({

@@ -758,6 +758,9 @@ struct Inner {
     meta: HashMap<String, (String, bool)>,
     connectors: Vec<String>,
     st: Mutex<State>,
+    /// the Mind's part of this turn's system prompt and the ids it shows (`Turn::set_mind_part`): in the traces only the
+    /// ids, never the text
+    mind_part: Mutex<(String, Vec<String>)>,
 }
 
 /// One conversation turn being recorded. A cheap handle: disabled (no daemon, recording off) it holds nothing and
@@ -1027,6 +1030,7 @@ impl Turn {
             pasted: b.pasted.clone(),
             meta,
             connectors: b.connectors,
+            mind_part: Mutex::default(),
             st: Mutex::new(State {
                 // (what the person pasted is not their own words: the turn is tainted from its first call)
                 taint: b.taint.into_iter().chain((!b.pasted.is_empty()).then(|| PASTE.to_string())).collect(),
@@ -1045,6 +1049,16 @@ impl Turn {
                 pending_calls: Vec::new(),
             }),
         })))
+    }
+
+    /// The Mind's part of this turn's system prompt (`mind::block`) and the ids of what it shows: the traces keep the ids
+    /// in its place, never its text (what she forgets in the Mind is then nowhere in Kalango Train either).
+    pub fn set_mind_part(&self, part: &str, ids: Vec<String>) {
+        if let Some(i) = &self.0 {
+            if let Ok(mut m) = i.mind_part.lock() {
+                *m = (part.to_string(), ids);
+            }
+        }
     }
 
     /// The conversation holds a secret from before this turn (found in its history after the turn began).
@@ -1251,6 +1265,15 @@ impl Turn {
                     name: "kalango.tool.result",
                     time_ns: end_ns,
                     attrs: vec![("kalango.tool.result_omitted".into(), Attr::Str("secret".into()))],
+                });
+            } else if mind_read_tool(name) {
+                events.push(EventData {
+                    name: "kalango.tool.result",
+                    time_ns: end_ns,
+                    attrs: vec![
+                        ("kalango.tool.result_omitted".into(), Attr::Str("mind".into())),
+                        ("kalango.mind.ids".into(), Attr::List(mind_ids_in(text))),
+                    ],
                 });
             } else {
                 events.push(EventData { name: "kalango.tool.result", time_ns: end_ns, attrs: vec![("body".into(), Attr::Str(text.to_string()))] });
@@ -1544,6 +1567,25 @@ fn length_attr(base: &str, n: usize, coarse: bool) -> (String, Attr) {
 }
 
 const SECRET_RESULT_OMITTED: &str = "[omitted: secret tool result]";
+
+/// What a trace keeps in place of the Mind's part of the system prompt: the ids go beside it (`kalango.mind.ids`).
+const MIND_PART_OMITTED: &str = "[omitted: Kalango Mind's part, kept by its ids]";
+
+/// The Mind's tools that answer with what she keeps (`conhecimento.buscar`, `.ver`): in a trace, only the ids of what
+/// they showed (as a kept conversation keeps them, `motor::kept_messages`), so the Mind's forget reaches Kalango Train.
+fn mind_read_tool(name: &str) -> bool {
+    name == crate::mind::SEARCH || name == crate::mind::SHOW
+}
+
+/// The Mind's ids in a tool's result, as it came or inside the envelope of read content.
+fn mind_ids_in(text: &str) -> Vec<String> {
+    let inner = text
+        .strip_prefix(crate::defesa::ENVELOPE_OPEN)
+        .and_then(|r| r.split_once('\n'))
+        .map(|(_, r)| r.rsplit_once(crate::defesa::ENVELOPE_CLOSE).map_or(r, |(a, _)| a))
+        .unwrap_or(text);
+    crate::mind::ids_read(inner)
+}
 const SECRET_ARGS_OMITTED: &str = "[omitted: secret tool arguments]";
 const SECRET_CONTEXT_OMITTED: &str = "[omitted: secret in context]";
 
@@ -1628,6 +1670,33 @@ fn content_events(i: &Inner, input: &[Value], marks: &[Option<&str>], t: u64, se
             }
             return EventData { name, time_ns: t, attrs };
         }
+        // a Mind tool's result: the ids of what it showed, never its text
+        let mind_tool = m["tool_call_id"].as_str().and_then(|id| by_call.get(id)).filter(|n| role == "tool" && mind_read_tool(n));
+        if let Some(n) = mind_tool {
+            let mut attrs = vec![
+                ("role".into(), Attr::Str(role.into())),
+                ("content".into(), Attr::Str(crate::defesa::envelope(n, crate::mind::not_kept()))),
+                ("kalango.mind.ids".into(), Attr::List(mind_ids_in(&text))),
+                ("kalango.provenance".into(), Attr::Str(provenance)),
+            ];
+            if let Some(id) = m["tool_call_id"].as_str() {
+                attrs.push(("kalango.tool.call.id".into(), Attr::Str(trace_call_id(id))));
+            }
+            return EventData { name, time_ns: t, attrs };
+        }
+        // the system prompt: the Mind's part of it as its ids
+        let mut mind_ids = None;
+        let text = if role == "system" {
+            match i.mind_part.lock().ok().filter(|p| !p.0.is_empty() && text.contains(p.0.as_str())) {
+                Some(p) => {
+                    mind_ids = Some(p.1.clone());
+                    text.replace(p.0.as_str(), &format!("\n\n{MIND_PART_OMITTED}"))
+                }
+                None => text,
+            }
+        } else {
+            text
+        };
         let after_secret = role == "assistant" && first_secret.is_some_and(|f| idx > f);
         let shown = if after_secret && !text.is_empty() { SECRET_CONTEXT_OMITTED.to_string() } else { text };
         let content = if m["tool_calls"].is_array() {
@@ -1655,6 +1724,9 @@ fn content_events(i: &Inner, input: &[Value], marks: &[Option<&str>], t: u64, se
         };
         let mut attrs =
             vec![("role".into(), Attr::Str(role.into())), ("content".into(), content), ("kalango.provenance".into(), Attr::Str(provenance))];
+        if let Some(ids) = mind_ids {
+            attrs.push(("kalango.mind.ids".into(), Attr::List(ids)));
+        }
         // (a tool's result says which call it answers, so a reader can pair them)
         if let Some(id) = m["tool_call_id"].as_str().filter(|_| role == "tool") {
             attrs.push(("kalango.tool.call.id".into(), Attr::Str(trace_call_id(id))));

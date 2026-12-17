@@ -370,9 +370,15 @@ No motor (`kalango-agente`):
   lê de novo pelos ids, como o agente pode ver hoje; o que não dá para ler de novo (esquecido, escondido agora, o Mind
   fora do ar, uma leitura sem id) fica desconhecido, e então todo valor que não é palavra dela conta como de uma nota
   (uma mudança para, uma leitura é recusada). O que o próprio agente respondeu citando uma nota fica, como toda
-  resposta dele; e o Kalango Train, quando ela liga a gravação com conteúdo, guarda o que cada turno leu (o esquecer do
-  Mind não chega lá).
-- A janela do Kalango Mind (`os.kalango.Mind`, ou com o título "Kalango Mind") é protegida como a Central de agentes:
+  resposta dele. O Kalango Train (que grava os turnos com conteúdo por padrão) guarda do Mind só os ids: no lugar do
+  que as ferramentas `conhecimento.buscar` e `conhecimento.ver` mostraram e da parte do Mind no prompt do sistema vai
+  um aviso e os ids (`kalango.mind.ids`), nunca o texto; então o esquecer do Mind também chega lá (o id de algo
+  esquecido não leva a nada).
+- A janela do Kalango Mind (`os.kalango.Mind`, ou com o título "Kalango Mind") é protegida como a Central de agentes,
+  e também o seletor de arquivos do sistema aberto para ela (a exportação, a pasta do cofre): o shell dá a esse seletor
+  o app id `os.kalango.Seletor.Mind` e o nome do Mind no título, então um agente não escolhe para onde vai o que ela
+  sabe. As teclas de `digitar` e `teclas` saem uma a uma, cada uma depois de olhar de novo para onde vai o teclado: uma
+  sequência que abre o Mind (ou leva o foco a outra janela) no meio para ali. Nessas janelas,
   um agente com a tela nunca digita nela nem clica nela, nem quando a pessoa liberou essa janela para a sessão (o Mind
   lê sozinho o código de uso único quando ela aperta Confirmar ou Aprovar, e as permissões dele dizem o que cada agente
   lê). Nenhuma das sete ações de tela (`controlar`, `clicar`, `digitar`, `teclas`, `rolar`, `arrastar`, `mover`) chega

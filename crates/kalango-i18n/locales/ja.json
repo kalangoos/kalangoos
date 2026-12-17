@@ -6453,5 +6453,7 @@
  "Kalango Mind: {n} results": "Kalango Mind: 結果 {n} 件",
  "Kalango Mind: showed a note": "Kalango Mind: ノートを表示しました",
  "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "「{value}」はあなたが書いたものではなく、この会話は外部の内容を読みました: 許可する前に確認してください",
- "the request's parts are not valid": "依頼の各部分が正しくありません"
+ "the request's parts are not valid": "依頼の各部分が正しくありません",
+ "stopped after {n} of {m}: {why}": "{m} 件中 {n} 件で停止しました: {why}",
+ "the keyboard moved to another window midway": "途中でキーボードが別のウィンドウに移りました"
 }

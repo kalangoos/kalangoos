@@ -1340,6 +1340,8 @@ impl Agent {
             on_event(Event::Memory { items });
         }
         self.messages[0]["content"] = json!(format!("{}{}{}{}", self.base_prompt, turned_off_note(&self.tools), remembered, from_mind));
+        // (Kalango Train keeps only the ids of what the Mind showed: never its text, which she may forget)
+        self.trace.set_mind_part(&from_mind, self.mind_read.ids.iter().cloned().collect());
         // the old memory in the prompt was written by older engines, from what they read: outside content, never her
         // word (as its proposals to the Mind go marked)
         remember_old_memory(&remembered, &old, &mut self.external, &mut self.external_web, &mut self.read_outside);

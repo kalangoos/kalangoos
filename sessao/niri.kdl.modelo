@@ -161,7 +161,7 @@ window-rule {
 }
 // the file chooser of every app (the portal's): a window of the system, floating in the middle
 window-rule {
-    match app-id="^os\\.kalango\\.Seletor$"
+    match app-id="^os\\.kalango\\.Seletor(\\.Mind)?$"
     open-floating true
 }
 // every app's "Abrir"/"Salvar" goes to the system's chooser (xdg-desktop-portal, KalangoOS's FileChooser)

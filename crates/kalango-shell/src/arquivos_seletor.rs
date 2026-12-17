@@ -61,6 +61,24 @@ pub(crate) struct Pedido {
     pub filtros: Vec<Filtro>,
     pub filtro: Option<usize>,
     pub pasta: Option<PathBuf>,
+    /// asked for by Kalango Mind (its export, its vault folder): the window carries the Mind's mark
+    /// ([`MIND_PICKER_APP_ID`] and its name in the title), so kalangod keeps every agent's click, key and look off it
+    /// as off the Mind itself; a chooser an agent could steer would pick where what she knows is written
+    pub for_mind: bool,
+}
+
+/// The app id of a chooser opened for Kalango Mind (kalangod's `screen::mind_window` reads it; niri floats it as any
+/// chooser).
+pub(crate) const MIND_PICKER_APP_ID: &str = "os.kalango.Seletor.Mind";
+
+/// The chooser's window title: the request's, and for Kalango Mind its name too (a second mark, which kalangod also
+/// reads, should the app id not reach it).
+pub(crate) fn window_title(pedido: &Pedido) -> String {
+    if pedido.for_mind {
+        format!("{} — Kalango Mind", pedido.titulo)
+    } else {
+        pedido.titulo.clone()
+    }
 }
 
 /// The answer: the chosen files (or the file to write), and the filter in use.
@@ -557,7 +575,7 @@ pub(crate) fn escolher(pedido: Pedido, feito: impl FnOnce(Resposta) + 'static) -
         return None;
     };
     let salvar = matches!(pedido.modo, Modo::Salvar { .. });
-    let janela = gtk::Window::builder().application(&app).title(&pedido.titulo).build();
+    let janela = gtk::Window::builder().application(&app).title(window_title(&pedido)).build();
     janela.add_css_class("seletor-janela");
     // its own window group: a modal gtk::FileDialog of the shell's own windows comes back here through the portal,
     // and GTK's portal client holds a grab on the default group while it waits (filechoosernativeportal.c) — in
@@ -1051,9 +1069,10 @@ pub(crate) fn escolher(pedido: Pedido, feito: impl FnOnce(Resposta) + 'static) -
     });
     s.janela.add_controller(teclas);
     // its app id: a window of the system, floating in the middle (niri's rule)
-    let app_id = |j: &gtk::Window| {
+    let for_mind = s.pedido.for_mind;
+    let app_id = move |j: &gtk::Window| {
         if let Some(sf) = j.surface().filter(|x| x.type_().name().contains("Wayland")) {
-            let id = std::ffi::CString::new("os.kalango.Seletor").unwrap();
+            let id = std::ffi::CString::new(if for_mind { MIND_PICKER_APP_ID } else { "os.kalango.Seletor" }).unwrap();
             unsafe {
                 gdk_wayland_toplevel_set_application_id(sf.as_ptr() as *mut gdk::ffi::GdkToplevel, id.as_ptr());
             }
@@ -1102,7 +1121,7 @@ pub(crate) fn abrir_arquivo(app: &str, titulo: &str, rotulo: Option<&str>, filtr
 /// The same chooser, for one file or more (each chosen one, in order).
 pub(crate) fn abrir_varios(app: &str, titulo: &str, filtros: Vec<Filtro>, pasta: Option<PathBuf>, feito: impl FnOnce(Vec<PathBuf>) + 'static) {
     let filtro = (!filtros.is_empty()).then_some(0);
-    let pedido = Pedido { modo: Modo::Abrir { varios: true, pasta: false }, titulo: titulo.to_string(), app: app.to_string(), rotulo: None, filtros, filtro, pasta };
+    let pedido = Pedido { modo: Modo::Abrir { varios: true, pasta: false }, titulo: titulo.to_string(), app: app.to_string(), rotulo: None, filtros, filtro, pasta, for_mind: false };
     escolher(pedido, move |r| {
         if let Some((ps, _)) = r.filter(|(ps, _)| !ps.is_empty()) {
             feito(ps);
@@ -1122,7 +1141,7 @@ pub(crate) fn salvar_arquivo(app: &str, titulo: &str, nome: &str, pasta: Option<
 
 fn pedir(modo: Modo, app: &str, titulo: &str, rotulo: Option<&str>, filtros: Vec<Filtro>, pasta: Option<PathBuf>, feito: impl FnOnce(PathBuf) + 'static) {
     let filtro = (!filtros.is_empty()).then_some(0);
-    let pedido = Pedido { modo, titulo: titulo.to_string(), app: app.to_string(), rotulo: rotulo.map(str::to_string), filtros, filtro, pasta };
+    let pedido = Pedido { modo, titulo: titulo.to_string(), app: app.to_string(), rotulo: rotulo.map(str::to_string), filtros, filtro, pasta, for_mind: false };
     escolher(pedido, move |r| {
         if let Some(p) = r.and_then(|(ps, _)| ps.into_iter().next()) {
             feito(p);

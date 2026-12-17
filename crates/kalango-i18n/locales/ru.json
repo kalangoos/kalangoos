@@ -6453,5 +6453,7 @@
  "Kalango Mind: {n} results": "Kalango Mind: {n} результатов",
  "Kalango Mind: showed a note": "Kalango Mind: показана заметка",
  "“{value}” is not something you wrote, and this conversation read content from outside: check it before allowing": "«{value}» написали не вы, а этот разговор читал содержимое извне: проверьте, прежде чем разрешить",
- "the request's parts are not valid": "части запроса недействительны"
+ "the request's parts are not valid": "части запроса недействительны",
+ "stopped after {n} of {m}: {why}": "остановлено после {n} из {m}: {why}",
+ "the keyboard moved to another window midway": "клавиатура на полпути перешла в другое окно"
 }
