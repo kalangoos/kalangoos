@@ -825,6 +825,25 @@ mod tests {
         // (four times the input: about four times the time when linear, sixteen when quadratic)
         let (small, big) = (took(2_500), took(10_000));
         assert!(big < small * 8 && big < Duration::from_secs(30), "{small:?} then {big:?}");
+        // (and the names and places a note gives, gathered once each: never each against all the others)
+        let gathered = |n: usize| {
+            let notes = notes_of(n);
+            let t = std::time::Instant::now();
+            assert!(!note_file_names(&notes, "", home).is_empty());
+            assert!(place_from_a_note(&json!({"c": "~/x/y"}), "", &notes, home).is_none());
+            t.elapsed()
+        };
+        let (small, big) = (gathered(5_000), gathered(20_000));
+        assert!(big < small * 8, "{small:?} then {big:?}");
+        let places = |n: usize| {
+            let notes = vec![(0..n).map(|i| format!("~/p{i}")).collect::<Vec<_>>().join(" ")];
+            let t = std::time::Instant::now();
+            assert!(place_from_a_note(&json!({"c": "~/x/y"}), "", &notes, home).is_none());
+            t.elapsed()
+        };
+        // (eight times the places: about eight times the time when linear, sixty-four when quadratic)
+        let (small, big) = (places(10_000), places(80_000));
+        assert!(big < small * 24, "{small:?} then {big:?}");
         let notes = notes_of(20_000);
         // (control: what a note said is still found, each way)
         for args in [json!({"conteudo": format!("{} arquivo19999.md", "x ".repeat(1000))}), json!({"caminho": "~/pasta123/sub/a.txt"}), json!({"c": "palavra doc777.pdf"})] {
