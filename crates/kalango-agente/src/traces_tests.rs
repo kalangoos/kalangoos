@@ -1743,16 +1743,16 @@ fn approval_outcomes_none_asked_approved_denied_auto() {
     // none
     call_tool(&t, "arquivos.listar", json!({}), true, "a");
     // approved (the card was up, the person said yes)
-    t.observe(&Event::Ask { id: 1, tool: "arquivos.escrever".into(), description: String::new(), args: json!({}), level: "usuario".into() });
+    t.observe(&Event::Ask { id: 1, tool: "arquivos.escrever".into(), description: String::new(), args: json!({}), level: "usuario".into(), warning: None });
     std::thread::sleep(Duration::from_millis(15));
     t.approval_answer(true);
     call_tool(&t, "arquivos.escrever", json!({}), true, "feito");
     // denied
-    t.observe(&Event::Ask { id: 2, tool: "arquivos.escrever".into(), description: String::new(), args: json!({}), level: "usuario".into() });
+    t.observe(&Event::Ask { id: 2, tool: "arquivos.escrever".into(), description: String::new(), args: json!({}), level: "usuario".into(), warning: None });
     t.approval_answer(false);
     call_tool(&t, "arquivos.escrever", json!({}), false, "você não permitiu");
     // asked and never answered (the turn went on to the end)
-    t.observe(&Event::Ask { id: 3, tool: "sistema.executar".into(), description: String::new(), args: json!({}), level: "sistema".into() });
+    t.observe(&Event::Ask { id: 3, tool: "sistema.executar".into(), description: String::new(), args: json!({}), level: "sistema".into(), warning: None });
     call_tool(&t, "sistema.executar", json!({}), false, "expirou");
     // let through by "Aprovar sozinho"
     t.approval_auto();

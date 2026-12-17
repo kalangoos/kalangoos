@@ -68,8 +68,10 @@ pub fn tools() -> Vec<Tool> {
                 "programa": {"type": "string"}, "argumentos": {"type": "array", "items": {"type": "string"}}, "pasta": {"type": "string"},
                 "memoria_mb": {"type": "integer", "minimum": 16}, "cpu_pct": {"type": "integer", "minimum": 1}, "processos": {"type": "integer", "minimum": 1}, "tempo_s": {"type": "integer", "minimum": 1}
             }), &["programa"]), task_run),
-        t("tarefas.pedir_pasta", n_("Asks the person to let your commands write in a folder (a project); outside the work folders and the approved ones, commands only read"), Usuario, Leitura, false,
-            || obj(json!({"pasta": {"type": "string", "description": "the folder, e.g. ~/Projetos/site"}}), &["pasta"]), folder_request),
+        // (it grants writing: not a read. `de_fora` is the engine's, never the model's: the conversation read from
+        // outside, so the approval screen says it and offers no "always")
+        t("tarefas.pedir_pasta", n_("Asks the person to let your commands write in a folder (a project); outside the work folders and the approved ones, commands only read"), Usuario, Escreve, false,
+            || obj(json!({"pasta": {"type": "string", "description": "the folder, e.g. ~/Projetos/site"}, "de_fora": {"type": "boolean"}}), &["pasta"]), folder_request),
         // ---------------------------------------------------------------- pontos de restauração
         t("pontos.listar", n_("System restore points"), Observar, Leitura, false, none, points_list),
         t("pontos.criar", n_("Creates a restore point now"), Sistema, Escreve, false, || obj(json!({"descricao": {"type": "string"}}), &[]), points_create),
@@ -745,7 +747,8 @@ fn system_read(protected: &[std::path::PathBuf]) -> (Vec<std::path::PathBuf>, Ve
 fn folder_request(c: &Ctx, a: &Value) -> Result<Out, String> {
     let st = c.state.ok_or(tr("not available here"))?;
     let raw = s(a, "pasta")?;
-    let (p, always) = crate::allowlist::ask_folder(st, c.peer, &format!("{} ({})", c.rule.name, c.peer.exe), "tarefas.pedir_pasta", raw, false)?;
+    let from_outside = a.get("de_fora").and_then(Value::as_bool).unwrap_or(false);
+    let (p, always) = crate::allowlist::ask_folder(st, c.peer, &format!("{} ({})", c.rule.name, c.peer.exe), "tarefas.pedir_pasta", raw, false, from_outside)?;
     let shown = crate::startup::tilde(&p, &c.peer.home);
     Ok(Out::read(json!({"pasta": shown, "sempre": always}), if always { trf("commands write in {path} from now on", &[("path", shown)]) } else { trf("commands write in {path} during this task", &[("path", shown)]) }))
 }

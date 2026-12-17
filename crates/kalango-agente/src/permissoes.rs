@@ -89,7 +89,8 @@ impl Category {
 }
 
 pub fn category(t: &Tool) -> Category {
-    if t.name.starts_with("web.") {
+    // (the OpenAPI import fetches the address it is given: turning the network off turns it off too)
+    if t.name.starts_with("web.") || t.name == crate::motor::OPENAPI {
         Category::Network
     } else if matches!(t.name.as_str(), "sistema.executar" | "tarefas.executar") {
         Category::Terminal

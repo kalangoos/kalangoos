@@ -32,6 +32,14 @@ pub fn socket_path() -> PathBuf {
 }
 
 impl Client {
+    /// A client that reaches no kalangod (one end of a socket pair: every call fails), for the engine's tests.
+    #[cfg(test)]
+    pub fn detached() -> Client {
+        let (a, _b) = UnixStream::pair().expect("socket pair");
+        let writer = a.try_clone().expect("socket clone");
+        Client { reader: BufReader::new(a), writer, next_id: 1, instructions: String::new() }
+    }
+
     pub fn connect() -> Result<Client, String> {
         let path = socket_path();
         let s = UnixStream::connect(&path)

@@ -491,6 +491,12 @@ fn healthy(endpoint: &Endpoint) -> bool {
 }
 
 impl Model {
+    /// A model that is not there (a socket path that does not exist), for the engine's tests that never call it.
+    #[cfg(test)]
+    pub fn detached() -> Model {
+        Model { endpoint: Endpoint::Unix("/nonexistent/kalango-test-model.sock".into()), name: "test".into() }
+    }
+
     pub fn location(&self) -> String {
         self.endpoint.to_string()
     }

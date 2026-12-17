@@ -194,8 +194,9 @@ pub fn view(file: &str, old: &str, new: &str) -> gtk::Widget {
 }
 
 /// The card. `answer(true)` accepts, `answer(false)` rejects; returns the card and its "Aceitar" button (an
-/// approval from the island clicks it).
-pub fn card(file: &str, old: &str, new: &str, answer: impl Fn(bool) + 'static) -> (gtk::Widget, gtk::Button) {
+/// approval from the island clicks it). `warning`: why the agent's engine asks even if writing is allowed (a value not
+/// the person's, or the conversation read from outside), shown under the header as on the permission card.
+pub fn card(file: &str, old: &str, new: &str, warning: Option<&str>, answer: impl Fn(bool) + 'static) -> (gtk::Widget, gtk::Button) {
     let lines = diff(old, new);
     let (mais, menos) = counts(&lines);
     let bloco = caixa(Orientation::Vertical, 0, "md-bloco");
@@ -225,6 +226,15 @@ pub fn card(file: &str, old: &str, new: &str, answer: impl Fn(bool) + 'static) -
     cab.append(&rejeitar);
     cab.append(&aceitar);
     bloco.append(&cab);
+    if let Some(w) = warning {
+        let aviso = rotulo(&crate::chat_blocks::first_upper(w), "cartao-texto");
+        aviso.set_wrap(true);
+        aviso.set_xalign(0.0);
+        aviso.set_margin_start(12);
+        aviso.set_margin_end(12);
+        aviso.set_margin_bottom(8);
+        bloco.append(&aviso);
+    }
     bloco.append(&caixa(Orientation::Horizontal, 0, "md-bloco-div"));
     bloco.append(&body(&lines, file));
     let resultado = rotulo("", "cartao-rodape");

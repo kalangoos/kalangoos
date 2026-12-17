@@ -76,7 +76,9 @@ fn all_tools() -> Vec<Tool> {
             || obj(json!({"nome": {"type": "string", "description": "the flow's name"}}), &["nome"]), concluir_fluxo),
         t("ferramentas.criar_http", n_("Creates an HTTP tool (an API call) on the agents platform; it asks before each call"), Usuario, Escreve, true,
             || obj(json!({"ferramenta": {"type": "object", "description": "{name, description, method, endpoint, parameters, headers, outputs, error_handling}"}}), &["ferramenta"]), criar_http),
-        t("ferramentas.importar_openapi", n_("Reads an OpenAPI 3 specification (address or text) and lists the tools it could become, for the person to choose; creates nothing"), Observar, Leitura, false,
+        // (not a read for the agents' engine: given an address, kalango-fluxosd fetches it, any address, so what the
+        // address carries goes out; the engine asks it, and checks it as a web call)
+        t("ferramentas.importar_openapi", n_("Reads an OpenAPI 3 specification (address or text) and lists the tools it could become, for the person to choose; creates nothing"), Observar, Escreve, false,
             || obj(json!({"url": {"type": "string"}, "spec": {"type": "string"}}), &[]), importar_openapi),
         t("mcp.registrar", n_("Adds an MCP connector to Settings › Connectors (a local command or a remote address); the person approves the exact command or address"), Usuario, Escreve, true,
             || obj(json!({"nome": {"type": "string"}, "url": {"type": "string"}, "comando": {"type": "string"}, "argumentos": {"type": "array", "items": {"type": "string"}}}), &["nome"]), registrar_mcp),

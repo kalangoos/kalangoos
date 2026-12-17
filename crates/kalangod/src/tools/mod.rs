@@ -232,6 +232,19 @@ pub fn precheck(state_dir: &std::path::Path, peer: &Peer, name: &str, args: &Val
 mod check_args_tests {
     use super::*;
 
+    /// What reaches any address (the OpenAPI import fetches the one it is given) or grants writing (a folder for the
+    /// commands) is not a read: the agents' engine asks it once its conversation read from outside, and checks the
+    /// address as a web call. The engine's `de_fora` is part of the folder's schema.
+    #[test]
+    fn what_fetches_or_grants_is_not_a_read() {
+        for name in ["ferramentas.importar_openapi", "tarefas.pedir_pasta"] {
+            let d = describe(&find(name).unwrap());
+            assert_eq!(d["annotations"]["readOnlyHint"], false, "{name}");
+        }
+        let s = (find("tarefas.pedir_pasta").unwrap().schema)();
+        assert!(check_args(&s, &json!({"pasta": "~/x", "de_fora": true})).is_ok());
+    }
+
     #[test]
     fn arguments_follow_the_schema() {
         let s = obj(json!({"id": {"type": "string"}, "n": {"type": "integer", "minimum": 1, "maximum": 9}, "modo": {"type": "string", "enum": ["a", "b"]},

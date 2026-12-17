@@ -66,7 +66,7 @@ fn print_event(e: &Event) {
                 eprintln!("\x1b[2m{} {p}\x1b[0m", if i < *done { "[x]" } else { "[ ]" });
             }
         }
-        Event::Ask { tool, args, .. } => eprintln!("\x1b[33m? {}\x1b[0m", trf("the agent wants to use {tool} {args}", &[("tool", tool.clone()), ("args", args.to_string())])),
+        Event::Ask { tool, args, warning, .. } => eprintln!("\x1b[33m? {}\x1b[0m", ask_line(tool, args, warning.as_deref())),
         Event::Blocked { tool, target, .. } => eprintln!("\x1b[31m{}\x1b[0m", trf("blocked: {tool} {target}", &[("tool", tool.clone()), ("target", target.clone())])),
         Event::NoNetwork { url } => eprintln!("\x1b[33m{}\x1b[0m", trf("no network to reach {url}", &[("url", url.clone())])),
         Event::Question { question, options } => println!("{question}\n  · {}", options.join("\n  · ")),
@@ -74,6 +74,16 @@ fn print_event(e: &Event) {
             println!("\x1b[31m{}\x1b[0m", trf("Task stopped: {reason}.", &[("reason", reason.clone())]));
             println!("{dim}{}{reset}", trf("excerpt: “{excerpt}”", &[("excerpt", excerpt.clone())]));
         }
+    }
+}
+
+/// What the command line says when the agent asks: the tool and its arguments, and why it asks even if the tool is
+/// allowed (a value not the person's, or the conversation read from outside), as every screen that asks says it.
+fn ask_line(tool: &str, args: &serde_json::Value, warning: Option<&str>) -> String {
+    let line = trf("the agent wants to use {tool} {args}", &[("tool", tool.to_string()), ("args", args.to_string())]);
+    match warning {
+        Some(w) => format!("{line} — {w}"),
+        None => line,
     }
 }
 
@@ -1615,6 +1625,15 @@ fn main() {
 
 #[cfg(test)]
 mod spec_tests {
+    /// The command line says why the agent asks (N3 of the taint review: it said only the tool and its arguments).
+    #[test]
+    fn the_command_line_says_why_it_asks() {
+        let args = serde_json::json!({"caminho": "~/x"});
+        let line = super::ask_line("arquivos.lixeira", &args, Some("esta conversa leu conteúdo de fora"));
+        assert!(line.contains("arquivos.lixeira") && line.contains("~/x") && line.contains("esta conversa leu conteúdo de fora"), "{line}");
+        assert!(!super::ask_line("arquivos.lixeira", &args, None).contains(" — "));
+    }
+
     #[test]
     fn an_agent_from_the_model_is_made_safe() {
         let v = serde_json::json!({"nome": " Faxina de sexta ", "quando": {"tipo": "horario", "dias": [5, 5, 9], "hora": 30, "minuto": 0},

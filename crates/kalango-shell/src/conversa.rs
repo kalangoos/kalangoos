@@ -2506,7 +2506,7 @@ impl Conversa {
             Err(_) => String::new(),
         };
         let w = Rc::downgrade(self);
-        let (card, aceitar) = crate::diff_card::card(&short_path(f), &antigo, novo, move |sim| {
+        let (card, aceitar) = crate::diff_card::card(&short_path(f), &antigo, novo, ask_warning(v), move |sim| {
             let Some(c) = w.upgrade() else { return };
             c.answer(id, if sim { "uma-vez" } else { "negar" });
             c.pedidos.borrow_mut().remove(&id);
@@ -3630,8 +3630,23 @@ fn cut_to(b: &gtk::TextBuffer, before: &str) -> gtk::TextIter {
     b.end_iter()
 }
 
+/// Why the agent's engine asks even if the action is allowed (`aviso`: a value not the person's, or the
+/// conversation read from outside): the diff card shows it, as the permission card shows it in its description.
+fn ask_warning(v: &Value) -> Option<&str> {
+    v["aviso"].as_str().filter(|w| !w.trim().is_empty())
+}
+
 #[cfg(test)]
 mod tests {
+    /// The engine's warning reaches the diff card of a file write (it used to show only the path and the diff).
+    #[test]
+    fn the_engines_warning_reaches_the_diff_card() {
+        let asked = serde_json::json!({"tipo": "pedido", "nome": "arquivos.escrever", "descricao": "Cria ou substitui — esta conversa leu conteúdo de fora",
+            "argumentos": {"caminho": "~/x.txt", "conteudo": "a"}, "aviso": "esta conversa leu conteúdo de fora"});
+        assert_eq!(super::ask_warning(&asked), Some("esta conversa leu conteúdo de fora"));
+        assert_eq!(super::ask_warning(&serde_json::json!({"aviso": null})), None);
+    }
+
     #[test]
     fn pictures_and_sounds_go_to_the_service_as_media() {
         let f = |n: &str| std::path::PathBuf::from(format!("/tmp/teste/{n}"));

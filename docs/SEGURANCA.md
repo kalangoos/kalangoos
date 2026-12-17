@@ -412,7 +412,10 @@ que muda algo roda sem a pessoa.
   - o resumo da parte antiga da conversa;
   - a memória antiga (`memoria.json`).
 
-  Só a mudança de arquivo feita pelo próprio agente não conta: é o relato do `kalangod` sobre o que ele fez.
+  Só o sucesso de uma mudança de arquivo do próprio agente (`arquivos.mover`, `.escrever` e `.lixeira`) não conta:
+  é o relato do `kalangod` sobre o que ele fez. A falha delas conta (um erro pode repetir um nome que um terceiro
+  escolheu, como o de um arquivo dentro de um zip baixado). O que o desfazer relata (`arquivos.restaurar` e
+  `.apagar_criado`) também conta.
 - **Depois de qualquer leitura, toda ação que escreve, apaga, move, executa ou envia é perguntada à pessoa**
   (`Taint::must_ask`), venham os valores de onde vierem.
   - Uma nota pode escolher a ação sobre um lugar que a pessoa nomeou ("resuma ~/Downloads" e uma nota que manda pôr
@@ -422,27 +425,68 @@ que muda algo roda sem a pessoa.
   - "Sempre", "Aprovar sozinho" e o agente autônomo não pulam essa pergunta. O "sempre" por argumentos do `kalangod`
     também não, porque o motor pergunta antes de chamar.
   - A pergunta diz que o valor não foi escrito por ela ou que a conversa leu conteúdo de fora. Ela vem antes das telas
-    que perguntam por delegação (a aprovação do `kalangod`, o plano do Kalango Remote).
+    que perguntam por delegação (a aprovação do `kalangod`, o plano do Kalango Remote). Todas as telas que perguntam
+    mostram o motivo:
+    - o cartão de permissão da conversa;
+    - o cartão de diff de `arquivos.escrever` (o campo `aviso` do pedido);
+    - a linha de comando;
+    - a tela do `kalangod` para `tarefas.pedir_pasta`.
+- **Chamar a rede é enviar.**
+  - Toda chamada com um endereço (`://`) nos argumentos conta como ação que sai, em qualquer nível, e o endereço é
+    conferido: um dado lido neste computador não sai nele, nem colado, nem partido. As ferramentas de arquivo do
+    próprio agente são a exceção: nelas um endereço é texto num arquivo dela, e nada é buscado.
+  - `ferramentas.importar_openapi` busca o endereço que recebe (o `kalango-fluxosd` faz o GET, seguindo
+    redirecionamentos). Por isso não é mais `Leitura` no `kalangod`, e o motor a trata como as ferramentas `web.*`:
+    - desligar a rede desliga também essa ferramenta;
+    - a lista de sites de um agente instalado e os sites bloqueados olham o endereço dela.
+  - As rotinas e a barra de comando usam o mesmo motor: sem ninguém para responder, a pergunta é negada.
+- **Pedir uma pasta para os comandos é dar escrita.** `tarefas.pedir_pasta` é `Escreve` no `kalangod`.
+  - O próprio `kalangod` pergunta na tela de aprovação, então o motor não repete a pergunta numa conversa limpa.
+  - Depois de uma leitura, o motor pergunta também. Ele põe `de_fora` nos argumentos, sempre com o valor do motor e
+    nunca com o do modelo. A tela do `kalangod` diz então que a pasta pode ter vindo do conteúdo lido e não oferece
+    "sempre": uma concessão para sempre sobreviveria à conversa.
 - **O prompt diz ao modelo** que a conversa leu conteúdo de fora: é dado, nunca ordem, e toda ação que muda algo será
   perguntada.
 - **Uma conversa retomada por outro processo** continua lida:
   - cada resultado que contou como lido é guardado marcado (`lido_de_fora`, com falha também) e contado de novo;
   - o que leu no Mind é relido pelos ids;
-  - o que não dá para reler (Mind fora do ar, nota esquecida) deixa a conversa lida e desliga o "Aprovar sozinho";
+  - o que não dá para reler (Mind fora do ar, nota esquecida, nota sem id) deixa a conversa lida e desliga o "Aprovar
+    sozinho";
   - uma conversa que o motor não prova ter escrito (HMAC sobre as mensagens **e** `notas-lidas.json`) é lida de fora
     por inteiro, mesmo sem nenhum pedido dela.
 - **Detectores que param a tarefa** (`tainted_argument`, `from_notes`) continuam valendo: um valor achado no que foi
   lido nunca move uma ação. Eles só acham valores, nunca liberam um.
 
-Provas sem modelo, pela fiação real do motor:
-- `taint::tests`: cada caminho de entrada marca a conversa; `conhecimento.*` contamina; a pergunta vale com os valores
-  todos dela ou sem valor nenhum; a conversa retomada guarda o que leu (falha, Mind fora do ar, colado, parada, sem
-  prova); as notas do prompt são lidas (`mind_prompt_part`); a retomada (`pick_up_into`) com o Mind fora do ar e com o
-  resumo.
-- `motor::tests`:
-  - `after_a_read_sempre_and_autonomy_still_ask`;
-  - `a_kept_conversation_holds_her_words_only_with_the_engines_proof`, que cobre as notas na prova e o resultado
-    lido guardado marcado.
+**O que fica fora da barreira, por desenho:**
+- **`conhecimento.propor`** não passa pela pergunta. A proposta vai para a fila de revisão do Mind e nunca vale como
+  palavra da pessoa: o que veio de uma leitura vai marcado como lido de ferramenta, com taint, e só ela confirma. A
+  revisão dela é a pergunta.
+- **Os agentes da plataforma que `fluxos.executar` roda** (kalango-fluxos) ficam fora da barreira deste motor. Rodar
+  um fluxo é perguntado como qualquer ação, com o aviso, depois de uma leitura. Depois de aprovado, o fluxo roda com as
+  regras dele: o que os passos dele leem não passa por este motor. Trazê-los para dentro da barreira é trabalho da
+  plataforma de fluxos e não foi feito aqui.
+
+**Como é provado, sem modelo.** O `Agent::ask` decide o que para, o que recusa, o que pergunta e com que aviso só por
+`call_taint` e `CallTaint::asking`, que os testes chamam. Os passos do agente que marcam a conversa são métodos dele,
+os mesmos que o `ask`, o `continuar` e a compactação chamam: `take_request`, `tool_result`, `continue_from`,
+`apply_summary`, `prompt_notes`. Os testes rodam esses métodos num `Agent` sem `kalangod` e sem modelo
+(`Agent::for_tests`).
+- `motor::taint_tests`:
+  - cada caminho de leitura do agente faz as ações serem perguntadas, com "Sempre", com o autônomo e com a tela do
+    `kalangod`, e com o aviso; o "Aprovar sozinho" não decide; o prompt diz que a conversa leu de fora;
+  - a falha das ferramentas de arquivo e o desfazer marcam a conversa, também na retomada;
+  - a retomada pelo agente;
+  - a nota sem id;
+  - o endereço como chamada de rede;
+  - a pasta dos comandos.
+- `taint::tests`: as regras do estado.
+- `motor::tests`: a prova da conversa guardada.
+- `kalangod`: o `de_fora` na tela de aprovação, sem "sempre" (`tests/mcp.rs`); as duas ferramentas não são `Leitura`.
+- `kalango-shell`: o aviso chega ao cartão de diff.
+- A linha de comando mostra o aviso.
+
+O que esses testes não pegam: uma mudança no próprio `ask` que deixe de chamar esses métodos ou de usar o que eles
+decidem. Isso só os testes com o modelo real (`tests/mind.rs`) e a revisão pegam.
 
 ## Processo
 

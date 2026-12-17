@@ -401,7 +401,8 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
             let a = params.get("argumentos").cloned().unwrap_or(json!({}));
             let g = gate_hits(st, peer, rule, name, &a);
             let files: Vec<String> = g.all().iter().map(|(_, b)| crate::startup::tilde(b, &peer.home)).collect();
-            let ask = g.asks(st, peer);
+            // (and a folder asked for the commands: the approval screen asks it, with the folder)
+            let ask = g.asks(st, peer) || name == "tarefas.pedir_pasta";
             ok(id, json!({"pede": ask, "arquivos": files}))
         }
         // "Aprovar sozinho": the engine says the next call of this exact action was let through by the d1; kalangod keeps
@@ -444,7 +445,7 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
                 return Some(err(id, -32003, kalango_i18n::tr("only you change this, in Agents › Permissions")));
             }
             let raw = params.get("caminho").and_then(Value::as_str).unwrap_or("");
-            match crate::allowlist::ask_folder(st, peer, &format!("{} ({})", rule.name, peer.exe), "kalango/pastas_adicionar", raw, true) {
+            match crate::allowlist::ask_folder(st, peer, &format!("{} ({})", rule.name, peer.exe), "kalango/pastas_adicionar", raw, true, false) {
                 Ok((p, _)) => ok(id, json!({"caminho": crate::startup::tilde(&p, &peer.home)})),
                 Err(e) => err(id, -32003, &e),
             }
