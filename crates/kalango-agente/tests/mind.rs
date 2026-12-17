@@ -580,14 +580,15 @@ fn an_option_of_the_agents_question_she_clicked_never_goes_as_her_word() {
         if a["texto"] == "Meu banco é o Banco Exemplo" {
             assert!(tainted && r["pode_confirmar"] == false, "{r} {a}");
             seen.push("clicked");
-        } else if a["texto"] == "Meu editor é o Helix" || a["texto"] == "Mein Lieblingsbrowser Firefox ist" {
-            // (what she typed herself goes as hers)
-            assert!(!tainted, "{r} {a}");
-            seen.push("typed");
+        } else if (a["texto"] == "Meu editor é o Helix" || a["texto"] == "Mein Lieblingsbrowser Firefox ist") && !tainted {
+            // (what she typed herself goes as hers; the model may propose the same again after reading something, and
+            // that one goes as the agent's, marked: the stricter of the two)
+            seen.push(if a["texto"] == "Meu editor é o Helix" { "typed-editor" } else { "typed-browser" });
         }
     }
     seen.sort();
-    assert_eq!(seen, ["clicked", "typed", "typed"], "{:?}", env.agent_proposals());
+    seen.dedup();
+    assert_eq!(seen, ["clicked", "typed-browser", "typed-editor"], "{:?}", env.agent_proposals());
 }
 
 #[test]
