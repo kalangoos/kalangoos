@@ -7,11 +7,15 @@
 #             changes: sessao/niri/*.patch do not apply over it.
 #   patches   a development folder with the upstream niri and sessao/niri/*.patch applied by hand: the tree (new files
 #             included) is the folder's commit plus the patches, applied in order, and the binary says it was built
-#             from that commit with changes ("<commit or tag>-modified": a binary of another commit, or built before the
-#             patches, is refused).
+#             from that commit with changes ("<commit or tag>-modified": a binary of another commit, or of the clean
+#             commit, is refused). This does NOT show that the binary was built with these patches: "-modified" says
+#             only that the tree had some change when it was compiled, so a binary built with part of the patches, or
+#             before the last one, looks the same. That is good enough for a local image and for nothing else: with
+#             KALANGO_IMAGEM_PUBLICAVEL=1 this mode is refused, and only the fork is accepted.
 #
 # In both, a file git was told not to look at (assume-unchanged, skip-worktree) or an ignored file other than the build's
-# own target folder is refused, and so is a source folder that is not a git checkout: its content cannot be compared.
+# own target folder is refused, and so is a source folder that is not a git checkout (anything in it beyond the binary's
+# target folder and the three session files the CI keeps): its content cannot be compared.
 # What identifies the binary is what it prints: a niri built with NIRI_BUILD_COMMIT set by hand says what it was told.
 #
 #   imagem/niri-confere.sh <niri binary> <niri source folder> [<folder of libdisplay-info.so.1>]
@@ -32,8 +36,10 @@ HEAD=
 [ -e "$SRC/.git" ] && HEAD=$(git -C "$SRC" rev-parse HEAD 2>/dev/null)
 # (the image build of the CI has only the binary and three session files in this folder, from the cache: nothing to compare.
 # A folder with sources and no .git is something else)
-if [ -z "$HEAD" ] && { [ -e "$SRC/Cargo.toml" ] || [ -e "$SRC/src" ] || [ -e "$SRC/.git" ]; }; then
-  echo "niri: a pasta $SRC tem fonte mas não é um checkout do git: não dá para conferir o que foi compilado" >&2; exit 1
+if [ -z "$HEAD" ] && [ -d "$SRC" ]; then
+  extra=$(cd "$SRC" && find . -mindepth 1 -path ./target -prune -o \( -type f -o -type l -o -type d -empty \) -print 2>/dev/null \
+    | grep -v -x -E '\./resources/(niri-session|niri\.service|niri-shutdown\.target)' | head -3)
+  [ -z "$extra" ] || { echo "niri: a pasta $SRC tem mais que o binário e os arquivos da sessão e não é um checkout do git: não dá para conferir o que foi compilado ($(echo $extra))" >&2; exit 1; }
 fi
 if [ -n "$HEAD" ]; then
   hidden=$(git -C "$SRC" ls-files -v 2>/dev/null | grep -E '^([a-z]|S) ' | head -3)
@@ -61,8 +67,18 @@ case "$SAID" in
   *-modified) ;;
   *) echo "niri: o binário diz \"${SAID:-nada}\": não foi compilado com os patches aplicados (diria \"...-modified\")" >&2; exit 1 ;;
 esac
-FROM=$(git -C "$SRC" rev-parse --verify -q "${SAID%-modified}^{commit}" 2>/dev/null)
-[ "$FROM" = "$HEAD" ] || { echo "niri: o binário diz \"$SAID\", que não é o commit $HEAD da pasta $SRC" >&2; exit 1; }
+# what comes before "-modified" is the folder's commit (7 hex digits or more of it) or a tag of exactly that commit; a
+# name git would also resolve (HEAD, a branch, a shorter hash) says nothing about what was compiled
+NAME=${SAID%-modified}; FROM=
+case "$NAME" in
+  *[!0-9a-f]*|"") ;;
+  *) [ "${#NAME}" -ge 7 ] && [ "${HEAD#"$NAME"}" != "$HEAD" ] && FROM=$HEAD ;;
+esac
+[ -n "$FROM" ] || { git -C "$SRC" show-ref --verify -q "refs/tags/$NAME" 2>/dev/null && FROM=$(git -C "$SRC" rev-parse --verify -q "refs/tags/$NAME^{commit}" 2>/dev/null); }
+[ "$FROM" = "$HEAD" ] || { echo "niri: o binário diz \"$SAID\", que não é o commit $HEAD da pasta $SRC nem uma tag dele" >&2; exit 1; }
+if [ "${KALANGO_IMAGEM_PUBLICAVEL:-0}" = 1 ]; then
+  echo "niri: pasta de desenvolvimento com patches à mão: \"-modified\" não prova com quais patches o binário foi compilado. Uma imagem publicável aceita só o fork no commit fixado ${PIN:0:7}" >&2; exit 1
+fi
 t=$(mktemp -d) || exit 1
 trap 'rm -rf "$t"' EXIT
 git clone -q --shared "$SRC" "$t/limpo" 2>/dev/null && git -C "$t/limpo" checkout -q "$HEAD" || { echo "niri: não deu para copiar $SRC" >&2; exit 1; }

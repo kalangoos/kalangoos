@@ -9,5 +9,5 @@ fn the_niri_source_check_accepts_the_two_true_cases_and_refuses_the_rest() {
     let out = Command::new("bash").arg("imagem/testar-niri-confere.sh").current_dir(&root).output().expect("bash runs");
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "imagem/testar-niri-confere.sh:\n{text}\n{}", String::from_utf8_lossy(&out.stderr));
-    assert!(text.lines().filter(|l| l.starts_with("ok ")).count() >= 25 && !text.contains("FALHOU"), "{text}");
+    assert!(text.lines().filter(|l| l.starts_with("ok ")).count() >= 36 && !text.contains("FALHOU"), "{text}");
 }

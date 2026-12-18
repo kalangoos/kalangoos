@@ -59,6 +59,21 @@ espera recusa - "o upstream sem os patches" "$T/niri-outro" "$T/up"
 git -C "$T/up" apply "$T/patches/0001-teste.patch"
 espera ok patches "o upstream com os patches aplicados à mão" "$T/niri-up-mexido" "$T/up"
 espera ok patches "o mesmo, com o binário dizendo a tag do commit (v26.04-modified)" "$T/niri-up-tag" "$T/up"
+# "-modified" does not say which patches were compiled: a publishable image takes the fork and nothing else
+KALANGO_IMAGEM_PUBLICAVEL=1 espera recusa - "imagem publicável: o upstream com os patches à mão é recusado" "$T/niri-up-mexido" "$T/up"
+KALANGO_IMAGEM_PUBLICAVEL=1 espera recusa - "imagem publicável: o mesmo com a tag" "$T/niri-up-tag" "$T/up"
+KALANGO_IMAGEM_PUBLICAVEL=1 espera ok fork "imagem publicável: o fork no commit fixado é aceito" "$T/niri-fork" "$T/fork"
+# names git would resolve to the folder's commit, and that no build prints
+git -C "$T/up" branch -q ramo; RAMO=$(git -C "$T/up" symbolic-ref --short HEAD)
+bin "$T/niri-head" "HEAD-modified"; bin "$T/niri-ramo" "ramo-modified"; bin "$T/niri-ramo-atual" "$RAMO-modified"; bin "$T/niri-up-curto" "${UP:0:4}-modified"
+bin "$T/niri-up-inteiro" "$UP-modified"; git -C "$T/up" tag outra-tag "$UP~0" 2>/dev/null; git -C "$T/terceiro" tag de-outro; git -C "$T/up" fetch -q "$T/terceiro" refs/tags/de-outro:refs/tags/de-outro
+bin "$T/niri-tag-de-outro" "de-outro-modified"
+espera recusa - "a pasta certa com o binário dizendo HEAD-modified" "$T/niri-head" "$T/up"
+espera recusa - "a pasta certa com o binário dizendo o nome de um ramo" "$T/niri-ramo" "$T/up"
+espera recusa - "a pasta certa com o binário dizendo o ramo atual" "$T/niri-ramo-atual" "$T/up"
+espera recusa - "a pasta certa com o binário dizendo um commit de 4 letras" "$T/niri-up-curto" "$T/up"
+espera recusa - "a pasta certa com o binário dizendo a tag de outro commit" "$T/niri-tag-de-outro" "$T/up"
+espera ok patches "a pasta certa com o binário dizendo o commit inteiro" "$T/niri-up-inteiro" "$T/up"
 # with the folder right, the binary still has to be the one built from it
 espera recusa - "a pasta certa com o binário de outro commit" "$T/niri-terceiro" "$T/up"
 espera recusa - "a pasta certa com o binário do commit fixado com mudanças" "$T/niri-mexido" "$T/up"
@@ -75,7 +90,12 @@ espera ok patches "a pasta target da compilação não conta" "$T/niri-up-mexido
 # a folder with sources that is not a git checkout
 mkdir -p "$T/solto/src" "$T/so-binario/target/release" "$T/so-binario/resources" && printf 'x\n' > "$T/solto/Cargo.toml"
 espera recusa - "uma pasta com fonte e sem .git, com o binário do commit fixado" "$T/niri-fork" "$T/solto"
+printf 'x\n' > "$T/so-binario/target/release/niri"; for f in niri-session niri.service niri-shutdown.target; do printf 'x\n' > "$T/so-binario/resources/$f"; done
 espera ok fork "uma pasta só com o binário e os arquivos da sessão (a da CI)" "$T/niri-fork" "$T/so-binario"
+mkdir -p "$T/parcial/niri-config/src" "$T/parcial/target/release" && printf 'x\n' > "$T/parcial/niri-config/src/lib.rs"
+espera recusa - "uma pasta sem .git com parte do fonte (só niri-config/)" "$T/niri-fork" "$T/parcial"
+mkdir -p "$T/resto/resources" && printf 'x\n' > "$T/resto/resources/outro.conf"
+espera recusa - "uma pasta sem .git com outro arquivo em resources" "$T/niri-fork" "$T/resto"
 printf 'x\n' >> "$T/up/b.txt"
 espera recusa - "o upstream com os patches e mais uma mudança" "$T/niri-up-mexido" "$T/up"
 [ $falhas = 0 ] && echo "niri-confere: tudo certo" || { echo "niri-confere: $falhas falha(s)"; exit 1; }

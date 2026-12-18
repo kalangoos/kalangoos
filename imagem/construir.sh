@@ -258,11 +258,13 @@ NIRI_FONTE="commit $NIRI_COMMIT do niri; os patches estão em sessao/niri/*.patc
    repositório acima (aplicados em ordem sobre esse commit)"
 if NIRI_E=$(imagem/niri-confere.sh "$DEPS/src/niri/target/release/niri" "$DEPS/src/niri" "$(dirname "$DI")"); then
   read -r NIRI_COMO NIRI_COMMIT NIRI_DE <<< "$NIRI_E"
+  # (com KALANGO_IMAGEM_PUBLICAVEL=1 o niri-confere.sh só aceita o fork: aqui "patches" é sempre uma montagem local)
+  [ "$NIRI_COMO" != patches ] || echo "AVISO: niri de uma pasta de desenvolvimento com os patches à mão: não dá para conferir com quais patches o binário foi compilado. A oferta de fonte desta ISO não está conferida: só para uso local, nunca para publicar" >&2
   [ "$NIRI_COMO" != fork ] || NIRI_FONTE="commit $NIRI_COMMIT de ${NIRI_DE%.git}
    (o fork do KalangoOS, que já traz as mudanças; as primeiras estão também em sessao/niri/*.patch do repositório acima)"
 else
   if [ "${KALANGO_IMAGEM_PUBLICAVEL:-0}" = 1 ]; then
-    echo "o niri compilado não é o do commit fixado nem o commit $NIRI_COMMIT com os patches de sessao/niri: a oferta de fonte da GPL ficaria falsa (KALANGO_IMAGEM_PUBLICAVEL=1: recusado)" >&2; exit 1
+    echo "o niri compilado não é o fork no commit fixado em imagem/dependencias.sh: a oferta de fonte da GPL não pode ser conferida (KALANGO_IMAGEM_PUBLICAVEL=1: recusado)" >&2; exit 1
   fi
   echo "AVISO: o niri compilado não é o do commit fixado nem o commit $NIRI_COMMIT + sessao/niri/*.patch: ISO só para uso local, nunca para publicar" >&2
 fi
