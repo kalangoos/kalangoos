@@ -314,6 +314,17 @@ fn is_platform_tool(tool: &str) -> bool {
 
 /// The preview lines as markup: the first line in bold, "· item" lines as they are, and the lines saying what was
 /// removed or tightened (everything after the items) in the error colour.
+/// The command box of a platform request: kalangod's preview, and for a connector's registration its arguments too, as
+/// they were written safe (`shown_request`): the exact command or address and every other field, not only the summary.
+fn platform_box(tool: &str, p: &Value) -> String {
+    let preview = platform_markup(p["reason"].as_str().unwrap_or(""));
+    if tool == "mcp.registrar" {
+        format!("{preview}\n{}", glib::markup_escape_text(&command_text(tool, &p["args"])))
+    } else {
+        preview
+    }
+}
+
 fn platform_markup(reason: &str) -> String {
     let esc = |t: &str| glib::markup_escape_text(t).to_string();
     let mut out = Vec::new();
@@ -725,7 +736,7 @@ impl Ui {
         // agent's ceiling): it is shown instead of the raw arguments, with what was removed in red
         let plataforma = is_platform_tool(tool);
         if plataforma {
-            self.comando.set_markup(&platform_markup(p["reason"].as_str().unwrap_or("")));
+            self.comando.set_markup(&platform_box(tool, p));
         } else {
             self.comando.set_text(&command_text(tool, &p["args"]));
         }
@@ -973,7 +984,18 @@ thread_local! {
 
 #[cfg(test)]
 mod platform_tests {
-    use super::{is_platform_tool, platform_markup};
+    use super::{is_platform_tool, platform_box, platform_markup, shown_request};
+
+    /// A connector's registration shows its arguments under kalangod's summary, written safe: the command, the address
+    /// and a field the summary leaves out.
+    #[test]
+    fn a_connector_shows_its_arguments_safe() {
+        let odd = "a\u{202e}b\nok\u{2009}";
+        let p = shown_request(&serde_json::json!({"reason": "add the connector", "args": {"nome": odd, "comando": "npx", "argumentos": [odd], "env": {"K": odd}}}));
+        let b = platform_box("mcp.registrar", &p);
+        assert!(!b.chars().any(|c| c != '\n' && kalango_i18n::is_hidden(c)) && b.matches("\\u{202e}").count() >= 3 && b.contains("\\u{a}") && b.contains("\\u{2009}"), "{b:?}");
+        assert!(!platform_box("agentes.criar", &p).contains("npx"));
+    }
 
     #[test]
     fn previews_of_the_platform() {

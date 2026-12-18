@@ -304,7 +304,7 @@ pub fn ensure_session(st: &State, peer: &Peer, rule: &CallerRule, name: &str, ar
         id: 0, tool: "tela.controlar".into(), level: "usuario".into(),
         args: json!({"janela": title, "app": match &scope { Scope::Window { app_id, .. } => app_id.clone(), _ => String::new() }, "minutos": minutes, "acoes": max_actions, "agente": agent}),
         caller: format!("{} ({})", agent, peer.exe), uid, pid: peer.pid,
-        reason: trf("control the screen: {w} for {n} min", &[("w", title.clone()), ("n", minutes.to_string())]),
+        reason: control_reason(&title, minutes),
         descricao: tr("Use the mouse and the keyboard on the screen, as you would").into(), efeito: "escreve".into(), reversivel: false,
         criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: false, cartao: None
     };
@@ -643,9 +643,21 @@ fn soltar(c: &Ctx, _args: &Value) -> Result<Out, String> {
     }
 }
 
+/// What the approval screen says of control of the screen: the window's title (its app wrote it) written safe.
+fn control_reason(title: &str, minutes: u64) -> String {
+    trf("control the screen: {w} for {n} min", &[("w", kalango_i18n::safe_text(title)), ("n", minutes.to_string())])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window's title is its app's text: written safe in the reason the person approves.
+    #[test]
+    fn a_window_title_is_written_safe() {
+        let r = control_reason("a\u{202e}b\nok\u{2009}", 5);
+        assert!(!r.chars().any(kalango_i18n::is_hidden) && r.contains("\\u{202e}") && r.contains("\\u{a}") && r.contains("\\u{2009}"), "{r:?}");
+    }
 
     fn screen_with_focus(focused: (u64, &str, &str)) -> Screen {
         let win = |id: u64, title: &str, app: &str, x: f64| {

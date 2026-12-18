@@ -439,8 +439,9 @@ que muda algo roda sem a pessoa.
     mostram o motivo:
     - o cartão de permissão da conversa;
     - o cartão de diff de `arquivos.escrever` (o campo `aviso` do pedido);
-    - o aviso da ilha, quando a conversa não está na tela. A pílula da ilha não mostra o aviso, então numa pergunta com
-      aviso ela não tem "Permitir": a pessoa aprova no cartão do aviso ou na conversa;
+    - o aviso da ilha, quando a conversa não está na tela. O cartão do aviso e a pílula mostram só a descrição e um
+      argumento, então numa pergunta com aviso nenhum dos dois tem "Permitir": o clique abre a conversa, onde a pessoa
+      vê o pedido inteiro e responde;
     - a linha de comando;
     - a tela do `kalangod` para `tarefas.pedir_pasta`.
 
@@ -454,18 +455,52 @@ que muda algo roda sem a pessoa.
     aviso em todos os cartões e esconde o "Sempre". O terceiro botão de um cartão com alternativa vale só para aquele
     pedido e fica. `kalangod pendentes` também mostra o aviso.
 
-    **Um texto só é mostrado depois de passar por uma função única** (`kalango_i18n::safe_text`), a mesma no motor, na
-    linha de comando, no shell e na `kalango-aprovacao`. Ela escreve como escape o que não se vê ou muda o que se vê:
+    **Os textos de fora passam por funções de texto seguro** (`kalango_i18n::safe_text` e as variantes abaixo), as
+    mesmas no motor, na linha de comando, no shell e na `kalango-aprovacao`. Elas escrevem como escape o que não se vê
+    ou muda o que se vê:
     - ESC, CR e os outros caracteres de controle, as sequências OSC, os separadores U+2028/2029;
     - as marcas que reordenam texto (bidi) e a marca árabe U+061C;
     - os caracteres que nada desenha: largura zero (U+200B a U+200D), U+2060 a U+2064, U+FEFF, U+00AD, as tags
-      (U+E0000 a U+E007F) e os seletores de variação (U+FE00 a U+FE0F, U+E0100 a U+E01EF).
+      (U+E0000 a U+E007F) e os seletores de variação (U+FE00 a U+FE0F, U+E0100 a U+E01EF);
+    - os que desenham só um vão e não são o espaço: todo espaço branco do Unicode além do U+0020 (entre eles U+00A0,
+      U+1680, U+2000 a U+200A, U+202F, U+205F e U+3000) e o braile vazio U+2800.
 
-    `safe_lines` mantém as quebras de linha e os tabs (um diff, um trecho). `safe_prose` mantém também o ZWJ, o ZWNJ e
-    os seletores U+FE0E/FE0F, que emojis e algumas escritas usam. Ela só serve para a resposta e a pergunta do agente.
-    No shell isso vale para todo texto do modelo ou de uma ferramenta: os cartões de permissão, de bloqueio, de tarefa
-    parada, de falta de rede e de pergunta (com os botões), as linhas dos passos, o plano, as fontes, as notas da
-    conversa retomada, o diff e o aviso da ilha. O código marcado ainda passa por `markup_escape_text`.
+    As variantes:
+    - `safe_text` é para um valor numa linha: argumentos, caminhos, endereços, comandos, nomes, e as frases do motor e
+      do `kalangod` mostradas numa linha (a descrição e o aviso de uma pergunta, o motivo de uma tarefa parada, o
+      resultado de um passo).
+    - `safe_lines` mantém as quebras de linha e os tabs: um diff, um trecho, a saída de um comando, o motivo e os campos
+      da tela do `kalangod`, as notas e o texto dos cartões que contam o que houve.
+    - `safe_prose` mantém além disso o ZWJ, o ZWNJ e os seletores U+FE0E/FE0F, que emojis e algumas escritas usam, e os
+      dois espaços sem quebra U+00A0/U+202F da tipografia francesa. Ela serve ao que não se aprova: a resposta e a
+      pergunta do agente, a resposta de um membro de equipe e o título dos cartões que contam o que houve
+      (`cartao_falha`).
+
+    As traduções não trazem caractere escondido: o catálogo francês usa U+00A0 antes de : ; ? ! e dentro de « », e
+    `kalango_i18n::catalog` os lê como espaço comum. Assim uma frase do sistema passa pelas funções estritas sem mostrar
+    escape, e nenhuma tela precisa de uma função mais frouxa para ela.
+
+    Os valores que o `kalangod` põe nos motivos que a pessoa aprova saem escritos com `safe_text` onde o motivo é
+    montado, numa linha cada: os arquivos de início e os de fora das pastas de trabalho (`server::startup_reason`), o
+    endereço da rede local (`server::local_network_reason`), as pastas de uma instalação (`admin::install_reason`), a
+    pasta pedida para os comandos (`allowlist::folder_reason`), o título da janela de `tela.controlar`
+    (`tela::control_reason`) e o nome, o endereço e o comando de `mcp.registrar`. Na tela, `mcp.registrar` mostra também
+    os argumentos, escritos com segurança, embaixo do resumo. A linha de log de um pedido fica numa linha.
+
+    No shell, na conversa, passam por elas:
+    - os cartões de permissão e de diff (ação, argumentos, escopo, caminho, aviso, linhas do diff) e o aviso da ilha;
+    - os cartões de bloqueio, de tarefa parada, de falta de rede, de login e de pergunta, com os botões;
+    - nos passos: o argumento, o resultado, a linha técnica, o estado, o nome da ferramenta e o rótulo de uma ferramenta
+      de conector; também o plano, as fontes e as notas da conversa retomada;
+    - o pedido de uma execução de serviço (`run.waiting`): a ferramenta e a pergunta saem escritas com segurança antes de
+      virar o pedido;
+    - o bloco de terminal: comando, pasta e saída. O botão de copiar copia o texto como veio;
+    - a tabela de saída de um agente da pessoa e a notificação feita dela;
+    - a resposta.
+
+    A Central de conversas (`central_conversas.rs`) ainda não usa essas funções. Lá o comando em curso, o site, o
+    caminho, o programa, a descrição e as primeiras frases da resposta aparecem como vieram. A exceção é o bloco de
+    terminal, que é o mesmo da conversa. O código marcado ainda passa por `markup_escape_text`.
 
     Depois de uma leitura, um valor que sai (rede, escrita, execução) com um desses caracteres invisíveis que a pessoa
     não digitou conta como valor que não é dela. A pergunta mostra o trecho em volta do primeiro deles, escrito como
@@ -475,13 +510,20 @@ que muda algo roda sem a pessoa.
     não leu nada de fora (`de_fora: false`; um evento sem o campo não oferece), quando a regra é a das pastas da pessoa,
     quando o cartão não foi refeito de uma conversa guardada e quando o caminho aparece inteiro.
 
-    **Nada do que a pessoa aprova fica cortado.** O diff mostra todas as linhas, com rolagem (as 400 primeiras com as
-    cores do código, o resto mais simples). A tela do `kalangod` também mostra o pedido inteiro, com rolagem e a barra
-    sempre à vista. "Permitir", "Sempre" e Ctrl+Enter só respondem depois que o fim de cada texto que rola apareceu, e
-    um aviso diz que há mais abaixo. Um pedido novo começa no topo. Um pedido de mais de 64 KiB
-    (`approval::MAX_REVIEW_BYTES`) é recusado antes de perguntar, e o agente ouve que deve dividi-lo. O cartão mostra o nome da
-    ferramenta. A descrição de uma ferramenta de conector aparece como fala dele ("o conector X diz: …"), com até 160
-    caracteres: quem a escreveu foi um terceiro.
+    **O comando e o diff não ficam cortados.** O cartão de diff do shell mostra todas as linhas, com rolagem (as 400
+    primeiras com as cores do código, o resto mais simples). A tela do `kalangod` mostra o comando e o diff inteiros, com
+    rolagem e a barra sempre à vista. "Permitir", "Sempre" e Ctrl+Enter só respondem depois que o fim de cada texto que
+    rola apareceu, e um aviso diz que há mais abaixo. Um pedido novo começa no topo. Um pedido de mais de 64 KiB
+    (`approval::MAX_REVIEW_BYTES`) é recusado antes de perguntar, e o agente ouve que deve dividi-lo.
+
+    Três telas mostram um resumo, não o pedido inteiro:
+    - o cartão dos apps criativos e o do gatilho de internet, na tela do `kalangod`. O `kalangod` monta os campos e corta
+      os valores longos (com "…" ou "(+N more)"), e os argumentos da chamada não aparecem;
+    - o aviso da ilha, no shell, que mostra só a descrição e o argumento principal. Por isso ele não aprova um pedido com
+      aviso: o clique abre a conversa. Um pedido sem aviso ele ainda aprova.
+
+    O cartão de permissão mostra o nome da ferramenta. A descrição de uma ferramenta de conector aparece como fala dele
+    ("o conector X diz: …"), com até 160 caracteres: quem a escreveu foi um terceiro.
 - **Chamar a rede é enviar.**
   - Toda chamada com um endereço nos argumentos conta como ação que sai, em qualquer nível, e o endereço é conferido:
     um dado lido neste computador que o detector acha (`defesa::tainted_web_call`: colado, partido por separadores,
@@ -563,14 +605,19 @@ também são métodos do agente, os mesmos que o `ask`, o `continuar` e a compac
 - `taint::tests`: as regras do estado. `context::tests`: o modelo não vê as marcas do motor.
 - `motor::tests`: a prova da conversa guardada.
 - `kalangod`: o `de_fora` na tela de aprovação, sem "sempre" (`tests/mcp.rs`); a marca em `_meta` num pedido de qualquer
-  ferramenta (`server::from_outside_tests`, `approval::tests`); as duas ferramentas não são `Leitura`; as listas fechadas
-  das ferramentas `Leitura` e das famílias (`tools::tests`); um conector não pode ter nome do sistema (`registrar_mcp`).
+  ferramenta (`server::from_outside_tests`, `approval::decision_tests`); as duas ferramentas não são `Leitura`; as
+  listas fechadas das ferramentas `Leitura` e das famílias (`tools::check_args_tests`); os valores dos motivos escritos
+  com segurança (`server::reason_tests`, `tools::admin::install_reason_tests`, `allowlist::tests`, `tools::tela::tests`,
+  `tools::plataforma::tests`) e a linha de log numa linha (`approval::decision_tests`); um conector não pode ter nome do sistema (`registrar_mcp`).
 - `kalango-aprovacao`: nenhum texto do pedido chega cru à tela; aviso e sem "Sempre" depois de uma leitura; "Permitir"
   espera o fim do texto que rola (a regra em funções puras e, com uma tela, `rolagem_gtk_*`). O `kalangod` recusa o
-  pedido grande demais para revisar (`approval::tests`).
-- `kalango-i18n`: o que cada uma das três funções de texto seguro escreve como escape.
-- `kalango-shell`: o que os cartões mostram sai escrito com segurança, sem "Sempre" e sem "Permitir" na ilha quando há
-  aviso (`conversa::tests`); o cartão de diff mostra o aviso e o caminho seguro (`diff_card_gtk_*`, que precisa de uma
+  pedido grande demais para revisar (`approval::decision_tests`). A tela mostra os argumentos de `mcp.registrar`
+  escritos com segurança (`platform_tests::a_connector_shows_its_arguments_safe`).
+- `kalango-i18n`: o que cada uma das três funções de texto seguro escreve como escape (`safe::tests`); nenhuma tradução
+  traz caractere escondido (`tests::no_translation_carries_a_hidden_character`).
+- `kalango-shell`: o que os cartões mostram sai escrito com segurança e sem "Sempre" quando há aviso
+  (`conversa::tests`, `terminal_block::tests`, `agent_picker::tests`); o aviso da ilha não responde um pedido com aviso
+  (`pedido_aviso::tests`, o de GTK com uma tela); o cartão de diff mostra o aviso e o caminho seguro (`diff_card_gtk_*`, que precisa de uma
   tela: `KALANGO_TESTE_GTK=1`).
 - A linha de comando: nada do que ela imprime mexe no terminal, e a pergunta com aviso não oferece "sempre".
 

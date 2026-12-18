@@ -62,6 +62,12 @@ thread_local! {
 /// screen's session, an install, a screen added later — carries the mark, with no way to forget it.
 pub struct FromOutside(bool);
 
+/// The log line of a pending request, on one line: the caller, the tool and the reason with its values written safe
+/// (`safe_text`) — a line break in them would write a line of its own in the log.
+fn pending_line(p: &Pending, id: u64) -> String {
+    trf("approval #{id} pending: {caller} asks for {tool} ({reason}) — `kalangod aprovar {id}` or `kalangod negar {id}`", &[("id", id.to_string()), ("caller", kalango_i18n::safe_text(&p.caller)), ("tool", kalango_i18n::safe_text(&p.tool)), ("reason", kalango_i18n::safe_text(&p.reason))])
+}
+
 impl FromOutside {
     pub fn during(read: bool) -> FromOutside {
         FromOutside(FROM_OUTSIDE.replace(read))
@@ -202,7 +208,7 @@ impl Approvals {
             self.cv.notify_all();
             p.id
         };
-        eprintln!("kalangod: {}", trf("approval #{id} pending: {caller} asks for {tool} ({reason}) — `kalangod aprovar {id}` or `kalangod negar {id}`", &[("id", id.to_string()), ("caller", kalango_i18n::safe_text(&p.caller)), ("tool", kalango_i18n::safe_text(&p.tool)), ("reason", kalango_i18n::safe_text(&p.reason))]));
+        eprintln!("kalangod: {}", pending_line(&p, id));
         let deadline = Instant::now() + timeout;
         let mut g = self.inner.lock().unwrap();
         loop {
@@ -366,6 +372,18 @@ mod decision_tests {
 
     /// What a call of a conversation that read from outside asks carries the mark and refuses "always", whoever built
     /// the request; a call after it, on the same thread, does not.
+    /// The log line of a request stays one line, whatever its reason carries.
+    #[test]
+    fn the_log_line_of_a_request_stays_on_one_line() {
+        let p = Pending {
+            id: 0, tool: "t".into(), level: "sistema".into(), args: Value::Null, caller: "c".into(), uid: 1000, pid: 1,
+            reason: "a\u{202e}b\nok\u{2009}".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
+            decision: None, startup: None, de_fora: false, no_always: false, cartao: None,
+        };
+        let l = super::pending_line(&p, 7);
+        assert!(!l.chars().any(kalango_i18n::is_hidden) && l.contains("\\u{202e}") && l.contains("\\u{a}") && l.contains("\\u{2009}"), "{l:?}");
+    }
+
     #[test]
     fn a_request_made_after_a_read_says_so_and_refuses_always() {
         for read in [true, false] {

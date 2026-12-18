@@ -589,9 +589,7 @@ fn startup_gate(st: &State, peer: &Peer, rule: &CallerRule, tool: &tools::Tool, 
     if !auto {
         let p = Pending {
             id: 0, tool: name.into(), level: "inicio".into(), args: args.clone(), caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
-            reason: if outside_only { kalango_i18n::trf("change {files}, outside the folders agents work in", &[("files", files.join(", "))]) }
-                else if linked_only { kalango_i18n::trf("change {files}, a file with another name (a hard link)", &[("files", files.join(", "))]) }
-                else { kalango_i18n::trf("change {files}, which runs when you log in", &[("files", files.join(", "))]) },
+            reason: startup_reason(&files, outside_only, linked_only),
             descricao: kalango_i18n::tr(tool.description).into(), efeito: match tool.effect { crate::policy::Effect::Leitura => "leitura", crate::policy::Effect::Escreve => "escreve", crate::policy::Effect::Destrutiva => "destrutiva" }.into(),
             reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: Some(detail.clone()), de_fora: false, no_always: true, cartao: None
         };
@@ -797,7 +795,7 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
             if !st.approvals.is_standing(peer.uid, &peer.exe, "rede_local", &endereco) {
                 let pedido = Pending {
                     id: 0, tool: "rede_local".into(), level: "rede local".into(), args: endereco, caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
-                    reason: kalango_i18n::trf("open {url}, on your local network", &[("url", args["url"].as_str().unwrap_or("").to_string())]),
+                    reason: local_network_reason(args["url"].as_str().unwrap_or("")),
                     descricao: kalango_i18n::tr("Reach an address of your local network (a router, a printer, a NAS)").into(), efeito: "leitura".into(),
                     reversivel: true, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: false, cartao: None
                 };
@@ -936,6 +934,38 @@ fn undo(st: &State, peer: &Peer, rule: &CallerRule, args: &Value, rp: Option<Str
 /// server holds), so an "always" would cover whatever the next draft holds.
 pub fn no_always_for(tool: &str) -> bool {
     tool == "fluxos.concluir"
+}
+
+/// What the approval screen says of a change to a startup file, or outside the work folders: the files the model named,
+/// written safe (on one line each: a line break would write a line of its own on the screen).
+fn startup_reason(files: &[String], outside_only: bool, linked_only: bool) -> String {
+    let files = files.iter().map(|f| kalango_i18n::safe_text(f)).collect::<Vec<_>>().join(", ");
+    if outside_only {
+        kalango_i18n::trf("change {files}, outside the folders agents work in", &[("files", files)])
+    } else if linked_only {
+        kalango_i18n::trf("change {files}, a file with another name (a hard link)", &[("files", files)])
+    } else {
+        kalango_i18n::trf("change {files}, which runs when you log in", &[("files", files)])
+    }
+}
+
+/// What the approval screen says of an address of the local network: the model's address, written safe.
+fn local_network_reason(url: &str) -> String {
+    kalango_i18n::trf("open {url}, on your local network", &[("url", kalango_i18n::safe_text(url))])
+}
+
+#[cfg(test)]
+mod reason_tests {
+    /// The values in kalangod's reasons are written safe where the reason is built: a bidi mark, a line break and a
+    /// thin space never reach the approval screen or the log as they are.
+    #[test]
+    fn a_reason_writes_its_values_safe() {
+        let odd = "~/a\u{202e}b\nok\u{2009}";
+        let all = [super::startup_reason(&[odd.into()], true, false), super::startup_reason(&[odd.into()], false, true), super::startup_reason(&[odd.into()], false, false), super::local_network_reason(odd)];
+        for r in all {
+            assert!(!r.chars().any(kalango_i18n::is_hidden) && r.contains("\\u{202e}") && r.contains("\\u{a}") && r.contains("\\u{2009}"), "{r:?}");
+        }
+    }
 }
 
 #[cfg(test)]

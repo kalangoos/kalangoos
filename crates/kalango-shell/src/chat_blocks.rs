@@ -408,9 +408,16 @@ fn tool_words(tool: &str) -> Option<ToolWords> {
     }
 }
 
+/// The detail of a step that waits for approval, in the compact list: the last word of its tool's name (a connector's
+/// is its server's text), written safe.
+pub(crate) fn waiting_detail(tool: &str) -> String {
+    safe_text(tool.rsplit('.').next().unwrap_or(""))
+}
+
 /// The step's words: its label for `n` calls in this state.
 pub fn step_label(tool: &str, n: usize, state: StepState) -> String {
-    let Some(w) = tool_words(tool) else { return tool.to_string() };
+    // (a tool with no words of its own — a connector's — is its name, as its server gave it)
+    let Some(w) = tool_words(tool) else { return safe_text(tool) };
     match state {
         StepState::Running => tr(w.running).to_string(),
         StepState::Waiting => trf("Wants to {action}", &[("action", tr(w.wants).to_string())]),
@@ -998,7 +1005,7 @@ impl StepsList {
         let detail = if st == StepState::Failed && !last.result.is_empty() {
             last.result.lines().next().unwrap_or("").to_string()
         } else if st == StepState::Waiting && self.compact {
-            g.tool.rsplit('.').next().unwrap_or("").to_string()
+            waiting_detail(&g.tool)
         } else if g.len > 1 && step_chip(&g.tool, n, self.compact).is_some() {
             String::new()
         } else {

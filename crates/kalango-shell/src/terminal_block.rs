@@ -6,7 +6,7 @@ use crate::conversa::ui_icon;
 use crate::superficies::{caixa, rotulo};
 use gtk::prelude::*;
 use gtk::{Align, Orientation};
-use kalango_i18n::{tr, trf};
+use kalango_i18n::{safe_lines, safe_text, tr, trf};
 use serde_json::Value;
 
 /// "4,2 s", "850 ms", "1 min 12 s" (the decimal comma of pt-BR).
@@ -82,6 +82,16 @@ pub fn from_result(args: &Value, result: &str) -> Option<gtk::Widget> {
     Some(new(&command_line(program, &a), folder, r["codigo"].as_i64(), r["tempo_ms"].as_u64().unwrap_or(0), &out))
 }
 
+/// What the block shows: the folder, and "$ command" then the output — its last 200 lines —, written safe: the command
+/// and the folder (the model chose them) on one line (`safe_text`), the output with its lines (`safe_lines`). The copy
+/// button copies them as they are.
+fn shown(command: &str, folder: &str, output: &str) -> (String, String) {
+    let lines: Vec<&str> = output.lines().collect();
+    let cut = lines.len().saturating_sub(200);
+    let out = if cut > 0 { format!("⋯\n{}", lines[cut..].join("\n")) } else { output.to_string() };
+    (safe_text(folder), format!("$ {}\n{}", safe_text(command), safe_lines(&out)))
+}
+
 /// The block. `code`: the exit code (None: stopped by a signal).
 pub fn new(command: &str, folder: &str, code: Option<i64>, ms: u64, output: &str) -> gtk::Widget {
     let bloco = caixa(Orientation::Vertical, 0, "md-bloco");
@@ -89,7 +99,8 @@ pub fn new(command: &str, folder: &str, code: Option<i64>, ms: u64, output: &str
     let cab = caixa(Orientation::Horizontal, 8, "md-bloco-cab");
     cab.append(&ui_icon("terminal", "#8E8F99", 16));
     cab.append(&rotulo(tr("Terminal"), "md-bloco-titulo"));
-    let d = rotulo(folder, "md-bloco-detalhe");
+    let (folder_shown, mostrado) = shown(command, folder, output);
+    let d = rotulo(&folder_shown, "md-bloco-detalhe");
     d.set_ellipsize(gtk::pango::EllipsizeMode::Start);
     d.set_max_width_chars(1);
     d.set_xalign(0.0);
@@ -119,10 +130,6 @@ pub fn new(command: &str, folder: &str, code: Option<i64>, ms: u64, output: &str
     bloco.append(&cab);
     let div = caixa(Orientation::Horizontal, 0, "md-bloco-div");
     bloco.append(&div);
-    // (a long output: its last 200 lines)
-    let linhas: Vec<&str> = output.lines().collect();
-    let corte = linhas.len().saturating_sub(200);
-    let mostrado = if corte > 0 { format!("$ {command}\n⋯\n{}", linhas[corte..].join("\n")) } else { texto };
     let saida = rotulo(&mostrado, "md-bloco-codigo");
     saida.set_xalign(0.0);
     saida.set_valign(Align::Start);
@@ -142,13 +149,28 @@ pub fn new(command: &str, folder: &str, code: Option<i64>, ms: u64, output: &str
         dv.set_visible(!b.is_active());
     });
     if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
-        eprintln!("debug codigo: terminal «{command}» ({}, {} linhas)", code.map(|c| format!("exit {c}")).unwrap_or_default(), linhas.len());
+        eprintln!("debug codigo: terminal «{command}» ({}, {} linhas)", code.map(|c| format!("exit {c}")).unwrap_or_default(), output.lines().count());
     }
     bloco.upcast()
 }
 
 #[cfg(test)]
 mod tests {
+    /// B1: the command, the folder and the output a model chose or a program printed are written safe; the last 200
+    /// lines of a long output still show, with their lines.
+    #[test]
+    fn a_terminal_block_shows_its_command_and_output_safe() {
+        let bad = "x\u{202e}txt.exe\u{1b}[2K\r\u{200b}\u{2009}";
+        let (folder, body) = super::shown(&format!("rm {bad}"), &format!("~/{bad}"), &format!("um\n{bad}\nfim"));
+        for t in [&folder, &body] {
+            assert!(!t.chars().any(|c| kalango_i18n::is_hidden(c) && c != '\n') && t.contains("\\u{202e}"), "{t:?}");
+        }
+        assert!(body.starts_with("$ rm x\\u{202e}") && body.lines().count() == 4, "{body:?}");
+        let long: String = (1..=250).map(|i| format!("{i}\n")).collect();
+        let (_, body) = super::shown("ls", "~", &long);
+        assert!(body.starts_with("$ ls\n⋯\n51\n") && body.ends_with("250"), "{body:?}");
+    }
+
     use super::*;
     use serde_json::json;
 

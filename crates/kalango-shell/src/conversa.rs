@@ -2223,17 +2223,8 @@ impl Conversa {
                 let sid = self.remote_seq.get() + 1;
                 self.remote_seq.set(sid);
                 self.remote_approvals.borrow_mut().insert(sid, (d["approval_id"].as_str().unwrap_or("").to_string(), d["tool"].as_str().unwrap_or("").replace("__", ".")));
-                let details = d["details"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).or_else(|| d["details"].as_object().map(|_| d["details"].clone()));
-                // (the service's details are {tool, arguments}: the card shows the arguments, as the system's does)
-                let args = match details {
-                    Some(v) if v["arguments"].is_object() => v["arguments"].clone(),
-                    Some(v) if v.is_object() => v,
-                    _ => json!({"detalhes": d["details"]}),
-                };
-                let tool = d["tool"].as_str().unwrap_or("").replace("__", ".");
-                // ("Use X?" says nothing the tool's name does not)
-                let question = d["question"].as_str().filter(|q| !q.is_empty() && !q.starts_with("Use ")).unwrap_or(&tool);
-                self.handle(&json!({"tipo": "pedido", "id": sid, "nome": tool, "descricao": question, "argumentos": args, "agente": self.turn_agent.borrow().as_ref().and_then(|a| a["name"].as_str().map(str::to_string))}));
+                let agent = self.turn_agent.borrow().as_ref().and_then(|a| a["name"].as_str().map(str::to_string));
+                self.handle(&waiting_request(d, sid, agent));
             }
             "run.approval_failed" => {
                 let tool = d["tool"].as_str().unwrap_or("").replace("__", ".");
@@ -3455,8 +3446,8 @@ impl Conversa {
         if url.is_empty() {
             return;
         }
-        let site = url.split('/').nth(2).unwrap_or(&url).trim_start_matches("www.").to_string();
-        let (c, a) = self.cartao_falha("azul", "cadeado", tr("LOGIN NEEDED"), &trf("{site} asks for a login to show this page", &[("site", site.clone())]),
+        let title = login_title(&url);
+        let (c, a) = self.cartao_falha("azul", "cadeado", tr("LOGIN NEEDED"), &title,
             tr("I can go on without logging in, with what is public. Or log in yourself in the agent's browser: an isolated session, your login stays there."),
             tr("nothing of yours is used without you"));
         let sem = Self::botao_falha(&a, tr("Go on without logging in"), "principal");
@@ -3477,7 +3468,7 @@ impl Conversa {
             }
         });
         if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
-            eprintln!("debug conversa: {site} pede login");
+            eprintln!("debug conversa: {title}");
         }
     }
 
@@ -3633,6 +3624,22 @@ fn ask_warning(v: &Value) -> Option<&str> {
 pub(crate) use kalango_i18n::safe_text as shown;
 
 /// What the note of a kept conversation says of a question already answered.
+/// The request a service's run makes (`run.waiting`): its tool, its question ("Use X?" says nothing the tool's name does
+/// not) and its arguments (the service's details are {tool, arguments}: the card shows the arguments, as the system's
+/// does). The tool and the question are someone else's values: written safe here, before the card or the island sees
+/// them.
+fn waiting_request(d: &Value, sid: u64, agent: Option<String>) -> Value {
+    let details = d["details"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).or_else(|| d["details"].as_object().map(|_| d["details"].clone()));
+    let args = match details {
+        Some(v) if v["arguments"].is_object() => v["arguments"].clone(),
+        Some(v) if v.is_object() => v,
+        _ => json!({"detalhes": d["details"]}),
+    };
+    let tool = d["tool"].as_str().unwrap_or("").replace("__", ".");
+    let question = d["question"].as_str().filter(|q| !q.is_empty() && !q.starts_with("Use ")).unwrap_or(&tool);
+    json!({"tipo": "pedido", "id": sid, "nome": shown(&tool), "descricao": shown(question), "argumentos": args, "agente": agent})
+}
+
 fn asked_note(v: &Value) -> String {
     trf("Asked for permission: {what}", &[("what", shown(v["descricao"].as_str().unwrap_or(v["nome"].as_str().unwrap_or(""))))])
 }
@@ -3649,6 +3656,12 @@ fn step_result(v: &Value) -> String {
 /// The card of a stopped task: what it says, and the excerpt it opens.
 fn stopped_texts(reason: &str, excerpt: &str) -> (String, String) {
     (format!("{}. {}", first_upper(&shown(reason)), tr("The agent ignored it and stopped the task.")), safe_lines(excerpt))
+}
+
+/// What the card of a page that asks for a login says: the site of the address the model chose, written safe.
+fn login_title(url: &str) -> String {
+    let site = url.split('/').nth(2).unwrap_or(url).trim_start_matches("www.");
+    trf("{site} asks for a login to show this page", &[("site", shown(site))])
 }
 
 /// What the card of a page out of reach for lack of network says.
@@ -3827,6 +3840,11 @@ mod tests {
         c.set_result(BAD);
         assert!(safe(&c.result), "{c:?}");
         assert!(safe(&StepCall::new(BAD, "", StepState::Done).what()));
+        // a connector's tool has no words of its own: its name is its label
+        assert!(safe(&crate::chat_blocks::step_label(BAD, 1, StepState::Done)));
+        // and the compact list's detail of a waiting step is its last word
+        let d = crate::chat_blocks::waiting_detail("conector.a\u{202e}b\u{1b}[2K\u{2009}");
+        assert!(!d.chars().any(kalango_i18n::is_hidden) && d.starts_with("a\\u{202e}b"), "{d:?}");
         for v in [json!({"ok": true, "detalhe": BAD}), json!({"ok": true, "resumo": BAD}), json!({"ok": false, "texto": BAD})] {
             assert!(safe(&super::step_result(&v)), "{v}");
         }
@@ -3836,6 +3854,39 @@ mod tests {
     fn a_stopped_task_shows_its_reason_and_excerpt_safe() {
         let (text, excerpt) = super::stopped_texts(BAD, &format!("um\n{BAD}"));
         assert!(safe(&text) && safe(&excerpt) && excerpt.lines().count() == 2, "{text:?} {excerpt:?}");
+    }
+
+    /// B1: the login card names the site of the model's address, written safe.
+    #[test]
+    fn a_login_card_shows_its_site_safe() {
+        assert!(safe(&super::login_title(&format!("https://www.{BAD}/a"))) && safe(&super::login_title(BAD)));
+        assert!(super::login_title("https://www.ok.example/a").contains("ok.example"));
+    }
+
+    /// What a service's run asks (`run.waiting`): its question and its tool are values, written safe before the request
+    /// is built, and the card shows them on one line — a line break, a bidi mark, a thin space all written out.
+    #[test]
+    fn a_request_from_a_run_is_written_safe() {
+        let odd = "a\u{202e}b\nPermitir: tudo\u{2009}";
+        let r = super::waiting_request(&json!({"tool": format!("x__{odd}"), "question": odd, "details": {"arguments": {"k": odd}}}), 3, Some("Ana".into()));
+        for k in ["nome", "descricao"] {
+            let t = r[k].as_str().unwrap();
+            assert!(!t.chars().any(kalango_i18n::is_hidden) && t.contains("\\u{202e}") && t.contains("\\u{a}") && t.contains("\\u{2009}"), "{k}: {t:?}");
+        }
+        // and the card, wherever the request came from (another agent's, the fallback to the tool's name)
+        for v in [r, json!({"nome": odd, "agente": "Ana"}), json!({"nome": "x", "descricao": odd})] {
+            let ap = super::approval(&v);
+            for t in [&ap.description, &ap.tool] {
+                assert!(!t.chars().any(kalango_i18n::is_hidden), "{t:?}");
+            }
+        }
+    }
+
+    /// A stopped task's reason is a value of the engine: on one line, its hidden characters written out.
+    #[test]
+    fn a_stopped_reason_stays_on_one_line() {
+        let (text, _) = super::stopped_texts("a\u{202e}b\nc\u{2009}d", "x");
+        assert!(!text.chars().any(kalango_i18n::is_hidden) && text.contains("\\u{a}") && text.contains("\\u{2009}"), "{text:?}");
     }
 
     #[test]

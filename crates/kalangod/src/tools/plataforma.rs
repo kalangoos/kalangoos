@@ -11,6 +11,7 @@
 //!   creator and its maximum level here) before the preview, and the approval lists what was removed;
 //! - everything created is marked "created by the agent" and can be undone from the timeline.
 
+use kalango_i18n::safe_text;
 use super::flow_draft as draft;
 use super::plataforma_contrato as contract;
 use super::{n_, obj, s, tr, trf, Ctx, Out, Tool};
@@ -260,14 +261,15 @@ pub fn needs_approval(peer: &Peer, rule: &crate::policy::CallerRule, name: &str,
         }
         "mcp.registrar" => {
             let what = match (args.get("url").and_then(Value::as_str), args.get("comando").and_then(Value::as_str)) {
-                (Some(u), _) => trf("the remote address {url}", &[("url", u.to_string())]),
+                // (the address, the command and the name are the model's: written safe, on one line, in what is approved)
+                (Some(u), _) => trf("the remote address {url}", &[("url", safe_text(u))]),
                 (None, Some(cmd)) => {
                     let argv: Vec<&str> = args.get("argumentos").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
-                    trf("the local command: {cmd}", &[("cmd", format!("{cmd} {}", argv.join(" ")).trim().to_string())])
+                    trf("the local command: {cmd}", &[("cmd", safe_text(format!("{cmd} {}", argv.join(" ")).trim()))])
                 }
                 _ => return Err(tr("give the connector's address (url) or command (comando)").into()),
             };
-            Ok(Some(trf("add the connector \"{name}\" — {what}", &[("name", args.get("nome").and_then(Value::as_str).unwrap_or("").to_string()), ("what", what)])))
+            Ok(Some(trf("add the connector \"{name}\" — {what}", &[("name", safe_text(args.get("nome").and_then(Value::as_str).unwrap_or(""))), ("what", what)])))
         }
         _ => Ok(None),
     }
@@ -773,6 +775,18 @@ else:
     /// Through the entry points the server calls (`needs_approval`, then the apply that follows), with a stand-in for the
     /// SERVICE only: what the person was shown is what is applied (the id too), a list of agents that cannot be read
     /// gives a random ending, and odd model input is an error, never a panic.
+    /// A connector's registration: its name, address and command are the model's values, written safe on the one line
+    /// the person approves (a line break would write a line of its own on the approval screen).
+    #[test]
+    fn a_connector_shows_its_name_and_command_safe() {
+        let odd = "a\u{202e}b\nnível: leitura\u{2009}";
+        let (peer, rule) = (peer(1000), rule("t"));
+        for args in [json!({"nome": odd, "comando": odd, "argumentos": [odd]}), json!({"nome": odd, "url": odd})] {
+            let shown = needs_approval(&peer, &rule, "mcp.registrar", &args).unwrap().unwrap();
+            assert!(!shown.chars().any(kalango_i18n::is_hidden) && shown.contains("\\u{202e}") && shown.contains("\\u{a}") && shown.contains("\\u{2009}"), "{shown:?}");
+        }
+    }
+
     #[test]
     fn the_entry_points_apply_what_was_shown_and_survive_odd_input() {
         let dir = tempfile::tempdir().unwrap();

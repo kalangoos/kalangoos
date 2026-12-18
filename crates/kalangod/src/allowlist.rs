@@ -522,7 +522,8 @@ pub fn candidates(st: &crate::server::State, peer: &Peer) -> Vec<PathBuf> {
 /// What the approval screen says for a folder an agent asks for: the folder, and that the conversation read content
 /// from outside when it did (the folder may have come from it).
 pub fn folder_reason(shown: &str, from_outside: bool) -> String {
-    let reason = trf("let commands write in {path}", &[("path", shown.to_string())]);
+    // (the folder is the model's: written safe, on one line)
+    let reason = trf("let commands write in {path}", &[("path", kalango_i18n::safe_text(shown))]);
     if from_outside {
         format!("{reason} — {}", tr("this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing"))
     } else {
@@ -970,6 +971,8 @@ mod tests {
         assert!(clean.contains("~/Projetos/site") && !clean.contains("from outside"), "{clean}");
         let read = folder_reason("~/.config/autostart", true);
         assert!(read.contains("~/.config/autostart") && read.contains("read content from outside"), "{read}");
+        let odd = folder_reason("~/a\u{202e}b\nok\u{2009}", false);
+        assert!(!odd.chars().any(kalango_i18n::is_hidden) && odd.contains("\\u{202e}") && odd.contains("\\u{a}") && odd.contains("\\u{2009}"), "{odd:?}");
     }
 
     #[test]

@@ -1663,6 +1663,16 @@ mod spec_tests {
     /// snippet), an address, a blocked target, an excerpt, the model's answer and question, a plan step. An OSC
     /// sequence (palette `4`, foreground `10`), the wrap switch `ESC[?7l`, a CR, the Arabic letter mark U+061C, a
     /// line separator and the bidi overrides never reach the terminal; only the line's own colours do.
+    /// A stopped task's reason is the engine's value: on the line of "Task stopped", its line break, bidi mark and thin
+    /// space written out.
+    #[test]
+    fn a_stopped_reason_stays_on_its_line() {
+        let e = crate::motor::Event::Stopped { reason: "a\u{202e}b\nc\u{2009}d".into(), excerpt: "x".into(), source: String::new() };
+        let (_, line) = super::event_line(&e).unwrap();
+        let first = line.lines().next().unwrap();
+        assert!(first.contains("\\u{202e}") && first.contains("\\u{a}") && first.contains("\\u{2009}d"), "{line:?}");
+    }
+
     #[test]
     fn nothing_the_command_line_prints_can_steer_the_terminal() {
         use crate::motor::Event;

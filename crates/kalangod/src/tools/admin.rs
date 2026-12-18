@@ -697,6 +697,12 @@ fn pkg_versions(c: &Ctx, a: &Value) -> Result<Out, String> {
 const SISTEMA_LEITURA: &[&str] = &["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc", "/sys", "/dev", "/run", "/var/lib", "/var/cache", "/snap", "/nix"];
 pub const SISTEMA_ESCRITA: &[&str] = &["/tmp", "/var/tmp", "/dev/null", "/dev/zero", "/dev/full", "/dev/tty", "/dev/pts", "/dev/shm"];
 
+/// What the approval screen says of a command that installs for the person: what it is, and the folders it writes in,
+/// written safe (a folder can come from the command's arguments).
+fn install_reason(what: &str, writes: &[String]) -> String {
+    trf("{what}: writes in {folders}", &[("what", what.to_string()), ("folders", writes.iter().map(|w| kalango_i18n::safe_text(w)).collect::<Vec<_>>().join(", "))])
+}
+
 /// The system folders a command or a connector reads, as listed (for what the person is shown). The grants themselves
 /// only come from `agent_landlock`.
 #[cfg(test)]
@@ -801,7 +807,7 @@ fn task_run(c: &Ctx, a: &Value) -> Result<Out, String> {
         let writes: Vec<String> = i.writes.iter().map(|w| crate::startup::tilde(w, &rh)).collect();
         let p = crate::approval::Pending {
             id: 0, tool: "tarefas.executar".into(), level: "instalar".into(), args: a.clone(), caller: format!("{} ({})", c.rule.name, c.peer.exe), uid: c.peer.uid, pid: c.peer.pid,
-            reason: trf("{what}: writes in {folders}", &[("what", i.what.to_string()), ("folders", writes.join(", "))]),
+            reason: install_reason(i.what, &writes),
             descricao: tr("Runs a command that installs for your user, outside the work folders").into(), efeito: "escreve".into(), reversivel: false,
             criado: 0, prazo_s: 0, exe: c.peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: true,
             cartao: Some(json!({"comando": std::iter::once(prog.to_string()).chain(args.iter().cloned()).collect::<Vec<_>>().join(" "), "escreve": writes, "no_path": on_path, "o_que": i.what})),
@@ -939,4 +945,16 @@ fn points_restore(c: &Ctx, a: &Value) -> Result<Out, String> {
     v["ponto_anterior"] = json!(antes.id);
     Ok(Out { value: v, summary: trf("went back to point {id} (the previous state is in point {previous})", &[("id", id.to_string()), ("previous", antes.id.clone())]),
         inverse: Some(json!({"ferramenta": "pontos.restaurar", "argumentos": {"id": antes.id}})) })
+}
+
+#[cfg(test)]
+mod install_reason_tests {
+    use super::*;
+
+    /// The folders an install writes in are written safe on the approval screen.
+    #[test]
+    fn an_install_shows_its_folders_safe() {
+        let r = install_reason("npm", &["~/a\u{202e}b\nok\u{2009}".into(), "~/.local".into()]);
+        assert!(!r.chars().any(kalango_i18n::is_hidden) && r.contains("\\u{202e}") && r.contains("\\u{a}") && r.contains("\\u{2009}") && r.contains("~/.local"), "{r:?}");
+    }
 }
