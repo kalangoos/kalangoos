@@ -639,6 +639,17 @@ mod tests {
         for n in ["github", "notion", "relogio2", "meu-arquivos"] {
             assert!(!reserved_connector_name(n), "{n}");
         }
+        // ... and through the tool itself: refused before anything is written
+        let d = tempfile::tempdir().unwrap();
+        let cfg = crate::policy::Config::system_default();
+        let tl = crate::timeline::Timeline::open(d.path()).unwrap();
+        let peer = crate::peer::Peer { pid: 4242, uid: 1000, gid: 1000, exe: "/usr/bin/kalango-agente".into(), cgroup: String::new(), home: d.path().into(), passwd_home: d.path().into(), user: "t".into(), has_tty: false };
+        let rule = crate::policy::CallerRule { name: "t".into(), uid: None, exe_prefix: None, cgroup_prefix: None, max_level: Level::Total, allowed_paths: vec![] };
+        let c = Ctx { cfg: &cfg, peer: &peer, rule: &rule, timeline: &tl, lan: None, state: None, startup_ok: vec![] };
+        let said = trf("“{name}” is the name of the system's own tools: give the connector another name", &[("name", "relogio".into())]);
+        // (no address nor command given: without the check the refusal would be another, and nothing is ever written)
+        assert_eq!(registrar_mcp(&c, &json!({"nome": "relogio"})).err(), Some(said));
+        assert_eq!(registrar_mcp(&c, &json!({"nome": "github"})).err().as_deref(), Some(tr("give the connector's address (url) or command (comando)")));
     }
 
     #[test]

@@ -8,6 +8,9 @@
 //! Placeholders are named: `trf("{n} requests", &[("n", n.to_string())])`. Every catalog has the same keys as
 //! `pt_BR.json` (the tests say which are missing; `scripts/i18n-faltando.py` lists and applies them).
 
+mod safe;
+pub use safe::{is_hidden, safe_lines, safe_prose, safe_text};
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 

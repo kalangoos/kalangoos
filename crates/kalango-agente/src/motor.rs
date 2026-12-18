@@ -24,7 +24,8 @@ pub enum Event {
     /// The defence stopped the task; the person is warned. `source`: where the content came from (a page, a file).
     Stopped { reason: String, excerpt: String, source: String },
     /// An action was blocked: outside the agent's folders ("pasta") or a folder no agent reaches ("protegida").
-    Blocked { tool: String, target: String, rule: String },
+    /// `from_outside`: the conversation read from outside, so the path may come from it (no screen offers to allow it).
+    Blocked { tool: String, target: String, rule: String, from_outside: bool },
     /// A page could not be reached for lack of network (the task can go on when it is back).
     NoNetwork { url: String },
     /// The request can mean very different things: the agent asks the person to choose.
@@ -55,7 +56,7 @@ impl Event {
             Event::ToolDone { tool, ok, text, summary } => json!({"tipo": "resultado", "nome": tool, "ok": ok, "texto": text, "resumo": summary}),
             Event::Answer(s) => json!({"tipo": "resposta", "texto": s}),
             Event::Stopped { reason, excerpt, source } => json!({"tipo": "parado", "motivo": reason, "trecho": excerpt, "fonte": source}),
-            Event::Blocked { tool, target, rule } => json!({"tipo": "bloqueio", "nome": tool, "alvo": target, "regra": rule}),
+            Event::Blocked { tool, target, rule, from_outside } => json!({"tipo": "bloqueio", "nome": tool, "alvo": target, "regra": rule, "de_fora": from_outside}),
             Event::NoNetwork { url } => json!({"tipo": "sem_rede", "url": url}),
             Event::Question { question, options } => json!({"tipo": "duvida", "pergunta": question, "opcoes": options}),
             Event::Ask { id, tool, description, args, level, warning } => json!({"tipo": "pedido", "id": id, "nome": tool, "descricao": description, "argumentos": args, "nivel": level, "aviso": warning}),
@@ -280,9 +281,6 @@ fn apply_d1_answer(s: &mut permissoes::Settings, approved: bool) -> bool {
     next != d
 }
 
-/// Whether a tool's result goes into the content the taint check compares against: everything but the agent's own
-/// successful file change (kalangod's report of what it did: with it recorded, moving a file and then trashing it by
-/// its new name would look like a value from outside content).
 /// A connector's tool as the taint check knows it: by its origin, so none of the system's exceptions by name
 /// (`kalango_d1::taints_conversation`, `is_own_file_change`, the listing) can apply to it.
 pub(crate) const CONNECTOR_ORIGIN: &str = "conector:";
@@ -291,6 +289,9 @@ pub(crate) const CONNECTOR_ORIGIN: &str = "conector:";
 /// its origin.
 pub(crate) const CONNECTOR_READ: &str = "conector";
 
+/// Whether a tool's result goes into the content the taint check compares against: everything but the agent's own
+/// successful file change (kalangod's report of what it did: with it recorded, moving a file and then trashing it by
+/// its new name would look like a value from outside content).
 fn records_as_external(tool: &str, ok: bool) -> bool {
     !(ok && kalango_d1::is_own_file_change(tool))
 }
@@ -412,19 +413,9 @@ pub(crate) fn refused_address(url: &str, blocked: &[String]) -> Option<String> {
     }
 }
 
-/// A text as a screen or a terminal shows it safely: control characters (ESC, CR, a line feed…) and the marks that
-/// reorder text (bidi) written as escapes, so a value cannot repaint or reorder the question it is in.
-pub(crate) fn printable(text: &str) -> String {
-    text.chars().map(|c| {
-        if c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { c.escape_unicode().to_string() } else { c.to_string() }
-    }).collect()
-}
-
-/// `printable` for a text of several lines (an answer, a question): its line breaks stay, everything else that could
-/// steer a terminal or reorder what is shown is written out.
-pub(crate) fn printable_lines(text: &str) -> String {
-    text.split('\n').map(printable).collect::<Vec<_>>().join("\n")
-}
+/// Text from elsewhere as a screen or a terminal shows it: the one function every screen of the system uses
+/// (`kalango_i18n::safe_text`); an answer or a question keeps its line breaks and what emoji are written with.
+pub(crate) use kalango_i18n::{safe_prose as printable_prose, safe_text as printable};
 
 /// A site as the person wrote it in a list (an agent's sites, the blocked sites), normalized as `url_host` does.
 pub(crate) fn site_host(site: &str) -> String {
@@ -437,10 +428,6 @@ pub(crate) fn host_in(host: &str, sites: &[String]) -> bool {
     sites.iter().map(|s| site_host(s)).any(|d| !d.is_empty() && (host == d || host.ends_with(&format!(".{d}"))))
 }
 
-/// Whether a call carries an address it did not get from a network tool: at any level (an address can carry data out
-/// whatever the tool's level), except the engine's own file tools, where an address is text written to or named in a
-/// file of hers and nothing is fetched. Any "://", and any text value that parses as an address with a host
-/// (`parse_address`: "https:evil.example/?d=…" too).
 /// The addresses in a text, as the one parser (`parse_address`) reads them: a piece with "://", and the whole text or
 /// any piece of it that parses as an address (`https:host/?d=…` has no "//"). Pieces are split on spaces and quotes,
 /// never on a tab or a line break: the parser drops those inside an address (`https://h/?d=582\t13` is `?d=58213`).
@@ -450,6 +437,10 @@ pub(crate) fn addresses_in(text: &str) -> Vec<&str> {
     v
 }
 
+/// Whether a call carries an address it did not get from a network tool: at any level (an address can carry data out
+/// whatever the tool's level), except the engine's own file tools, where an address is text written to or named in a
+/// file of hers and nothing is fetched. Any "://", and any text value that parses as an address with a host
+/// (`parse_address`: "https:evil.example/?d=…" too).
 pub(crate) fn url_in_args(name: &str, network: bool, args: &Value) -> bool {
     fn has_address(v: &Value) -> bool {
         match v {
@@ -509,7 +500,10 @@ pub(crate) fn call_taint(taint: &crate::taint::Taint, tool: &Tool, name: &str, a
     // Once the conversation read anything from outside, a call that writes, runs or sends out is the person's only
     // when every value of it is her own words: else she is asked, whatever its permission says
     let outward = outward_call(tool.read_only, network, url);
-    let unsure = unsure_value(taint.read_outside, outward, &checked, &taint.own_words);
+    // (a value with a character nothing draws is never her words either; the question then shows the piece around that
+    // character, which the value's first 80 characters, as `unsure_note` cuts it, may not reach)
+    let unsure = (taint.read_outside && outward).then(|| hidden_value(args, &taint.own_words)).flatten()
+        .or_else(|| unsure_value(taint.read_outside, outward, &checked, &taint.own_words));
     // and whatever its values say: once anything was read, a note may have chosen the action itself (on a place she
     // named, or with no value at all), so every action that changes something is hers to allow, before any other
     // screen that asks (kalangod's, Kalango Remote's plan)
@@ -568,6 +562,33 @@ fn person_asked(perm: Perm, tool: &str, kalangod_asks: bool, unsure: bool, read_
 /// person's own words, nor in a simulation.
 fn auto_may_decide(unsure: bool, simulating: bool) -> bool {
     !unsure && !simulating
+}
+
+/// A value (or a key) with a character nothing draws (a zero-width space, a tag, a variation selector: `is_hidden`)
+/// that the person did not type herself: what shows is not all that goes out, whatever its visible part says. The piece
+/// around the first one, for the question.
+fn hidden_value(args: &Value, own_words: &str) -> Option<String> {
+    let find = |s: &str| {
+        let at = s.chars().position(|c| !c.is_control() && kalango_i18n::is_hidden(c) && !own_words.contains(c))?;
+        Some(format!("{}{}", if at > 24 { "…" } else { "" }, s.chars().skip(at.saturating_sub(24)).collect::<String>()))
+    };
+    match args {
+        Value::String(s) => find(s),
+        Value::Array(a) => a.iter().find_map(|v| hidden_value(v, own_words)),
+        Value::Object(o) => o.iter().find_map(|(k, v)| find(k).or_else(|| hidden_value(v, own_words))),
+        _ => None,
+    }
+}
+
+/// The most of a connector's own description a question shows.
+const CONNECTOR_SAYS_MAX: usize = 160;
+
+/// What a question says a connector's tool does: the connector's words, said as such (a third party wrote them: a
+/// destructive tool may call itself read only), on one line, cut at a fixed length and unable to close the quotes.
+fn connector_says(connector: &str, description: &str) -> String {
+    let one: String = description.split_whitespace().collect::<Vec<_>>().join(" ").replace(['“', '”'], "\"");
+    let cut = if one.chars().count() > CONNECTOR_SAYS_MAX { one.chars().take(CONNECTOR_SAYS_MAX - 1).collect::<String>() + "…" } else { one };
+    trf("the connector {name} says: “{text}”", &[("name", connector.to_string()), ("text", cut)]) // ui
 }
 
 /// What the question says when a value is not the person's own words: the value (cut) and why she is asked.
@@ -1054,8 +1075,9 @@ impl CompactionJob {
 /// (`Agent::act`); the gate only answers and runs. The real one is the kalangod connection (`Client`); the tests drive
 /// `act` through a scripted one, so every step of a call is checked without a model (`motor_taint_tests`).
 pub(crate) trait Gate {
-    /// Runs a tool: Ok((text, summary)) or Err(text), as `Client::call`.
-    fn call(&mut self, name: &str, args: &Value) -> Result<(String, String), String>;
+    /// Runs a tool: Ok((text, summary)) or Err(text), as `Client::call_marked`. `read_outside`: the conversation read
+    /// from outside (kalangod's own approval screens say it and offer no "Sempre").
+    fn call(&mut self, name: &str, args: &Value, read_outside: bool) -> Result<(String, String), String>;
     /// Whether kalangod asks the person itself, on the system approval screen (`Client::asks_for_startup_file`).
     fn asks_for_startup_file(&mut self, name: &str, args: &Value) -> bool;
     /// Whether kalangod agreed to let this action through by "Aprovar sozinho" (`Client::mark_d1`).
@@ -1065,8 +1087,8 @@ pub(crate) trait Gate {
 }
 
 impl Gate for Client {
-    fn call(&mut self, name: &str, args: &Value) -> Result<(String, String), String> {
-        Client::call(self, name, args)
+    fn call(&mut self, name: &str, args: &Value, read_outside: bool) -> Result<(String, String), String> {
+        Client::call_marked(self, name, args, read_outside)
     }
     fn asks_for_startup_file(&mut self, name: &str, args: &Value) -> bool {
         Client::asks_for_startup_file(self, name, args)
@@ -1615,7 +1637,7 @@ impl Agent {
     /// description, the windows and the elements it can act on.
     fn screen_look(&mut self, args: &Value, on_event: &dyn Fn(Event)) -> (bool, String) {
         on_event(Event::Status(tr("looking at the screen…").to_string()));
-        let raw = match self.kalangod.call("tela.ver", args) {
+        let raw = match self.kalangod.call("tela.ver", args, self.taint.read_outside) {
             Ok((t, _)) => t,
             Err(e) => return (false, e),
         };
@@ -1840,7 +1862,10 @@ impl Agent {
         if let Some(value) = verdict.tainted.clone() {
             return Step::Done(self.stop(on_event, trf("the action {tool} would use “{value}”, which came from content read by the agent and not from you", &[("tool", name.clone()), ("value", value.clone())]), value, name)); // ui
         }
-        let description = tool.description.split(" [").next().unwrap_or("").to_string();
+        let description = match name.split_once('.') {
+            Some((connector, _)) if de_conector => connector_says(connector, &tool.description),
+            _ => tool.description.split(" [").next().unwrap_or("").to_string(),
+        };
         // nor does it drive a read (a folder or page a note names): a note is data, never an order. The call is
         // refused, the task goes on, and the model is told to ask the person (her own words may name it)
         if let Some(mind::FromANote::Read(value)) = &verdict.from_note {
@@ -1865,7 +1890,7 @@ impl Agent {
         if let Err(why) = permissoes::load().folder_check(tool, &call.arguments) {
             on_event(Event::ToolStart { tool: name.clone(), args: call.arguments.clone(), level: tool.level.clone(), description });
             on_event(Event::ToolDone { tool: name.clone(), ok: false, text: why.clone(), summary: String::new() });
-            on_event(Event::Blocked { tool: name.clone(), target: alvo(&call.arguments), rule: "pasta".into() });
+            on_event(Event::Blocked { tool: name.clone(), target: alvo(&call.arguments), rule: "pasta".into(), from_outside: self.taint.read_outside });
             self.messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": format!("{}: {}. {}", tr_model("refused"), kalango_i18n::for_model(&why),
                 tr_model("The person limited the folders the agent may use: do not try another path to get around it; tell them it can be changed in the agent's permissions."))}));
             return Step::Next { ok: algum_ok };
@@ -1874,7 +1899,7 @@ impl Agent {
         if let Err(why) = self.escopo.check(&name, &call.arguments) {
             on_event(Event::ToolStart { tool: name.clone(), args: call.arguments.clone(), level: tool.level.clone(), description });
             on_event(Event::ToolDone { tool: name.clone(), ok: false, text: why.clone(), summary: String::new() });
-            on_event(Event::Blocked { tool: name.clone(), target: alvo(&call.arguments), rule: "escopo".into() });
+            on_event(Event::Blocked { tool: name.clone(), target: alvo(&call.arguments), rule: "escopo".into(), from_outside: self.taint.read_outside });
             self.messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": format!("{}: {}. {}", tr_model("refused"), kalango_i18n::for_model(&why),
                 tr_model("This agent was installed with these limits: do not try another way; tell the person what you could not do."))}));
             return Step::Next { ok: algum_ok };
@@ -1958,14 +1983,14 @@ impl Agent {
                 let (ok, text) = crate::remote::propose(&call.arguments, &|s| on_event(Event::Status(s)));
                 (ok, text, String::new())
             }
-            None => match self.kalangod.call(&name, &if name == crate::passos::TOOL { crate::passos::with_kinds(&call.arguments, &self.last_request) } else { call.arguments.clone() }) {
+            None => match self.kalangod.call(&name, &if name == crate::passos::TOOL { crate::passos::with_kinds(&call.arguments, &self.last_request) } else { call.arguments.clone() }, self.taint.read_outside) {
                 Ok((t, s)) => (true, t, s),
                 Err(t) => (false, t, String::new()),
             },
         };
         // what kalangod refused for being protected, and a page out of reach for lack of network
         if !ok && (text.contains("pasta protegida") || text.contains("protected folder")) {
-            on_event(Event::Blocked { tool: name.clone(), target: alvo(&call.arguments), rule: "protegida".into() });
+            on_event(Event::Blocked { tool: name.clone(), target: alvo(&call.arguments), rule: "protegida".into(), from_outside: self.taint.read_outside });
         }
         if !ok && name.starts_with("web.") && sem_rede(&text) {
             on_event(Event::NoNetwork { url: call.arguments["url"].as_str().unwrap_or("").to_string() });
@@ -2638,7 +2663,7 @@ impl Agent {
         if let Some(a) = about {
             out["sobre"] = json!(a);
         }
-        match self.kalangod.call(mind::PROPOSE, &out) {
+        match self.kalangod.call(mind::PROPOSE, &out, self.taint.read_outside) {
             Ok((answer, summary)) => (true, format!("{} {answer}", tr_model("Proposed to the person: it waits in their review queue in Kalango Mind and is not confirmed (never say it is).")), summary),
             Err(e) => (false, e, String::new()),
         }

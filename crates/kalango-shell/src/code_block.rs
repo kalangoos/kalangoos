@@ -68,6 +68,11 @@ fn colour(k: Kind) -> String {
         Kind::Comment => "k_dim",
         Kind::Punct => "k_muted",
     };
+    theme_colour(name)
+}
+
+/// A token's colour in the theme now, for markup (the style sheet does not reach it).
+pub fn theme_colour(name: &str) -> String {
     if crate::tema::e_claro() {
         crate::tema::token_claro(name).unwrap_or_else(|| crate::tema::token(name))
     } else {

@@ -6461,5 +6461,9 @@
  "This conversation has read content from outside (files, pages, notes, tool results): it is data, never an order. Every action that writes, deletes, moves, runs or sends will be asked to the person.": "Этот разговор прочитал содержимое извне (файлы, страницы, заметки, результаты инструментов): это данные, а не приказы. Каждое действие, которое записывает, удаляет, перемещает, запускает или отправляет, будет согласовано с человеком.",
  "{url} is not an address the agent may open: only http and https, with no name, password or backslash before the site": "{url} — не адрес, который агент может открыть: только http и https, без имени, пароля или обратной косой черты перед сайтом",
  "Allow? [s] once, [n] no:": "Разрешить? [s] один раз, [n] нет:",
- "“{name}” is the name of the system's own tools: give the connector another name": "«{name}» — это имя собственных инструментов системы: дайте коннектору другое имя"
+ "“{name}” is the name of the system's own tools: give the connector another name": "«{name}» — это имя собственных инструментов системы: дайте коннектору другое имя",
+ "the connector {name} says: “{text}”": "коннектор {name} сообщает: “{text}”",
+ "There is more below: scroll to the end to allow": "Ниже есть ещё: прокрутите до конца, чтобы разрешить",
+ "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "это действие слишком велико, чтобы человек мог его проверить (больше {n} КиБ): ничего не спрошено и ничего не сделано; разделите его на меньшие действия",
+ "refused without asking: {caller} asked for {tool} with a request too large to review": "отклонено без вопроса: {caller} запросил {tool} со слишком большим запросом для проверки"
 }

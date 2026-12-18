@@ -551,7 +551,7 @@ pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &s
         id: 0, tool: tool.into(), level: "pasta".into(), args: json!({"pasta": raw}), caller: caller.into(), uid: peer.uid, pid: peer.pid,
         reason: folder_reason(&shown, from_outside),
         descricao: tr("Lets commands create, change and delete files in a folder").into(), efeito: "escreve".into(), reversivel: true,
-        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, no_always: from_person || from_outside, cartao: Some(card),
+        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: from_outside, no_always: from_person || from_outside, cartao: Some(card),
     };
     match st.approvals.request_with_always(p, std::time::Duration::from_secs(st.cfg.approval_timeout_s)) {
         (crate::approval::Outcome::Approved, always) => {
@@ -566,6 +566,7 @@ pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &s
         }
         (crate::approval::Outcome::Denied, _) => Err(trf("the person did not let commands write in {path}", &[("path", shown)])),
         (crate::approval::Outcome::Timeout, _) => Err(tr("no approval within the time limit").into()),
+        (crate::approval::Outcome::TooLarge, _) => Err(crate::approval::too_large_text()),
     }
 }
 

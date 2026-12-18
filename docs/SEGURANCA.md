@@ -420,7 +420,8 @@ que muda algo roda sem a pessoa.
   Só o sucesso de uma mudança de arquivo do próprio agente (`arquivos.mover`, `.escrever` e `.lixeira`) não conta:
   é o relato do `kalangod` sobre o que ele fez. Essas exceções valem pela origem, não pelo nome: o resultado de um
   conector é guardado como de conector (`conector:` e `lido_de_fora: "conector"`) e sempre conta. Um conector não pode
-  ter o nome de uma família do sistema (`kalango_d1::SYSTEM_FAMILIES` e toda família do catálogo do `kalangod`): o
+  ter o nome de uma família do sistema (`kalango_d1::SYSTEM_FAMILIES`, com toda família do catálogo do `kalangod`; um teste do `kalangod` reprova se faltar
+  uma): o
   `mcp.registrar` recusa, o motor não abre nem oferece um assim, e uma chamada a uma ferramenta do sistema nunca vai para
   um conector. A falha delas conta (um erro pode repetir um nome que um terceiro
   escolheu, como o de um arquivo dentro de um zip baixado). O que o desfazer relata (`arquivos.restaurar` e
@@ -447,14 +448,40 @@ que muda algo roda sem a pessoa.
     motor toma um "sempre" que chegue mesmo assim como "uma vez": uma ação que uma leitura pode ter escolhido nunca vira
     livre para as conversas seguintes.
 
-    Tudo o que a linha de comando imprime de um evento (o trecho do resultado de uma ferramenta, os argumentos, o
-    endereço sem rede, o alvo bloqueado, o trecho e o motivo de uma parada, a resposta, a pergunta e as opções, os passos
-    do plano) sai escrito com segurança (`motor::printable`; na resposta e na pergunta, as quebras de linha ficam). Os
-    cartões do shell fazem o mesmo com tudo o que mostram do pedido (`conversa::shown`: ação, argumentos, escopo, caminho,
-    aviso, as linhas do diff e o aviso da ilha). ESC, CR e os outros caracteres de controle, as sequências OSC, a marca
-    árabe U+061C, os separadores U+2028/2029 e as marcas que reordenam texto (bidi) viram escapes. Assim um valor não
-    redesenha a pergunta, não muda o terminal e não muda o que a pessoa vê que aprova. O código marcado ainda passa por
-    `markup_escape_text`.
+    O motor diz ao `kalangod`, fora dos argumentos, que a conversa leu de fora: `_meta` da chamada MCP, com a chave
+    `os.kalango/de_fora` (`kalango_d1::FROM_OUTSIDE_META`). O modelo não escreve ali. Todo pedido de aprovação nascido
+    dessa chamada, de qualquer ferramenta, leva o aviso (`de_fora`) e recusa o "sempre" (`no_always`). A tela mostra o
+    aviso em todos os cartões e esconde o "Sempre". O terceiro botão de um cartão com alternativa vale só para aquele
+    pedido e fica. `kalangod pendentes` também mostra o aviso.
+
+    **Um texto só é mostrado depois de passar por uma função única** (`kalango_i18n::safe_text`), a mesma no motor, na
+    linha de comando, no shell e na `kalango-aprovacao`. Ela escreve como escape o que não se vê ou muda o que se vê:
+    - ESC, CR e os outros caracteres de controle, as sequências OSC, os separadores U+2028/2029;
+    - as marcas que reordenam texto (bidi) e a marca árabe U+061C;
+    - os caracteres que nada desenha: largura zero (U+200B a U+200D), U+2060 a U+2064, U+FEFF, U+00AD, as tags
+      (U+E0000 a U+E007F) e os seletores de variação (U+FE00 a U+FE0F, U+E0100 a U+E01EF).
+
+    `safe_lines` mantém as quebras de linha e os tabs (um diff, um trecho). `safe_prose` mantém também o ZWJ, o ZWNJ e
+    os seletores U+FE0E/FE0F, que emojis e algumas escritas usam. Ela só serve para a resposta e a pergunta do agente.
+    No shell isso vale para todo texto do modelo ou de uma ferramenta: os cartões de permissão, de bloqueio, de tarefa
+    parada, de falta de rede e de pergunta (com os botões), as linhas dos passos, o plano, as fontes, as notas da
+    conversa retomada, o diff e o aviso da ilha. O código marcado ainda passa por `markup_escape_text`.
+
+    Depois de uma leitura, um valor que sai (rede, escrita, execução) com um desses caracteres invisíveis que a pessoa
+    não digitou conta como valor que não é dela. A pergunta mostra o trecho em volta do primeiro deles, escrito como
+    escape, mesmo longe no valor.
+
+    **O cartão de bloqueio** só oferece "Permitir <pasta>" (uma concessão para sempre) quando o motor diz que a conversa
+    não leu nada de fora (`de_fora: false`; um evento sem o campo não oferece), quando a regra é a das pastas da pessoa,
+    quando o cartão não foi refeito de uma conversa guardada e quando o caminho aparece inteiro.
+
+    **Nada do que a pessoa aprova fica cortado.** O diff mostra todas as linhas, com rolagem (as 400 primeiras com as
+    cores do código, o resto mais simples). A tela do `kalangod` também mostra o pedido inteiro, com rolagem e a barra
+    sempre à vista. "Permitir", "Sempre" e Ctrl+Enter só respondem depois que o fim de cada texto que rola apareceu, e
+    um aviso diz que há mais abaixo. Um pedido novo começa no topo. Um pedido de mais de 64 KiB
+    (`approval::MAX_REVIEW_BYTES`) é recusado antes de perguntar, e o agente ouve que deve dividi-lo. O cartão mostra o nome da
+    ferramenta. A descrição de uma ferramenta de conector aparece como fala dele ("o conector X diz: …"), com até 160
+    caracteres: quem a escreveu foi um terceiro.
 - **Chamar a rede é enviar.**
   - Toda chamada com um endereço nos argumentos conta como ação que sai, em qualquer nível, e o endereço é conferido:
     um dado lido neste computador que o detector acha (`defesa::tainted_web_call`: colado, partido por separadores,
@@ -463,10 +490,12 @@ que muda algo roda sem a pessoa.
     (`https:mal.example/?d=…`, sem `//`). O detector confere o endereço como o parser o deixa também: um tab ou uma quebra
     de linha dentro dele somem, então um segredo partido por um tab é achado. As ferramentas de arquivo do próprio agente
     são a exceção: nelas um endereço é texto num arquivo dela, e nada é buscado.
-  - `url_in_args` supõe que nenhuma ferramenta `Leitura` busca um endereço ou resolve um nome: hoje nenhuma das do
-    catálogo faz isso (as `web.*` e `importar_openapi` são rede pelo nome). Uma ferramenta de leitura nova que faça
-    (ping, DNS) precisa ser tratada como rede, ou vira um canal de saída por formas que o parser não vê como endereço
-    (`mal.example/?d=…`, `//mal.example`, `SEGREDO.mal.example`).
+  - `url_in_args` conta com que nenhuma ferramenta `Leitura` do `kalangod` mande um argumento para fora (buscar um
+    endereço, resolver um nome), porque o parser não vê como endereço formas como `mal.example/?d=…`, `//mal.example` ou
+    `SEGREDO.mal.example`. Um teste do `kalangod` guarda isso com uma lista fechada, conferida à mão: uma ferramenta
+    `Leitura` nova reprova até alguém ler o que ela faz com os argumentos. As `web.*` estão na lista da rede.
+    `remoto.consultar` roda em outra máquina, mas só numa que a pessoa salvou e liberou, com uma lista fechada de
+    comandos que não buscam nem resolvem nada.
   - `ferramentas.importar_openapi` busca o endereço que recebe (o `kalango-fluxosd` faz o GET, seguindo
     redirecionamentos). Por isso não é mais `Leitura` no `kalangod`, e o motor a trata como as ferramentas `web.*`:
     - desligar a rede desliga também essa ferramenta;
@@ -533,8 +562,13 @@ também são métodos do agente, os mesmos que o `ask`, o `continuar` e a compac
   a retomada, a nota sem id, o endereço como chamada de rede, um só leitor de endereços, a pasta dos comandos.
 - `taint::tests`: as regras do estado. `context::tests`: o modelo não vê as marcas do motor.
 - `motor::tests`: a prova da conversa guardada.
-- `kalangod`: o `de_fora` na tela de aprovação, sem "sempre" (`tests/mcp.rs`); as duas ferramentas não são `Leitura`;
-  um conector não pode ter nome do sistema.
+- `kalangod`: o `de_fora` na tela de aprovação, sem "sempre" (`tests/mcp.rs`); a marca em `_meta` num pedido de qualquer
+  ferramenta (`server::from_outside_tests`, `approval::tests`); as duas ferramentas não são `Leitura`; as listas fechadas
+  das ferramentas `Leitura` e das famílias (`tools::tests`); um conector não pode ter nome do sistema (`registrar_mcp`).
+- `kalango-aprovacao`: nenhum texto do pedido chega cru à tela; aviso e sem "Sempre" depois de uma leitura; "Permitir"
+  espera o fim do texto que rola (a regra em funções puras e, com uma tela, `rolagem_gtk_*`). O `kalangod` recusa o
+  pedido grande demais para revisar (`approval::tests`).
+- `kalango-i18n`: o que cada uma das três funções de texto seguro escreve como escape.
 - `kalango-shell`: o que os cartões mostram sai escrito com segurança, sem "Sempre" e sem "Permitir" na ilha quando há
   aviso (`conversa::tests`); o cartão de diff mostra o aviso e o caminho seguro (`diff_card_gtk_*`, que precisa de uma
   tela: `KALANGO_TESTE_GTK=1`).

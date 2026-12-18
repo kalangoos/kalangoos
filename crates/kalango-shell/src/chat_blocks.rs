@@ -89,7 +89,7 @@ pub(crate) fn first_upper(s: &str) -> String {
 // redraws no drawing and lays nothing out; one tick per list, stopped when nothing runs.
 
 use gtk::glib;
-use kalango_i18n::{n_, tr, trf};
+use kalango_i18n::{n_, safe_text, tr, trf};
 use kalango_movimento::{Animavel, Canal, RAPIDA, SUAVE};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -123,7 +123,22 @@ pub struct StepCall {
 
 impl StepCall {
     pub fn new(tool: &str, arg: &str, state: StepState) -> StepCall {
-        StepCall { tool: tool.into(), arg: arg.into(), result: String::new(), state, args_json: String::new(), took: None, member: None }
+        StepCall { tool: tool.into(), arg: safe_text(arg), result: String::new(), state, args_json: String::new(), took: None, member: None }
+    }
+
+    /// What came back, written safe (`safe_text`), as the argument is: a tool's result is someone else's text.
+    pub fn set_result(&mut self, result: &str) {
+        self.result = safe_text(result);
+    }
+
+    /// What its line in the opened step says it works on (the tool itself, when it works on nothing).
+    pub fn what(&self) -> String {
+        if self.arg.is_empty() { safe_text(&self.tool) } else { self.arg.clone() }
+    }
+
+    /// The technical details: the tool and its arguments as sent, written safe.
+    pub fn technical(&self) -> String {
+        safe_text(&format!("{} {}", self.tool, self.args_json))
     }
 }
 
@@ -201,7 +216,7 @@ pub fn member_calls(answers: &[(String, String, Option<Duration>)], root_id: &st
             None => (String::new(), name_of(author)),
         };
         let mut c = StepCall::new(MEMBER_TOOL, "", StepState::Done);
-        c.result = answer_shape(text);
+        c.set_result(&answer_shape(text));
         c.took = *took;
         c.member = Some(Member { tag, name, text: text.clone() });
         out.push(c);
@@ -623,6 +638,7 @@ impl StepsList {
 
     /// A coordinator's route above the steps ("encaminhado para Tradutor · 92 %"); empty hides it.
     pub fn set_route(&self, text: &str) {
+        let text = &safe_text(text);
         self.route.set_text(text);
         self.route.set_visible(!text.is_empty());
         self.fold.set_visible(!self.is_empty() || !text.is_empty());
@@ -630,6 +646,7 @@ impl StepsList {
 
     /// Before the first step: what is happening ("Pensando…", "Ligando o modelo…").
     pub fn set_status(&self, text: &str) {
+        let text = &safe_text(text);
         if self.calls.borrow().is_empty() && self.finished.get().is_none() {
             self.head_title.set_text(text);
         }
@@ -678,6 +695,7 @@ impl StepsList {
 
     /// A step with no tool, running ("Escrevendo o resumo…"): it goes when a tool starts or the list finishes.
     pub fn show_thinking(self: &Rc<Self>, text: &str) {
+        let text = &safe_text(text);
         if let Some(r) = self.thinking.borrow().as_ref() {
             r.label.set_text(text);
             return;
@@ -745,7 +763,7 @@ impl StepsList {
             let mut calls = self.calls.borrow_mut();
             let Some(c) = calls.last_mut() else { return };
             c.state = if ok { StepState::Done } else { StepState::Failed };
-            c.result = result.to_string();
+            c.set_result(result);
             // (a kept conversation being rebuilt has no real times)
             c.took = took.or_else(|| (!self.instant.get()).then(|| self.call_started.get().elapsed()));
             group_calls(&calls).last().map(|g| g.len).unwrap_or(1)
@@ -1009,13 +1027,13 @@ impl StepsList {
         crate::fluxos_ui::clear_box(&r.details);
         let technical = crate::agent_prefs::load().technical_details;
         // (the tool's technical name, for who wants to know what ran)
-        let name = rotulo(&g.tool, "passo-ferramenta");
+        let name = rotulo(&safe_text(&g.tool), "passo-ferramenta");
         name.set_xalign(0.0);
         name.set_selectable(true);
         r.details.append(&name);
         for c in mine.iter().take(3) {
             let line = caixa(Orientation::Horizontal, 12, "");
-            let a = rotulo(if c.arg.is_empty() { &c.tool } else { &c.arg }, "passo-arg");
+            let a = rotulo(&c.what(), "passo-arg");
             a.set_xalign(0.0);
             a.set_hexpand(true);
             a.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -1027,7 +1045,7 @@ impl StepsList {
             line.append(&res);
             r.details.append(&line);
             if technical && !c.args_json.is_empty() {
-                let t = rotulo(&format!("{} {}", c.tool, c.args_json), "passo-tecnico");
+                let t = rotulo(&c.technical(), "passo-tecnico");
                 t.set_wrap(true);
                 t.set_wrap_mode(gtk::pango::WrapMode::Char);
                 t.set_xalign(0.0);
@@ -1052,9 +1070,9 @@ impl StepsList {
     /// A member's row: "Tarefa 1 · Buscador … tabela com 7 linhas · 3,1 s"; opened, what it answered.
     fn fill_member(&self, r: &StepRow, m: &Member, c: &StepCall, st: StepState) {
         r.tile.set_visible(false);
-        r.tag.set_text(&m.tag);
+        r.tag.set_text(&safe_text(&m.tag));
         r.tag.set_visible(!m.tag.is_empty());
-        r.label.set_text(&m.name);
+        r.label.set_text(&safe_text(&m.name));
         r.label.add_css_class("membro");
         r.detail.set_visible(false);
         r.chip_anim.set_visible(false);
@@ -1076,7 +1094,7 @@ impl StepsList {
         r.retry.set_visible(false);
         crate::fluxos_ui::clear_box(&r.details);
         let lines: Vec<&str> = m.text.trim().lines().collect();
-        let shown = lines.iter().take(8).copied().collect::<Vec<_>>().join("\n");
+        let shown = kalango_i18n::safe_prose(&lines.iter().take(8).copied().collect::<Vec<_>>().join("\n"));
         if !shown.is_empty() {
             let t = rotulo(&shown, "passo-arg");
             t.set_wrap(true);

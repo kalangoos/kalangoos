@@ -29,6 +29,12 @@ pub struct AvisoPedido {
     botao_ilha: RefCell<Option<gtk::Button>>,
 }
 
+/// Whether the island's pill may approve a request: never one with a warning, which the pill does not show (the person
+/// approves it on the notice's card, under the warning, or in the conversation).
+fn pill_allows(warned: bool) -> bool {
+    !warned
+}
+
 impl AvisoPedido {
     pub fn new(app: &gtk::Application) -> Rc<AvisoPedido> {
         let janela = gtk::Window::new();
@@ -108,7 +114,7 @@ impl AvisoPedido {
         let (titulo, detalhe) = (pedido.title.as_str(), pedido.detail.as_str());
         *self.atual.borrow_mut() = Some((Rc::downgrade(conv), id, pedido.warned));
         if let Some(b) = self.botao_ilha.borrow().as_ref() {
-            b.set_visible(!pedido.warned);
+            b.set_visible(pill_allows(pedido.warned));
         }
         self.titulo.set_text(&format!("{}?", titulo.trim_end_matches(['.', '?'])));
         self.detalhe.set_text(detalhe);
@@ -163,7 +169,7 @@ impl AvisoPedido {
     /// "Permitir (uma vez)": answers it as the conversation's own button. From the island's pill (`from_pill`), a
     /// request with a warning is not answered: the conversation opens, where the warning is.
     pub fn permitir(&self, from_pill: bool) {
-        if from_pill && self.atual.borrow().as_ref().is_some_and(|(_, _, warned)| *warned) {
+        if from_pill && self.atual.borrow().as_ref().is_some_and(|(_, _, warned)| !pill_allows(*warned)) {
             self.ver();
             return;
         }
@@ -207,4 +213,12 @@ pub fn pilula_da_ilha(aviso: &Rc<AvisoPedido>) -> (gtk::Box, gtk::Label) {
     });
     *aviso.botao_ilha.borrow_mut() = Some(permitir);
     (p, t)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_pill_never_approves_a_request_with_a_warning() {
+        assert!(super::pill_allows(false) && !super::pill_allows(true));
+    }
 }

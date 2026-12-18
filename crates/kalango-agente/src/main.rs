@@ -67,7 +67,7 @@ fn print_event(e: &Event) {
 /// tool's result, an address, an excerpt, the model's answer, a question) is written safe (`motor::printable`): an
 /// ESC, a CR, an OSC sequence or a bidi mark in it cannot steer the terminal nor reorder what the person reads.
 fn event_line(e: &Event) -> Option<(bool, String)> {
-    use motor::{printable as p, printable_lines as pl};
+    use motor::{printable as p, printable_prose as pl};
     let dim = "\x1b[2m";
     let reset = "\x1b[0m";
     Some(match e {
@@ -1666,7 +1666,7 @@ mod spec_tests {
     #[test]
     fn nothing_the_command_line_prints_can_steer_the_terminal() {
         use crate::motor::Event;
-        let bad = "\u{1b}]4;3;#000000\u{7}\u{1b}]10;#ffffff\u{1b}\\\u{1b}[?7l\r\u{61c}\u{2028}\u{202e}\u{2066}ok";
+        let bad = "\u{e0041}\u{200b}\u{1b}]4;3;#000000\u{7}\u{1b}]10;#ffffff\u{1b}\\\u{1b}[?7l\r\u{61c}\u{2028}\u{202e}\u{2066}ok";
         let v = serde_json::json!({"x": bad});
         let events = vec![
             Event::Status(bad.into()),
@@ -1676,7 +1676,7 @@ mod spec_tests {
             Event::Answer(format!("{bad}\n{bad}")),
             Event::Plan { steps: vec![bad.into(), "b".into()], done: 1, ended: false },
             Event::Ask { id: 1, tool: bad.into(), description: bad.into(), args: v.clone(), level: "usuario".into(), warning: Some(bad.into()) },
-            Event::Blocked { tool: bad.into(), target: bad.into(), rule: "pasta".into() },
+            Event::Blocked { tool: bad.into(), target: bad.into(), rule: "pasta".into(), from_outside: false },
             Event::NoNetwork { url: bad.into() },
             Event::Question { question: bad.into(), options: vec![bad.into(), "b".into()] },
             Event::Stopped { reason: bad.into(), excerpt: bad.into(), source: bad.into() },
@@ -1684,7 +1684,7 @@ mod spec_tests {
         for e in &events {
             let (_, line) = super::event_line(e).unwrap();
             let own = ["\u{1b}[2m", "\u{1b}[0m", "\u{1b}[33m", "\u{1b}[31m"].iter().fold(line.clone(), |l, c| l.replace(c, ""));
-            assert!(!own.chars().any(|c| (c.is_control() && c != '\n') || matches!(c, '\u{61c}' | '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')),
+            assert!(!own.chars().any(|c| c != '\n' && kalango_i18n::is_hidden(c)),
                 "{e:?}: {line:?}");
             assert!(own.contains("ok") || own.contains("u{1b}"), "{e:?}: {line:?}");
         }

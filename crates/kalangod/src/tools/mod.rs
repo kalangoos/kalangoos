@@ -232,6 +232,44 @@ pub fn precheck(state_dir: &std::path::Path, peer: &Peer, name: &str, args: &Val
 mod check_args_tests {
     use super::*;
 
+    /// Every family of the catalog is in the engine's list (`kalango_d1::SYSTEM_FAMILIES`): the engine, which does not
+    /// have the catalog, opens, offers and calls no connector named as one.
+    #[test]
+    fn every_family_of_the_catalog_is_reserved() {
+        let missing: Vec<&str> = all().iter().map(|t| t.name.split('.').next().unwrap()).filter(|f| !kalango_d1::SYSTEM_FAMILIES.contains(f)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    /// The engine runs a `Leitura` tool after a read without asking (an address in its arguments aside), so none may
+    /// send an argument out — fetch an address, look a name up — but those the engine treats as the network
+    /// (`motor::reaches_network`). Each one below was read for that. A new `Leitura` tool fails here until someone reads
+    /// what it does with its arguments and puts it in a list.
+    #[test]
+    fn a_read_only_tool_sends_none_of_its_arguments_out() {
+        let read_only: std::collections::BTreeSet<&str> = all().iter().filter(|t| t.effect == Effect::Leitura).map(|t| t.name).collect();
+        let checked: std::collections::BTreeSet<&str> = NETWORK_READS.iter().chain(HER_MACHINES_READS).chain(LOCAL_READS).copied().collect();
+        let new: Vec<_> = read_only.difference(&checked).collect();
+        let gone: Vec<_> = checked.difference(&read_only).collect();
+        assert!(new.is_empty() && gone.is_empty(), "not classified: {new:?}; no longer read only: {gone:?}");
+    }
+
+    /// Reads that go to the network with an argument (the engine's `reaches_network`).
+    const NETWORK_READS: &[&str] = &["web.buscar", "web.ler"];
+    /// A read on another computer: one the person saved in Kalango Remote and opened to agents, never an address of the
+    /// call, with a closed list of commands none of which fetches or looks a name up (`suporte_remoto_allowlist.rs`).
+    const HER_MACHINES_READS: &[&str] = &["remoto.consultar"];
+    /// Reads that send no argument out of this computer: /proc, systemd, dpkg, the disks, kalangod's own records, and the
+    /// person's local services (Kalango Mind, VirtualDesk, the agents platform, the creative apps) over their sockets.
+    const LOCAL_READS: &[&str] = &[
+        "agentes.listar", "arquivos.ler", "arquivos.listar", "atualizacoes.listar", "conhecimento.buscar", "conhecimento.ver", "craft.apps",
+        "discos.dispositivos", "discos.saude", "discos.uso", "firewall.estado", "fluxos.adicionar_bloco", "fluxos.ajustar", "fluxos.ligar",
+        "fluxos.planejar", "gatilho_internet.chamadas", "gatilho_internet.listar", "gatilho_internet.mostrar", "gpu.listar", "importar.estado",
+        "importar.procurar", "kernel.seguranca", "linha_do_tempo.listar", "modelos.listar", "pacotes.listar", "pontos.listar",
+        "processos.listar", "rede.conexoes", "rede.interfaces", "rede.wifi", "registros.ler", "relogio.agora", "remoto.maquinas",
+        "servicos.estado", "servicos.listar", "sistema.info", "sysctl.ler", "tela.ver", "tunel.estado", "usuarios.listar",
+        "vm.captura_de_tela", "vm.listar",
+    ];
+
     /// What reaches any address (the OpenAPI import fetches the one it is given) or grants writing (a folder for the
     /// commands) is not a read: the agents' engine asks it once its conversation read from outside, and checks the
     /// address as a web call. The engine's `de_fora` is part of the folder's schema.

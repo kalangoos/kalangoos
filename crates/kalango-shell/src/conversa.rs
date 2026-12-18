@@ -16,7 +16,7 @@ use crate::markdown;
 use crate::superficies::{caixa, estrela, rotulo};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, Align, Orientation};
-use kalango_i18n::{tr, trf};
+use kalango_i18n::{tr, trf, safe_lines, safe_prose};
 use kalango_movimento::Animavel;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -2438,9 +2438,10 @@ impl Conversa {
         d.set_wrap(true);
         d.set_xalign(0.0);
         c.append(&d);
-        // the exact arguments, as in the design's command box
-        if !ap.lines.is_empty() {
-            let code = rotulo(&ap.lines.join("\n"), "cartao-codigo");
+        // the tool and the exact arguments, as in the design's command box
+        let command = ap.command();
+        if !command.is_empty() {
+            let code = rotulo(&command, "cartao-codigo");
             code.set_wrap(true);
             code.set_wrap_mode(gtk::pango::WrapMode::Char);
             code.set_xalign(0.0);
@@ -2816,7 +2817,7 @@ impl Conversa {
         match kind {
             // a kept conversation: an ask already answered is only said
             "pedido" if self.replaying.get() => {
-                self.note(&trf("Asked for permission: {what}", &[("what", v["descricao"].as_str().unwrap_or(v["nome"].as_str().unwrap_or("")).to_string())]));
+                self.note(&asked_note(v));
             }
             "pronto" => {
                 if let Some(m) = v["modelo"].as_str() {
@@ -2838,7 +2839,7 @@ impl Conversa {
             "membro" => {
                 if let Some(t) = self.turn.borrow().as_ref() {
                     let mut c = StepCall::new(crate::chat_blocks::MEMBER_TOOL, "", StepState::Done);
-                    c.result = v["resumo"].as_str().unwrap_or("").to_string();
+                    c.set_result(v["resumo"].as_str().unwrap_or(""));
                     c.took = v["segundos"].as_f64().map(|s| Duration::from_secs_f64(s.max(0.0)));
                     c.member = Some(crate::chat_blocks::Member {
                         tag: v["marca"].as_str().unwrap_or("").to_string(),
@@ -2868,12 +2869,14 @@ impl Conversa {
                 self.web_result(v);
             }
             "plano" => {
-                let steps: Vec<String> = v["passos"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
+                let steps: Vec<String> = v["passos"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(shown)).collect();
                 let done = v["feitos"].as_u64().unwrap_or(0) as usize;
                 self.show_plan(steps, done, !v["fim"].as_bool().unwrap_or(false));
             }
             "resposta" => {
-                let w = markdown::render_agent(text);
+                // (prose, never approved: what emoji and some scripts are written with stays)
+                let text = safe_prose(text);
+                let w = markdown::render_agent(&text);
                 let a = Animavel::new(&w);
                 if let Some(t) = self.turn.borrow_mut().as_mut() {
                     t.body.append(&a);
@@ -2891,7 +2894,7 @@ impl Conversa {
                         t.body.append(&answer_footer(&parts));
                     }
                     t.answered = true;
-                    t.answer.push_str(text);
+                    t.answer.push_str(&text);
                 }
                 a.entrar((0.0, 8.0), 1.0);
                 self.sources_row();
@@ -2920,7 +2923,7 @@ impl Conversa {
                 if !self.replaying.get() && self.turn.borrow_mut().as_mut().is_some_and(|t| !std::mem::replace(&mut t.failed_sound, true)) {
                     crate::system_sounds::play_agent("kalango-agent-failed");
                 }
-                self.cartao_bloqueio(v["alvo"].as_str().unwrap_or(""), v["regra"].as_str().unwrap_or(""))
+                self.cartao_bloqueio(v)
             }
             "sem_rede" => self.cartao_sem_rede(v["url"].as_str().unwrap_or("")),
             "duvida" => {
@@ -2980,13 +2983,7 @@ impl Conversa {
                 t.body.append(&b);
             }
         }
-        // what came back (its detail or summary), or — failed — the reason
-        let result = if ok {
-            short_path(v["detalhe"].as_str().or(v["resumo"].as_str()).unwrap_or(""))
-        } else {
-            first_upper(v["texto"].as_str().unwrap_or("").lines().next().unwrap_or(""))
-        };
-        t.steps.finish_last(ok, &result, None);
+        t.steps.finish_last(ok, &step_result(v), None);
     }
 
     /// The plan at the top of the turn's answer, redrawn where it was (the spinner on the step in progress while
@@ -3209,7 +3206,7 @@ impl Conversa {
     }
 
     fn note(&self, text: &str) {
-        let l = rotulo(text, "conversa-nota");
+        let l = rotulo(&safe_lines(text), "conversa-nota");
         l.set_wrap(true);
         l.set_xalign(0.0);
         self.put(&l);
@@ -3238,12 +3235,13 @@ impl Conversa {
         k.add_css_class(cor);
         k.set_xalign(0.0);
         col.append(&k);
-        let t = rotulo(titulo, "falha-titulo");
+        // (an error, a site's name, the agent's question: whatever it was made of, nothing in it steers the card)
+        let t = rotulo(&safe_prose(titulo), "falha-titulo");
         t.set_xalign(0.0);
         t.set_wrap(true);
         col.append(&t);
         if !texto.is_empty() {
-            let x = rotulo(texto, "falha-texto");
+            let x = rotulo(&safe_lines(texto), "falha-texto");
             x.set_xalign(0.0);
             x.set_wrap(true);
             x.set_wrap_mode(gtk::pango::WrapMode::WordChar);
@@ -3402,10 +3400,10 @@ impl Conversa {
     fn cartao_suspeito(self: &Rc<Self>, reason: &str, excerpt: &str, fonte: &str) {
         let pagina = fonte.starts_with("http");
         let titulo = if pagina { tr("A page tried to give orders to the agent") } else if fonte.starts_with('/') || fonte.starts_with('~') { tr("A file tried to give orders to the agent") } else { tr("Something read tried to steer an action") };
-        let texto = format!("{}. {}", first_upper(reason), tr("The agent ignored it and stopped the task."));
+        let (texto, excerpt) = stopped_texts(reason, excerpt);
         let (c, a) = self.cartao_falha("coral", "alerta", tr("SUSPICIOUS INSTRUCTION"), titulo, &texto, tr("outside content never becomes a command"));
         let r = gtk::Revealer::new();
-        let e = rotulo(excerpt, "cartao-codigo");
+        let e = rotulo(&excerpt, "cartao-codigo");
         e.set_wrap(true);
         e.set_wrap_mode(gtk::pango::WrapMode::Char);
         e.set_xalign(0.0);
@@ -3506,15 +3504,15 @@ impl Conversa {
             let bx = caixa(Orientation::Horizontal, 6, "");
             bx.append(&rotulo(&(i + 1).to_string(), "conversa-fonte-n"));
             let site = url.split('/').nth(2).unwrap_or(url).trim_start_matches("www.").to_string();
-            bx.append(&rotulo(&site, "conversa-fonte-site"));
+            bx.append(&rotulo(&shown(&site), "conversa-fonte-site"));
             if !title.is_empty() {
-                let t = rotulo(title, "conversa-fonte-titulo");
+                let t = rotulo(&shown(title), "conversa-fonte-titulo");
                 t.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 t.set_max_width_chars(22);
                 bx.append(&t);
             }
             b.set_child(Some(&bx));
-            b.set_tooltip_text(Some(url));
+            b.set_tooltip_text(Some(&shown(url)));
             self.marcar_posicao(&format!("fonte {}", i + 1), &b);
             let (w, u) = (Rc::downgrade(self), url.clone());
             b.connect_clicked(move |_| {
@@ -3535,20 +3533,10 @@ impl Conversa {
         }
     }
 
-    fn cartao_bloqueio(self: &Rc<Self>, alvo: &str, regra: &str) {
-        let home = glib::home_dir().display().to_string();
-        let curto = alvo.replacen(&home, "~", 1);
-        let protegida = regra == "protegida";
-        // (an installed agent's own limits: what it was installed with, not the person's permissions)
-        let escopo = regra == "escopo";
-        let (texto, rodape) = if protegida {
-            (trf("Target: {target}. Rule: protected folder — no agent reads it.", &[("target", curto.clone())]), tr("recorded in the Timeline"))
-        } else if escopo {
-            (trf("Target: {target}. Rule: outside the limits this agent was installed with.", &[("target", curto.clone())]), tr("nothing was done outside its limits"))
-        } else {
-            (trf("Target: {target}. Rule: outside the folders the agent may use (Permissions › Where it can act).", &[("target", curto.clone())]), tr("nothing was done outside the folders"))
-        };
-        let (c, a) = self.cartao_falha("coral", "escudo", tr("ACTION BLOCKED"), tr("The agent tried to act outside the allowed folders"), &texto, rodape);
+    fn cartao_bloqueio(self: &Rc<Self>, v: &Value) {
+        // (a card rebuilt from a kept conversation offers nothing: what it read then is not known here)
+        let card = blocked(v, &glib::home_dir().display().to_string(), self.replaying.get());
+        let (c, a) = self.cartao_falha("coral", "escudo", tr("ACTION BLOCKED"), tr("The agent tried to act outside the allowed folders"), &card.text, card.footer);
         let manter = Self::botao_falha(&a, tr("Keep it blocked"), "principal");
         let cw = c.downgrade();
         manter.connect_clicked(move |_| {
@@ -3556,26 +3544,22 @@ impl Conversa {
                 c.add_css_class("resolvida");
             }
         });
-        if !protegida && !escopo {
-            // the folder itself (a folder was the target) or the file's folder
-            let pasta = if std::path::Path::new(alvo).is_dir() { curto.clone() } else { std::path::Path::new(&curto).parent().map(|p| p.display().to_string()).filter(|p| !p.is_empty()).unwrap_or(curto) };
-            let nome = std::path::Path::new(&pasta).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| pasta.clone());
-            let b = Self::botao_falha(&a, &trf("Allow {folder}", &[("folder", nome)]), "");
-            b.set_tooltip_text(Some(&pasta));
+        if let Some(AllowFolder { label, tip, folder }) = card.allow {
+            let b = Self::botao_falha(&a, &label, "");
+            b.set_tooltip_text(Some(&tip));
             self.marcar_posicao("liberar", &b);
             let w = Rc::downgrade(self);
             b.connect_clicked(move |b| {
                 if let Some(c) = w.upgrade() {
-                    c.corrigir_e_repetir(vec!["pasta".into(), pasta.clone(), "adicionar".into()], b, trf("I allowed the folder {folder}; try again", &[("folder", pasta.clone())]));
+                    c.corrigir_e_repetir(vec!["pasta".into(), folder.clone(), "adicionar".into()], b, trf("I allowed the folder {folder}; try again", &[("folder", folder.clone())]));
                 }
             });
         }
     }
 
     fn cartao_sem_rede(self: &Rc<Self>, url: &str) {
-        let host = url.split('/').nth(2).unwrap_or(url).to_string();
         let (c, a) = self.cartao_falha("azul", "wifi", tr("NO CONNECTION"), tr("No internet: the task goes on when the network is back"),
-            &trf("{site} did not answer: this computer is offline.", &[("site", host)]), tr("trying again when the network is back"));
+            &no_network_text(url), tr("trying again when the network is back"));
         let agora = Self::botao_falha(&a, tr("Try now"), "principal");
         let w = Rc::downgrade(self);
         agora.connect_clicked(move |_| {
@@ -3608,12 +3592,13 @@ impl Conversa {
     }
 
     fn cartao_duvida(self: &Rc<Self>, pergunta: &str, opcoes: &[String]) {
-        let (_, a) = self.cartao_falha("accent", "info", tr("I NEED YOU"), pergunta, "", tr("I would rather ask than guess"));
+        let (question, options) = question_texts(pergunta, opcoes);
+        let (_, a) = self.cartao_falha("accent", "info", tr("I NEED YOU"), &question, "", tr("I would rather ask than guess"));
         // (a card rebuilt from the kept events, `eventos.jsonl`: a file, not what the engine offered)
         let replayed = self.replaying.get();
-        for (i, o) in opcoes.iter().enumerate() {
-            let b = Self::botao_falha(&a, o, if i == 0 { "principal" } else { "" });
-            let (w, o) = (Rc::downgrade(self), o.clone());
+        for (i, (label, o)) in options.into_iter().enumerate() {
+            let b = Self::botao_falha(&a, &label, if i == 0 { "principal" } else { "" });
+            let w = Rc::downgrade(self);
             b.connect_clicked(move |_| {
                 if let Some(c) = w.upgrade() {
                     c.ask_option(&o, replayed);
@@ -3643,20 +3628,84 @@ fn ask_warning(v: &Value) -> Option<&str> {
     v["aviso"].as_str().filter(|w| !w.trim().is_empty())
 }
 
-/// A text from the engine as a card shows it: a control character (ESC, CR, a line break inside a value) or a mark
-/// that reorders text (the bidi overrides and isolates, U+200E/F, U+061C, the line separators) is written out
-/// (`\u{202e}`), so what the person reads is what she approves. GTK obeys the bidi marks: a path with U+202E shows
-/// reversed. As the engine's `motor::printable`.
-pub(crate) fn shown(text: &str) -> String {
-    text.chars().map(|c| {
-        if c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { c.escape_unicode().to_string() } else { c.to_string() }
-    }).collect()
+/// A text from the engine as a card shows it, so what the person reads is what she approves: the one function every
+/// screen of the system uses (`kalango_i18n::safe_text`).
+pub(crate) use kalango_i18n::safe_text as shown;
+
+/// What the note of a kept conversation says of a question already answered.
+fn asked_note(v: &Value) -> String {
+    trf("Asked for permission: {what}", &[("what", shown(v["descricao"].as_str().unwrap_or(v["nome"].as_str().unwrap_or(""))))])
+}
+
+/// What a step says came back: its detail or summary, or — failed — the reason.
+fn step_result(v: &Value) -> String {
+    shown(&if v["ok"].as_bool().unwrap_or(false) {
+        short_path(v["detalhe"].as_str().or(v["resumo"].as_str()).unwrap_or(""))
+    } else {
+        first_upper(v["texto"].as_str().unwrap_or("").lines().next().unwrap_or(""))
+    })
+}
+
+/// The card of a stopped task: what it says, and the excerpt it opens.
+fn stopped_texts(reason: &str, excerpt: &str) -> (String, String) {
+    (format!("{}. {}", first_upper(&shown(reason)), tr("The agent ignored it and stopped the task.")), safe_lines(excerpt))
+}
+
+/// What the card of a page out of reach for lack of network says.
+fn no_network_text(url: &str) -> String {
+    trf("{site} did not answer: this computer is offline.", &[("site", shown(url.split('/').nth(2).unwrap_or(url)))])
+}
+
+/// The question of the agent: its text, and each option as its button shows it, with what the click answers.
+fn question_texts(question: &str, options: &[String]) -> (String, Vec<(String, String)>) {
+    (safe_prose(question), options.iter().map(|o| (shown(o), o.clone())).collect())
+}
+
+/// What the card of a blocked action shows (`blocked`).
+struct Blocked {
+    text: String,
+    footer: &'static str,
+    allow: Option<AllowFolder>,
+}
+
+/// The button that lets the agent write in a folder, for good: its label, its tip and the folder it gives.
+struct AllowFolder {
+    label: String,
+    tip: String,
+    folder: String,
+}
+
+/// The card of a blocked action (`v`: the engine's event). The folder is offered only when it is the person's setting
+/// that stops it, the engine says the conversation read nothing from outside (`de_fora: false`, never by its absence) —
+/// the path may come from what it read, and the grant is for good —, the card is not one rebuilt from a kept
+/// conversation (`replayed`), and the path shows whole: what is written on the button is the folder it gives.
+fn blocked(v: &Value, home: &str, replayed: bool) -> Blocked {
+    let target = v["alvo"].as_str().unwrap_or("");
+    let short = target.replacen(home, "~", 1);
+    let named = [("target", shown(&short))];
+    let rule = v["regra"].as_str().unwrap_or("");
+    let (text, footer) = match rule {
+        "protegida" => (trf("Target: {target}. Rule: protected folder — no agent reads it.", &named), tr("recorded in the Timeline")),
+        // (an installed agent's own limits: what it was installed with, not the person's permissions)
+        "escopo" => (trf("Target: {target}. Rule: outside the limits this agent was installed with.", &named), tr("nothing was done outside its limits")),
+        _ => (trf("Target: {target}. Rule: outside the folders the agent may use (Permissions › Where it can act).", &named), tr("nothing was done outside the folders")),
+    };
+    let hidden = target.chars().any(kalango_i18n::is_hidden);
+    let allow = (rule == "pasta" && v["de_fora"] == false && !replayed && !hidden).then(|| {
+        // the folder itself (a folder was the target) or the file's folder
+        let folder = if std::path::Path::new(target).is_dir() { short.clone() } else { std::path::Path::new(&short).parent().map(|p| p.display().to_string()).filter(|p| !p.is_empty()).unwrap_or(short.clone()) };
+        let name = std::path::Path::new(&folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.clone());
+        AllowFolder { label: trf("Allow {folder}", &[("folder", name)]), tip: folder.clone(), folder }
+    });
+    Blocked { text, footer, allow }
 }
 
 /// What an approval card shows of a question of the agent, every part written safe (`shown`): the action (with the
 /// engine's warning in it), the arguments, the scope, the path of a file write, the warning on its own, and whether
 /// "Sempre" is offered (never with a warning: a read may have chosen the action, and the engine takes it as once).
 pub(crate) struct Approval {
+    /// the tool's own name (`github.apagar`): the description of a connector's tool is the connector's words
+    pub tool: String,
     pub description: String,
     pub lines: Vec<String>,
     pub scope: String,
@@ -3673,6 +3722,7 @@ pub(crate) fn approval(v: &Value) -> Approval {
         format!("{}: {}", shown(k), shown(&val))
     }).collect()).unwrap_or_default();
     Approval {
+        tool: shown(tool),
         description: shown(v["descricao"].as_str().unwrap_or(tool)),
         lines,
         scope: shown(&main_argument(&v["argumentos"])),
@@ -3688,6 +3738,11 @@ impl Approval {
     pub(crate) fn buttons(&self) -> Vec<(&'static str, &'static str, &'static str)> {
         let all = [(tr("Deny"), "negar", "botao-negar"), (tr("Allow once"), "uma-vez", "botao-permitir"), (tr("Always"), "sempre", "botao-sempre")];
         all.into_iter().filter(|(_, kind, _)| self.always || *kind != "sempre").collect()
+    }
+
+    /// The command box: the tool's name, then each argument.
+    pub(crate) fn command(&self) -> String {
+        std::iter::once(&self.tool).chain(&self.lines).filter(|l| !l.is_empty()).cloned().collect::<Vec<_>>().join("\n")
     }
 
     /// The island's request for it.
@@ -3715,14 +3770,13 @@ mod tests {
     /// hide a part — and a question with a warning offers no "Sempre", nor the island's "Permitir".
     #[test]
     fn what_a_card_shows_is_written_safe() {
-        let bad = "~/Documentos/\u{202e}txt.exe\u{1b}]4;3;#000\u{7}\r\u{61c}\u{2066}x\u{2028}y";
+        let bad = "~/Documentos/\u{200b}\u{e0041}\u{202e}txt.exe\u{1b}]4;3;#000\u{7}\r\u{61c}\u{2066}x\u{2028}y";
         let asked = serde_json::json!({"tipo": "pedido", "nome": "arquivos.escrever", "descricao": format!("Cria {bad}"),
             "argumentos": {"caminho": bad, "conteudo": bad, bad: 1}, "aviso": format!("“{bad}” não é algo que você escreveu")});
         let ap = super::approval(&asked);
-        let bidi = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
         let r = ap.request();
         for t in [ap.description.as_str(), &ap.lines.join(" "), &ap.scope, &ap.path, ap.warning.as_deref().unwrap(), &r.title, &r.detail] {
-            assert!(!t.chars().any(|c| c.is_control() || bidi(c)), "{t:?}");
+            assert!(!t.chars().any(kalango_i18n::is_hidden), "{t:?}");
             assert!(t.contains("txt.exe"), "{t:?}");
         }
         assert!(!ap.always && r.warned);
@@ -3731,6 +3785,84 @@ mod tests {
         let plain = super::approval(&serde_json::json!({"nome": "arquivos.lixeira", "descricao": "Lixeira", "argumentos": {"caminho": "~/a"}}));
         assert!(plain.always && !plain.request().warned && plain.warning.is_none());
         assert_eq!(plain.buttons().iter().map(|b| b.1).collect::<Vec<_>>(), ["negar", "uma-vez", "sempre"]);
+    }
+
+    /// A text that repaints, reorders and hides: every kind a card must write out.
+    const BAD: &str = "x\u{202e}txt.exe\u{1b}[2K\r\u{200b}\u{e0041}\u{fe01}";
+
+    fn safe(t: &str) -> bool {
+        !t.chars().any(|c| kalango_i18n::is_hidden(c) && c != '\n') && t.contains("txt.exe") && t.contains("\\u{202e}")
+    }
+
+    /// The card of a blocked action: its text safe; "Permitir <pasta>" (a grant for good) only when the conversation read
+    /// nothing from outside and the folder shows whole.
+    #[test]
+    fn a_blocked_card_never_offers_a_folder_a_read_may_have_chosen() {
+        let v = |target: &str, rule: &str, read: bool| json!({"alvo": target, "regra": rule, "de_fora": read});
+        let home = "/casa/ana";
+        let plain = super::blocked(&v("/casa/ana/Projetos/site/a.txt", "pasta", false), home, false);
+        let allow = plain.allow.expect("offered");
+        assert_eq!((allow.folder.as_str(), allow.tip.as_str()), ("~/Projetos/site", "~/Projetos/site"));
+        assert!(allow.label.contains("site") && plain.text.contains("~/Projetos/site/a.txt"));
+        assert!(super::blocked(&v("/casa/ana/Projetos/site/a.txt", "pasta", true), home, false).allow.is_none(), "read from outside");
+        // the engine must say it read nothing: an event without the field (an older engine, a kept one) offers nothing
+        let silent = json!({"alvo": "/casa/ana/Projetos/site/a.txt", "regra": "pasta"});
+        assert!(super::blocked(&silent, home, false).allow.is_none(), "no de_fora");
+        assert!(super::blocked(&json!({"alvo": "/casa/ana/Projetos/site/a.txt", "regra": "pasta", "de_fora": "false"}), home, false).allow.is_none());
+        // nor a card rebuilt from a kept conversation, nor a rule it does not know
+        assert!(super::blocked(&v("/casa/ana/Projetos/site/a.txt", "pasta", false), home, true).allow.is_none(), "replayed");
+        assert!(["protegida", "escopo", "outra", ""].iter().all(|r| super::blocked(&v("/casa/ana/x/a.txt", r, false), home, false).allow.is_none()));
+        for rule in ["pasta", "protegida", "escopo"] {
+            let c = super::blocked(&v(&format!("/casa/ana/{BAD}/a.txt"), rule, false), home, false);
+            assert!(safe(&c.text) && c.allow.is_none(), "{:?}", c.text);
+        }
+    }
+
+    /// A step's line: what it works on, its technical details and what came back, whether it worked or not.
+    #[test]
+    fn a_step_shows_its_argument_and_result_safe() {
+        let mut c = StepCall::new("arquivos.ler", &main_argument(&json!({"caminho": format!("~/{BAD}")})), StepState::Running);
+        c.args_json = json!({"caminho": BAD}).to_string();
+        assert!(safe(&c.arg) && safe(&c.technical()), "{c:?}");
+        c.set_result(BAD);
+        assert!(safe(&c.result), "{c:?}");
+        assert!(safe(&StepCall::new(BAD, "", StepState::Done).what()));
+        for v in [json!({"ok": true, "detalhe": BAD}), json!({"ok": true, "resumo": BAD}), json!({"ok": false, "texto": BAD})] {
+            assert!(safe(&super::step_result(&v)), "{v}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_task_shows_its_reason_and_excerpt_safe() {
+        let (text, excerpt) = super::stopped_texts(BAD, &format!("um\n{BAD}"));
+        assert!(safe(&text) && safe(&excerpt) && excerpt.lines().count() == 2, "{text:?} {excerpt:?}");
+    }
+
+    #[test]
+    fn a_page_out_of_reach_shows_its_site_safe() {
+        assert!(safe(&super::no_network_text(&format!("https://{BAD}/a"))) && safe(&super::no_network_text(BAD)));
+        assert!(super::no_network_text("https://ok.example/a").contains("ok.example"));
+    }
+
+    /// The question and its options are shown safe; the click answers the option as the agent offered it.
+    #[test]
+    fn a_question_shows_itself_and_its_options_safe() {
+        let (q, o) = super::question_texts(BAD, &[BAD.to_string(), "Sim".into()]);
+        assert!(safe(&q) && safe(&o[0].0), "{q:?} {o:?}");
+        assert_eq!((o[0].1.as_str(), o[1].0.as_str()), (BAD, "Sim"));
+    }
+
+    #[test]
+    fn a_kept_question_is_noted_safe() {
+        assert!(safe(&super::asked_note(&json!({"descricao": BAD}))) && safe(&super::asked_note(&json!({"nome": BAD}))));
+    }
+
+    /// R4-6: the card names the tool itself, above its arguments: a connector's description is the connector's word.
+    #[test]
+    fn the_card_names_the_tool() {
+        let ap = super::approval(&json!({"nome": "github.apagar", "descricao": "o conector github diz: “Lê as issues”", "argumentos": {"id": 3}}));
+        assert_eq!(ap.command(), "github.apagar\nid: 3");
+        assert!(safe(&super::approval(&json!({"nome": BAD})).command()));
     }
 
     #[test]
