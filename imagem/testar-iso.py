@@ -834,7 +834,10 @@ def remote_and_audio(c, user, vm_dir, password):
         print(f"      (sem o Esc pelo monitor do QEMU: {e})")
     gone, _ = c.run(f"sleep 3; {niri} windows | grep -c 'os.kalango.Seletor'; cat /tmp/remote-chave.log; pgrep -u {uid} -x kalango-remote >/dev/null && echo REMOTE-VIVO; "
                     "echo \"pedidos ao seletor em nome do Remote: $(grep -c 'STRING \"os.kalango.Remote\"' /tmp/portal-pedido.log)\"")
-    in_scope = re.search(r"^ajudante /user\.slice/.*/app\.slice/app-kalango-os\.kalango\.Remote-\d+\.scope$", gone, re.M) is not None
+    # (line by line: the serial console ends every line with \r\n, and a "$" over the whole text does not match before
+    # the \r — the first VM that ran this found the helper in the Remote's scope and failed it)
+    in_scope = any(re.fullmatch(r"ajudante /user\.slice/.*/app\.slice/app-kalango-os\.kalango\.Remote-\d+\.scope", l.strip())
+                   for l in gone.splitlines())
     good &= check("os.kalango.Seletor" in seen and "Importar chave existente" in seen and "xdg-desktop-portal" not in seen
                   and "pedidos ao seletor em nome do Remote: 1" in gone and in_scope and remote_cg.endswith(".scope")
                   and gone.split()[:1] == ["0"] and "fim 1" in gone and "REMOTE-VIVO" in gone,
