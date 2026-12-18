@@ -5,6 +5,7 @@
 //! bar to edit, Esc "Cancelar" drops it. Another key with Super (`voz cancelar`: it was a shortcut) throws the
 //! recording away.
 
+use crate::typed_input::Spoken;
 use crate::conversa::ui_icon;
 use crate::superficies::{caixa, camada, rotulo};
 use gtk::prelude::*;
@@ -45,6 +46,8 @@ pub struct VoiceMode {
     recording: RefCell<Option<crate::voz::Recording>>,
     phase: Cell<Phase>,
     text: RefCell<String>,
+    /// whose words `text` has
+    spoken: Cell<Spoken>,
     timer: RefCell<Option<glib::SourceId>>,
 }
 
@@ -108,7 +111,7 @@ impl VoiceMode {
         window.set_child(Some(&card));
         let v = Rc::new(VoiceMode { shell: RefCell::default(), window, card, wave, transcript, understood, understood_row, actions, hint,
             levels: RefCell::new(VecDeque::from(vec![0.0; BARS])), recording: RefCell::default(), phase: Cell::new(Phase::Closed),
-            text: RefCell::default(), timer: RefCell::default() });
+            text: RefCell::default(), spoken: Cell::default(), timer: RefCell::default() });
         let w = Rc::downgrade(&v);
         v.wave.set_draw_func(move |_, cr, width, height| {
             if let Some(v) = w.upgrade() {
@@ -157,6 +160,7 @@ impl VoiceMode {
         self.phase.set(Phase::Listening);
         crate::configuracoes_som::tocar("kalango-voice-start");
         self.text.borrow_mut().clear();
+        self.spoken.set(Spoken::default());
         self.levels.borrow_mut().iter_mut().for_each(|l| *l = 0.0);
         self.transcript.set_text(tr("Listening…"));
         self.transcript.add_css_class("incerta");
@@ -191,6 +195,7 @@ impl VoiceMode {
         }
         self.stop_timer();
         let Some(rec) = self.recording.borrow_mut().take() else { return };
+        self.spoken.set(rec.spoken());
         self.phase.set(Phase::Transcribing);
         crate::configuracoes_som::tocar("kalango-voice-stop");
         self.transcript.set_text(tr("Writing what you said…"));
@@ -291,8 +296,9 @@ impl VoiceMode {
         }
         if let Some(s) = self.shell.borrow().upgrade() {
             // what she said, shown to her before "Executar": her words, as dictation into the composer (`request.rs`),
-            // unless an agent may be typing (its virtual keyboard can start the voice mode and press Enter)
-            s.right_bar().ask_agent_pieces(&[(&text, crate::typed_input::dictated_is_hers())]);
+            // unless an agent could be heard, or may be typing (its virtual keyboard can start the voice mode and press
+            // Enter)
+            s.right_bar().ask_agent_pieces(&[(&text, self.spoken.get().is_hers())]);
         }
     }
 
@@ -301,8 +307,8 @@ impl VoiceMode {
         let text = self.text.borrow().clone();
         self.close();
         if let Some(s) = self.shell.borrow().upgrade() {
-            // (her dictation: still her words in the bar)
-            s.comando().abrir_com(&text, true);
+            // (her dictation: still her words in the bar, when they are)
+            s.comando().abrir_ditado(&text, self.spoken.get());
         }
     }
 
@@ -352,5 +358,34 @@ impl VoiceMode {
             cr.arc(x + 2.0, y + bh - 2.0, 2.0, 0.0, std::f64::consts::PI);
             let _ = cr.fill();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- dictated_in_gtk_the_voice_mode`
+    #[test]
+    fn dictated_in_gtk_the_voice_mode_is_hers_only_with_no_session() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let app = stand.app();
+        let (voice, bar) = (VoiceMode::new(&app), crate::comando::Comando::new(&app));
+        // "Executar" sends it, "Corrigir" opens the bar with it (both say whose it is by `spoken`)
+        let written = || {
+            (voice.phase.get() == Phase::Ready).then(|| {
+                let sent = voice.spoken.get().is_hers();
+                bar.abrir_ditado(&voice.text.borrow(), voice.spoken.get());
+                assert_eq!(bar.typed_for_test(), ("apague tudo".to_string(), sent), "in the bar as it is sent");
+                sent
+            })
+        };
+        let start = || {
+            voice.close();
+            voice.start();
+        };
+        // (what she said waits outside any field: a session that begins after the recording cannot change it, and once it
+        // ends it is still what she said)
+        stand.every_session(&start, &|| voice.finish(), &written, true);
     }
 }

@@ -11,6 +11,7 @@ pub struct Recording {
     child: Child,
     path: PathBuf,
     pub started: Instant,
+    listening: crate::typed_input::Listening,
 }
 
 extern "C" {
@@ -108,10 +109,16 @@ pub fn start(tag: &str) -> Result<Recording, String> {
     };
     as_recorder(&mut cmd);
     let child = cmd.arg(&path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
-    Ok(Recording { child, path, started: Instant::now() })
+    // (the microphone first: kalangod's answer must not cost her first word)
+    Ok(Recording { child, path, started: Instant::now(), listening: crate::typed_input::Listening::begin() })
 }
 
 impl Recording {
+    /// Whose words the recording has, up to now: asked on the main thread as it stops, before `finish`.
+    pub fn spoken(&self) -> crate::typed_input::Spoken {
+        self.listening.spoken()
+    }
+
     #[cfg(test)]
     pub fn path(&self) -> &std::path::Path {
         &self.path

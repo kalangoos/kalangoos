@@ -297,8 +297,8 @@ No motor (`kalango-agente`):
   tempo, com erro, com o `kalangod` fora do ar, sem esses campos na resposta ou quando o shell perdeu o `kalangod` (um
   novo conta as sessões do zero) e ainda não ouviu o estado dele, o pedido não é dela. O que ela ditou e manda pelo
   "Executar" do modo de voz passa pela mesma pergunta. O texto que ela digitou ou ditou e o shell leva a outro campo (da busca da visão geral
-  para a barra de comando, um ditado para corrigir) continua dela; o que estava marcado como não dela continua não
-  sendo. A resposta que a barra de comando mostra enquanto ela digita não é pedido dela: ela ainda não mandou (uma pausa
+  para a barra de comando, um ditado para corrigir) continua dela, menos quando o shell o leva durante uma sessão; o que
+  estava marcado como não dela continua não sendo. A resposta que a barra de comando mostra enquanto ela digita não é pedido dela: ela ainda não mandou (uma pausa
   no meio da frase a dispara), e nada desse pedido é dela, nem o que ela digitou, nem a instrução da barra e os arquivos
   que a busca achou. Essa resposta só lê: escrever (e com isso propor ao Mind), apagar, o terminal, a tela e gastar
   ficam desligados nela. Uma rotina do shell manda como dela só o pedido que ela digitou no formulário de rotinas; o de
@@ -316,9 +316,9 @@ No motor (`kalango-agente`):
   agentes, age como o agente pelo `kalangod` e propõe ao Mind como "lido de ferramenta". O que o gatilho junta (o nome de
   um aparelho, que quem o fez escolheu; o nome de um espaço) nunca é dela. O que o shell manda que ela não digitou também não é dela: o texto de um arquivo que o Editor manda, o erro de um terminal,
   o código que o agente escreveu e ela aplica, os caminhos dos anexos, o título da janela e os arquivos que a barra de
-  comando junta como contexto, um pedido pronto de um app, um texto arrastado, uma busca colada no menu Iniciar. O que
+  comando junta como contexto, um pedido pronto de um app, uma sugestão da conversa, um texto arrastado, uma busca colada no menu Iniciar. O que
   ela dita (na caixa de mensagem ou no modo de voz, que mostra o texto antes de ela mandar) é dela, como o que ela
-  digita. Um pedido a um agente da plataforma (`chat.send` do kalango-fluxos) vai ao motor dele, que não recebe essas
+  digita, se nenhuma sessão de controle da tela durou em algum momento da gravação (o agente pode fazer o computador falar). Um pedido a um agente da plataforma (`chat.send` do kalango-fluxos) vai ao motor dele, que não recebe essas
   marcas; se ele propuser ao Mind, a proposta vai como lida de ferramenta, com taint, porque só o motor da pessoa diz
   de onde veio o texto. Num pedido com parte colada, as partes que ela digitou em volta continuam dela (só elas, cada
   uma inteira); se o que ela colou também aparece no que ela digitou, nada do pedido é dela. Tem pelo menos 2 letras ou dígitos (`~/a`, `-/`, `./x` nunca são dela). Regra geral: uma
