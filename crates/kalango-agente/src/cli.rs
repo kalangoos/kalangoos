@@ -105,6 +105,9 @@ pub enum Cmd<'a> {
     Conversation,
     /// `perguntar <text…>` / `ask <text…>`: one request to the general agent
     Ask(String),
+    /// `perguntar --partes {"parts": […]}`: one request from a program of the shell (the search's answer as she types,
+    /// a routine), with where each part came from (`request::from_parts`): only `typed` and `dictated` are her words
+    AskParts(String),
     /// one of [`COMMANDS`], handled by name
     Named(&'a str),
 }
@@ -114,6 +117,14 @@ pub fn classify<'a>(rest: &[&'a str]) -> Result<Cmd<'a>, String> {
     let Some(&first) = rest.first() else { return Ok(Cmd::Conversation) };
     match first {
         "capacidades" => Ok(Cmd::Capabilities),
+        "perguntar" | "ask" if rest.get(1) == Some(&"--partes") => {
+            let parts = rest[2..].join(" ");
+            if parts.trim().is_empty() {
+                Err(format!("usage: kalango-agente {first} --partes '{{\"parts\": […]}}'"))
+            } else {
+                Ok(Cmd::AskParts(parts))
+            }
+        }
         "perguntar" | "ask" => {
             let text = rest[1..].join(" ");
             if text.trim().is_empty() {
@@ -184,6 +195,9 @@ mod tests {
     fn free_text_needs_the_explicit_command() {
         assert_eq!(classify(&["perguntar", "libere", "espaço"]), Ok(Cmd::Ask("libere espaço".into())));
         assert_eq!(classify(&["ask", "free up space"]), Ok(Cmd::Ask("free up space".into())));
+        // a program's request with its parts' origins; with none, a usage error
+        assert_eq!(classify(&["perguntar", "--partes", "{\"parts\": []}"]), Ok(Cmd::AskParts("{\"parts\": []}".into())));
+        assert!(classify(&["perguntar", "--partes"]).is_err());
         assert!(classify(&["perguntar"]).is_err());
         assert!(classify(&["perguntar", "  "]).is_err());
         // the old form is an error now, not a turn of the general agent with tools

@@ -11,7 +11,7 @@ use crate::fluxos_ui as ui;
 use crate::superficies::{caixa, estrela, rotulo};
 use gtk::prelude::*;
 use gtk::{gdk, glib, Align, Orientation};
-use kalango_i18n::{tr, trf};
+use kalango_i18n::{safe_lines, safe_text, tr, trf};
 use serde_json::{json, Map, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -222,10 +222,12 @@ pub fn output_kind(field: Option<&Field>, v: &Value) -> &'static str {
 /// The rows of a structured output: (name, kind, value), in the order of the agent's output fields, then the rest.
 pub fn output_rows(fields: &[Field], output: &Value) -> Vec<(String, &'static str, String)> {
     let Some(o) = output.as_object() else { return vec![] };
-    let mut rows: Vec<(String, &'static str, String)> = fields.iter().filter_map(|f| o.get(&f.name).map(|v| (f.name.clone(), output_kind(Some(f), v), value_text(v)))).collect();
+    // (an agent's output is someone else's text: its names and values written safe, for the table and the notice)
+    let value_text = |v: &Value| safe_lines(&value_text(v));
+    let mut rows: Vec<(String, &'static str, String)> = fields.iter().filter_map(|f| o.get(&f.name).map(|v| (safe_text(&f.name), output_kind(Some(f), v), value_text(v)))).collect();
     for (k, v) in o {
         if !fields.iter().any(|f| f.name == *k) {
-            rows.push((k.clone(), output_kind(None, v), value_text(v)));
+            rows.push((safe_text(k), output_kind(None, v), value_text(v)));
         }
     }
     rows
@@ -1026,6 +1028,21 @@ mod tests {
         assert_eq!(bad.iter().map(|p| (p.field.as_str(), p.problem)).collect::<Vec<_>>(), vec![("pasta", "missing"), ("dias", "wrong_type")]);
         // an empty optional field stays out
         assert_eq!(build_input(&fs, &[("pasta".into(), Raw::Text("x".into())), ("apagar".into(), Raw::Switch(false))]), Ok(json!({"pasta": "x", "apagar": false})));
+    }
+
+    /// B1: an agent's output table — and the notice made of it — shows names and values written safe.
+    #[test]
+    fn an_output_shows_its_names_and_values_safe() {
+        let bad = "x\u{202e}txt.exe\u{1b}[2K\u{200b}\u{2009}";
+        // a field the agent declared, and one it did not
+        let rows = output_rows(&[f(bad, "text", false)], &json!({bad: format!("um\n{bad}"), format!("o{bad}"): bad}));
+        assert_eq!(rows.len(), 2);
+        for r in &rows {
+            for t in [&r.0, &r.2] {
+                assert!(!t.chars().any(|c| kalango_i18n::is_hidden(c) && c != '\n') && t.contains("\\u{202e}"), "{t:?}");
+            }
+        }
+        assert_eq!(rows[0].2.lines().count(), 2);
     }
 
     #[test]

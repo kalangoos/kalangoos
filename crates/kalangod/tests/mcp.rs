@@ -1856,6 +1856,33 @@ fn commands_write_only_in_the_allowed_folders() {
     let r = sh(&mut c, "echo x > index.html && mkdir -p src && echo y > src/a.js", &site);
     assert_eq!(r["structuredContent"]["codigo"], 0, "{r}");
     assert!(c.rpc("kalango/pastas", json!({}))["result"]["projetos"].as_array().unwrap().is_empty(), "only this task");
+    // asked from a conversation that read content from outside (the agents' engine says it, `de_fora`): the screen
+    // says the folder may have come from it, and "always" is not granted (a grant for good would outlive it)
+    std::fs::create_dir_all(h.join("Codigo")).unwrap();
+    let asker = std::thread::spawn({
+        let sock = d.sock.clone();
+        move || Client::new(&sock).call("tarefas.pedir_pasta", json!({"pasta": "~/Codigo", "de_fora": true}))
+    });
+    let mut pend = None;
+    for _ in 0..200 {
+        if let Some(x) = c.rpc("kalango/pendentes", json!({}))["result"].as_array().and_then(|a| a.first()).cloned() {
+            pend = Some(x);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let pend = pend.expect("asked");
+    assert_eq!(pend["cartao"]["de_fora"], true, "{pend}");
+    assert!(pend["reason"].as_str().unwrap_or("").contains("~/Codigo") && pend["reason"].as_str().unwrap_or("").contains(" — "), "{pend}");
+    let id = pend["id"].as_u64().unwrap().to_string();
+    let out = Command::new(BIN).args(["aprovar", &id, "--sempre"]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    assert!(!out.status.success() || !String::from_utf8_lossy(&out.stderr).is_empty(), "“always” refused");
+    Command::new(BIN).args(["aprovar", &id]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    let r = asker.join().unwrap();
+    assert_eq!(r["structuredContent"]["sempre"], false, "{r}");
+    assert!(c.rpc("kalango/pastas", json!({}))["result"]["projetos"].as_array().unwrap().is_empty(), "not for good");
+    // kalangod asks it itself: the engine does not ask it in the conversation too (unless it read from outside)
+    assert_eq!(c.rpc("kalango/inicio", json!({"ferramenta": "tarefas.pedir_pasta", "argumentos": {"pasta": "~/Outra"}}))["result"]["pede"], true);
     // the approval card showed the folder's path and summary
     let mut pend = None;
     let asker = std::thread::spawn({

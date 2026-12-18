@@ -9,6 +9,7 @@ description = "KalangoOS agent engine: local model (llama.cpp + LFM3) acting on 
 [dependencies]
 serde_json = "1"
 ureq = { version = "2", default-features = false, features = ["json"] }
+url = "2"
 kalango-i18n = { path = "../kalango-i18n" }
 kalango-d1 = { path = "../kalango-d1" }
 base64 = "0.22"

@@ -130,12 +130,16 @@ fn named_window<'a>(screen: &'a Screen, arg: &str) -> Option<&'a screen::Window>
 }
 
 fn window_list(screen: &Screen) -> Vec<Value> {
-    screen.windows.iter().map(|w| json!({"id": w.id, "titulo": w.title, "app": w.app_id, "foco": w.focused})).collect()
+    screen::listed_windows(screen).map(|w| json!({"id": w.id, "titulo": w.title, "app": w.app_id, "foco": w.focused})).collect()
 }
 
 /// A picture of `region` of `output`, its elements (those of `window`), as the model sees them. Stores the look.
 fn look(h: &mut Helper, screen: &Screen, output: &str, region: Rect, window: Option<&screen::Window>, thumb: bool) -> Result<(Value, Look, Option<Vec<u8>>), String> {
     let o = screen.output(output).ok_or_else(|| tr("no screen to look at").to_string())?;
+    // (never a picture with Kalango Mind in it, nor its elements: before anything is captured)
+    if let Some(why) = screen::look_refusal(screen, output, region) {
+        return Err(trf("refused: {why}", &[("why", why)]));
+    }
     let mut req = json!({"op": "capturar", "saida": output, "max_w": IMAGE_MAX, "max_h": IMAGE_MAX});
     req["recorte"] = ImageMap { region, img_w: 0, img_h: 0 }.physical(o.scale);
     if thumb {
@@ -280,7 +284,10 @@ pub fn ensure_session(st: &State, peer: &Peer, rule: &CallerRule, name: &str, ar
             (Scope::Screen { output: o.name.clone() }, tr("the whole screen").to_string(), o.name.clone())
         }
     };
-    // never ask the person for what would be refused anyway
+    // never ask the person for what would be refused anyway: the window itself, whatever is drawn over its middle
+    if let Some(why) = target_window.as_ref().and_then(screen::protected_window) {
+        return Err(trf("refused: {why}", &[("why", why)]));
+    }
     let check = match &target_window {
         Some(w) => Target::Point { output: w.output.clone(), x: w.rect.x + w.rect.w / 2.0, y: w.rect.y + w.rect.h / 2.0 },
         None => Target::Keys,
@@ -297,14 +304,15 @@ pub fn ensure_session(st: &State, peer: &Peer, rule: &CallerRule, name: &str, ar
         id: 0, tool: "tela.controlar".into(), level: "usuario".into(),
         args: json!({"janela": title, "app": match &scope { Scope::Window { app_id, .. } => app_id.clone(), _ => String::new() }, "minutos": minutes, "acoes": max_actions, "agente": agent}),
         caller: format!("{} ({})", agent, peer.exe), uid, pid: peer.pid,
-        reason: trf("control the screen: {w} for {n} min", &[("w", title.clone()), ("n", minutes.to_string())]),
+        reason: control_reason(&title, minutes),
         descricao: tr("Use the mouse and the keyboard on the screen, as you would").into(), efeito: "escreve".into(), reversivel: false,
-        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, no_always: false, cartao: None
+        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: false, cartao: None
     };
     match ask(pedido) {
         Outcome::Approved => {}
         Outcome::Denied => return Err(tr("the person did not allow the agent to control the screen; do not try it another way").into()),
         Outcome::Timeout => return Err(tr("no answer from the person: the screen was not controlled").into()),
+        Outcome::TooLarge => return Err(crate::approval::too_large_text()),
     }
     st.remote_control.allow_own(h.pid, &["captura", "ponteiro", "teclado", "agente"])?;
     let rect = target_window.as_ref().map(|w| (w.output.clone(), w.rect));
@@ -340,7 +348,7 @@ fn to_output(l: &Look, x: f64, y: f64) -> Result<(String, f64, f64), String> {
 }
 
 /// One action in the session: the limits, the rules on the screen as it is now, the action, and what changed.
-fn act(c: &Ctx, args: &Value, summary: &dyn Fn(&Session) -> String, run: &dyn Fn(&mut Session, &Screen) -> Result<Option<Target>, String>, targets: &dyn Fn(&Session) -> Result<Vec<Target>, String>) -> Result<Out, String> {
+fn act(c: &Ctx, args: &Value, summary: &dyn Fn(&Session) -> String, run: &dyn Fn(&mut Session, &Screen) -> Result<Option<Target>, String>, targets: &dyn Fn(&Session, &Screen) -> Result<Vec<Target>, String>) -> Result<Out, String> {
     let st = state(c)?;
     let uid = c.peer.uid;
     let _ = args;
@@ -366,7 +374,7 @@ fn act(c: &Ctx, args: &Value, summary: &dyn Fn(&Session) -> String, run: &dyn Fn
             std::thread::sleep(Duration::from_millis(125));
             scr = sc::read_screen(&mut s.helper)?.1;
         }
-        for t in targets(s)? {
+        for t in targets(s, &scr)? {
             if let Some(why) = screen::refusal(&scr, &facts, Some(&s.scope), &t) {
                 return Err(trf("refused: {why}", &[("why", why)]));
             }
@@ -483,7 +491,7 @@ fn clicar(c: &Ctx, args: &Value) -> Result<Out, String> {
             }
             Ok(None)
         },
-        &|s| { let p = point_of(s, args, "elemento")?; Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }]) })
+        &|s, _| { let p = point_of(s, args, "elemento")?; Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }]) })
 }
 
 fn mover(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -491,7 +499,7 @@ fn mover(c: &Ctx, args: &Value) -> Result<Out, String> {
     act(c, args,
         &|s| trf("pointed at {what} in “{w}”", &[("what", element_label(s, &a)), ("w", s.scope_title.clone())]),
         &|s, scr| { let p = point_of(s, args, "elemento")?; move_pointer(s, scr, &p).map(|_| None) },
-        &|s| { let p = point_of(s, args, "elemento")?; Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }]) })
+        &|s, _| { let p = point_of(s, args, "elemento")?; Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }]) })
 }
 
 fn digitar(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -505,8 +513,44 @@ fn digitar(c: &Ctx, args: &Value) -> Result<Out, String> {
     let n = text.chars().count();
     act(c, args,
         &|s| trf("typed {n} characters in “{w}”", &[("n", n.to_string()), ("w", s.scope_title.clone())]),
-        &|s, _| s.helper.request(json!({"op": "digitar", "texto": text})).map(|_| None),
-        &|_| Ok(vec![Target::Keys]))
+        &|s, scr| {
+            // one character at a time, each after a fresh look at where the keyboard goes
+            let chars: Vec<String> = text.chars().map(String::from).collect();
+            let first = scr.focused().map(|w| w.id);
+            send_guarded(s, &chars, |s| keys_now(c, s, first), |s, ch| s.helper.request(json!({"op": "digitar", "texto": ch})).map(|_| ()))
+                .map(|_| None)
+        },
+        &|_, _| Ok(vec![Target::Keys]))
+}
+
+/// Sends `units` one by one, `check` before each: a sequence that moves the keyboard midway (a key that opens Kalango
+/// Mind, a password prompt that takes the focus) stops there, never typing on into what opened. Checked once for the
+/// whole sequence, the 2nd to the 20th repeat of a key went wherever the 1st had sent the focus.
+fn send_guarded<S, U>(s: &mut S, units: &[U], mut check: impl FnMut(&mut S) -> Result<(), String>, mut send: impl FnMut(&mut S, &U) -> Result<(), String>) -> Result<(), String> {
+    for (i, u) in units.iter().enumerate() {
+        if let Err(why) = check(s) {
+            return Err(if i == 0 { why } else { trf("stopped after {n} of {m}: {why}", &[("n", i.to_string()), ("m", units.len().to_string()), ("why", why)]) });
+        }
+        send(s, u)?;
+    }
+    Ok(())
+}
+
+/// Whether the keyboard may still be used, as the screen is now: the rules for keys (`screen::refusal`: Kalango Mind,
+/// the approval, a terminal, the session's scope), and the focus still on the window the action began in (another
+/// window that took it was never checked for a password field).
+fn keys_now(c: &Ctx, s: &mut Session, first: Option<u64>) -> Result<(), String> {
+    let st = state(c)?;
+    let facts = sc::facts(&st.screen, &st.approvals, c.peer.uid);
+    let scr = sc::read_screen(&mut s.helper)?.1;
+    keys_refusal(&scr, &facts, &s.scope, first).map_or(Ok(()), |why| Err(trf("refused: {why}", &[("why", why)])))
+}
+
+/// [`keys_now`]'s rule, on a screen already read.
+fn keys_refusal(scr: &Screen, facts: &screen::Facts, scope: &Scope, first: Option<u64>) -> Option<String> {
+    screen::refusal(scr, facts, Some(scope), &Target::Keys).or_else(|| {
+        (scr.focused().map(|w| w.id) != first).then(|| tr("the keyboard moved to another window midway").to_string())
+    })
 }
 
 fn teclas(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -518,13 +562,13 @@ fn teclas(c: &Ctx, args: &Value) -> Result<Out, String> {
     let k2 = k.clone();
     act(c, args,
         &|s| trf("pressed {keys} in “{w}”", &[("keys", k2.clone()), ("w", s.scope_title.clone())]),
-        &|s, _| {
-            for _ in 0..times {
-                s.helper.request(json!({"op": "teclas", "combo": k}))?;
-            }
-            Ok(None)
+        &|s, scr| {
+            let first = scr.focused().map(|w| w.id);
+            let units = vec![k.clone(); times as usize];
+            send_guarded(s, &units, |s| keys_now(c, s, first), |s, combo| s.helper.request(json!({"op": "teclas", "combo": combo})).map(|_| ()))
+                .map(|_| None)
         },
-        &|_| Ok(vec![Target::Keys]))
+        &|_, _| Ok(vec![Target::Keys]))
 }
 
 /// The middle of the session's window (or screen): where scrolling goes when no point is given.
@@ -552,7 +596,12 @@ fn rolar(c: &Ctx, args: &Value) -> Result<Out, String> {
             move_pointer(s, scr, &p)?;
             s.helper.request(json!({"op": "rolar", "saida": p.0, "dx": dx, "dy": dy})).map(|_| None)
         },
-        &|s| Ok(if has_point { let p = point_of(s, args, "elemento")?; vec![Target::Point { output: p.0, x: p.1, y: p.2 }] } else { vec![] }))
+        // (with no point, the middle it scrolls at is checked as any point: Kalango Mind there, the lock screen, an
+        // approval waiting)
+        &|s, scr| {
+            let p = if has_point { point_of(s, args, "elemento")? } else { middle(s, scr).ok_or_else(|| tr("the window is no longer on screen").to_string())? };
+            Ok(vec![Target::Point { output: p.0, x: p.1, y: p.2 }])
+        })
 }
 
 fn arrastar(c: &Ctx, args: &Value) -> Result<Out, String> {
@@ -571,7 +620,7 @@ fn arrastar(c: &Ctx, args: &Value) -> Result<Out, String> {
             }
             s.helper.request(json!({"op": "botao", "saida": a.0, "codigo": 0x110, "pressionado": false})).map(|_| None)
         },
-        &|s| {
+        &|s, _| {
             let a = point_of(s, args, "de")?;
             let b = point_of(s, args, "para")?;
             Ok(vec![Target::Point { output: a.0, x: a.1, y: a.2 }, Target::Point { output: b.0, x: b.1, y: b.2 }])
@@ -591,5 +640,195 @@ fn soltar(c: &Ctx, _args: &Value) -> Result<Out, String> {
     match st.screen.end(c.peer.uid, EndReason::Agent, &st.remote_control) {
         Some((w, n)) => Ok(Out::read(json!({"devolvida": true, "acoes": n}), trf("gave “{w}” back to the person after {n} actions", &[("w", w), ("n", n.to_string())]))),
         None => Ok(Out::read(json!({"devolvida": false}), tr("there was no screen session"))),
+    }
+}
+
+/// What the approval screen says of control of the screen: the window's title (its app wrote it) written safe.
+fn control_reason(title: &str, minutes: u64) -> String {
+    trf("control the screen: {w} for {n} min", &[("w", kalango_i18n::safe_text(title)), ("n", minutes.to_string())])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A window's title is its app's text: written safe in the reason the person approves.
+    #[test]
+    fn a_window_title_is_written_safe() {
+        let r = control_reason("a\u{202e}b\nok\u{2009}", 5);
+        assert!(!r.chars().any(kalango_i18n::is_hidden) && r.contains("\\u{202e}") && r.contains("\\u{a}") && r.contains("\\u{2009}"), "{r:?}");
+    }
+
+    fn screen_with_focus(focused: (u64, &str, &str)) -> Screen {
+        let win = |id: u64, title: &str, app: &str, x: f64| {
+            json!({"id": id, "title": title, "app_id": app, "pid": 60, "workspace_id": 1, "is_focused": id == focused.0, "is_floating": false,
+                "layout": {"tile_pos_in_workspace_view": [x, 50.0], "window_offset_in_tile": [0.0, 0.0], "window_size": [400, 600]}})
+        };
+        screen::parse_screen(&json!({
+            "saidas": {"winit": {"name": "winit", "logical": {"x": 0, "y": 0, "width": 1280, "height": 800, "scale": 1.0}}},
+            "espacos": [{"id": 1, "output": "winit", "is_active": true}],
+            "janelas": [win(21, "Notes", "os.kalango.Editor", 700.0), win(focused.0, focused.1, focused.2, 100.0)],
+            "camadas": [],
+        }))
+    }
+
+    /// A key sequence that opens Kalango Mind (or anything that takes the keyboard) midway stops before the next key:
+    /// every key event is sent only after a fresh look, and none reaches the Mind.
+    #[test]
+    fn keys_stop_when_the_mind_takes_the_keyboard_midway() {
+        let scope = Scope::Screen { output: "winit".into() };
+        let facts = screen::Facts::default();
+        let editor = screen_with_focus((21, "Notes", "os.kalango.Editor"));
+        for (when, then) in [
+            (screen_with_focus((20, "Kalango Mind", "os.kalango.Mind")), "the Mind"),
+            (screen_with_focus((22, "Save the JSON export", "os.kalango.Seletor.Mind")), "the Mind's chooser"),
+            (screen_with_focus((23, "Other", "os.kalango.Calculadora")), "another window"),
+        ] {
+            for at in [0usize, 1, 5, 19] {
+                // the screens as each look sees them: the editor until `at`, then what opened
+                let mut looks = 0usize;
+                let mut sent = Vec::new();
+                let units: Vec<usize> = (0..20).collect();
+                let r = send_guarded(
+                    &mut (),
+                    &units,
+                    |_| {
+                        let scr = if looks < at { &editor } else { &when };
+                        looks += 1;
+                        keys_refusal(scr, &facts, &scope, Some(21)).map_or(Ok(()), Err)
+                    },
+                    |_, u| {
+                        sent.push(*u);
+                        Ok(())
+                    },
+                );
+                assert!(r.is_err(), "{then} at {at}");
+                assert_eq!(sent, (0..at).collect::<Vec<_>>(), "{then} at {at}: nothing after it opened");
+            }
+        }
+        // (the focus staying where it was: every key goes)
+        let mut sent = 0;
+        let r = send_guarded(&mut (), &[0; 20], |_| keys_refusal(&editor, &facts, &scope, Some(21)).map_or(Ok(()), Err), |_, _| {
+            sent += 1;
+            Ok(())
+        });
+        assert_eq!((r, sent), (Ok(()), 20));
+    }
+
+    /// The stand-in for the screen helper: a program that answers its line protocol with a screen whose keyboard is on
+    /// an editor until the first key it receives opens Kalango Mind (when `opens` is "1"), and writes down where every
+    /// key went ("EDIT" or "MIND"). niri is stood in by a copy of `sleep` named `niri-…` (`check_compositor` reads the
+    /// name of the compositor's program).
+    const FAKE_HELPER: &str = r#"
+import json, sys
+pid, log, opens = int(sys.argv[1]), open(sys.argv[2], "a"), sys.argv[3] == "1"
+mind = False
+def win(i, title, app, x, focused):
+    return {"id": i, "title": title, "app_id": app, "pid": 60, "workspace_id": 1, "is_focused": focused, "is_floating": False,
+            "layout": {"tile_pos_in_workspace_view": [x, 50.0], "window_offset_in_tile": [0.0, 0.0], "window_size": [400, 600]}}
+for line in sys.stdin:
+    r = json.loads(line)
+    op = r.get("op")
+    out = {"ok": True}
+    if op == "estado":
+        wins = [win(21, "Notes", "os.kalango.Editor", 700.0, not mind)]
+        if mind:
+            wins.append(win(20, "Kalango Mind", "os.kalango.Mind", 100.0, True))
+        out.update({"compositor": {"ipc": pid, "wayland": pid},
+                    "saidas": {"winit": {"name": "winit", "logical": {"x": 0, "y": 0, "width": 1280, "height": 800, "scale": 1.0}}},
+                    "espacos": [{"id": 1, "output": "winit", "is_active": True}], "janelas": wins, "camadas": []})
+    elif op in ("digitar", "teclas"):
+        for k in (list(r.get("texto", "")) if op == "digitar" else [r.get("combo", "")] * int(r.get("vezes", 1))):
+            log.write(("MIND " if mind else "EDIT ") + k + "\n")
+            log.flush()
+            mind = mind or opens
+    elif op == "elementos":
+        out["elementos"] = []
+    print(json.dumps(out), flush=True)
+"#;
+
+    /// Runs `tool` with `args` through the real tool (its session, its rules, its helper requests) against the stand-in
+    /// helper; returns where each key went.
+    fn keys_through_the_tool(tool: fn(&Ctx, &Value) -> Result<Out, String>, args: Value, opens: bool) -> Vec<String> {
+        use std::process::{Command, Stdio};
+        let d = tempfile::tempdir().unwrap();
+        let niri = d.path().join("niri-test");
+        std::fs::copy("/bin/sleep", &niri).unwrap();
+        let mut compositor = Command::new(&niri).arg("60").spawn().unwrap();
+        let script = d.path().join("helper.py");
+        std::fs::write(&script, FAKE_HELPER).unwrap();
+        let log = d.path().join("keys.log");
+        let child = Command::new("python3")
+            .arg(&script)
+            .arg(compositor.id().to_string())
+            .arg(&log)
+            .arg(if opens { "1" } else { "0" })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut cfg = crate::policy::Config::system_default();
+        cfg.state_dir = d.path().join("estado");
+        std::fs::create_dir_all(&cfg.state_dir).unwrap();
+        let st = State {
+            timeline: std::sync::Arc::new(crate::timeline::Timeline::open(&cfg.state_dir).unwrap()),
+            approvals: crate::approval::Approvals::open(&cfg.state_dir),
+            folders: crate::allowlist::Store::open(&cfg.state_dir),
+            caches: crate::allowlist::CacheIndex::open(&cfg.state_dir),
+            remote_control: crate::remote_control::RemoteControl::new(d.path().join("rc"), vec![]),
+            screen: Default::default(),
+            d1_marks: Default::default(),
+            cfg,
+        };
+        st.screen.insert(Session {
+            uid: 1000,
+            agent: "Orla".into(),
+            scope: Scope::Screen { output: "winit".into() },
+            scope_title: "tela".into(),
+            until: Instant::now() + Duration::from_secs(60),
+            minutes: 1,
+            max_actions: 10,
+            actions: 0,
+            last_action: None,
+            helper: Helper::from_child(child),
+            look: Look::default(),
+            pointer: None,
+            rect: None,
+        });
+        let peer = Peer {
+            pid: 4242,
+            uid: 1000,
+            gid: 1000,
+            exe: "/usr/bin/kalango-agente".into(),
+            cgroup: String::new(),
+            home: d.path().into(),
+            passwd_home: d.path().into(),
+            user: "t".into(),
+            has_tty: false,
+        };
+        let rule = CallerRule { name: "t".into(), uid: None, exe_prefix: None, cgroup_prefix: None, max_level: Level::Total, allowed_paths: vec![] };
+        let ctx = Ctx { cfg: &st.cfg, peer: &peer, rule: &rule, timeline: &st.timeline, lan: None, state: Some(&st), startup_ok: vec![] };
+        let r = tool(&ctx, &args);
+        let _ = compositor.kill();
+        let _ = compositor.wait();
+        if opens {
+            assert!(r.is_err(), "the keys after the Mind opened are refused");
+        }
+        std::fs::read_to_string(&log).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+
+    /// `tela.digitar` and `tela.teclas` themselves (not only `send_guarded`): when the first key opens Kalango Mind, no
+    /// key after it reaches the Mind; with the keyboard staying where it was, every key goes.
+    #[test]
+    fn the_typing_tools_stop_when_the_mind_opens_midway() {
+        let typed = keys_through_the_tool(digitar, json!({"texto": "abcdef"}), true);
+        assert_eq!(typed, ["EDIT a"], "tela.digitar");
+        let pressed = keys_through_the_tool(teclas, json!({"teclas": "ctrl+k", "vezes": 5}), true);
+        assert_eq!(pressed, ["EDIT ctrl+k"], "tela.teclas");
+        // (controls: nothing opens, every key goes, one by one)
+        let typed = keys_through_the_tool(digitar, json!({"texto": "abc"}), false);
+        assert_eq!(typed, ["EDIT a", "EDIT b", "EDIT c"]);
+        let pressed = keys_through_the_tool(teclas, json!({"teclas": "ctrl+k", "vezes": 3}), false);
+        assert_eq!(pressed, ["EDIT ctrl+k"; 3]);
     }
 }

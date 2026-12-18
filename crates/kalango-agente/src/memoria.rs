@@ -8,6 +8,11 @@
 //! key. `KALANGO_MEMORIA_CHAVEIRO=nao` keeps tests away from any keyring.
 //!
 //! Anonymous mode lasts for the session (a marker in XDG_RUNTIME_DIR): nothing new is remembered while it is on.
+//!
+//! The agent no longer writes here: what it learns about the person is proposed to Kalango Mind (`conhecimento.propor`,
+//! `crate::mind`), and this file is only read until the Mind's context builder (its P5) and then removed. Its old
+//! content is proposed to the Mind's review queue once (`crate::mind::to_migrate`). The person's own page still
+//! corrects, deletes and turns it off (`kalango-agente memoria`).
 
 use serde_json::{json, Value};
 use std::io::Write;
@@ -100,39 +105,6 @@ impl Memoria {
         })
     }
 
-    /// Adds what the person said (the same text again only refreshes it). Returns its id.
-    pub fn lembrar(&mut self, texto: &str, categoria: &str, origem: &str, espaco: Option<String>) -> u64 {
-        let texto = texto.trim().trim_end_matches('.').to_string();
-        let agora = now();
-        if let Some(l) = self.lembrancas.iter_mut().find(|l| l.texto.eq_ignore_ascii_case(&texto)) {
-            l.atualizado = agora;
-            return l.id;
-        }
-        let id = self.proximo.max(1);
-        self.proximo = id + 1;
-        let categoria = if CATEGORIAS.contains(&categoria) { categoria } else { "preferencias" };
-        self.lembrancas.push(Lembranca { id, texto, categoria: categoria.into(), origem: origem.into(), fonte: None, criado: agora, atualizado: agora, espaco, chave: None });
-        id
-    }
-
-    /// Forgets the memories that contain every word of `o_que` (accents and case aside). Returns what was forgotten.
-    pub fn esquecer(&mut self, o_que: &str) -> Vec<String> {
-        let palavras: Vec<String> = simples(o_que).split_whitespace().filter(|w| w.len() > 2).map(str::to_string).collect();
-        if palavras.is_empty() {
-            return vec![];
-        }
-        let mut foram = Vec::new();
-        self.lembrancas.retain(|l| {
-            let t = simples(&l.texto);
-            let sai = palavras.iter().all(|w| t.contains(w.as_str()));
-            if sai {
-                foram.push(l.texto.clone());
-            }
-            !sai
-        });
-        foram
-    }
-
     /// The facts the shell observed now: each key replaces its old version; observed memories whose key is gone (the
     /// habit faded) go too.
     pub fn observar(&mut self, fatos: &[(String, String, String)]) {
@@ -166,24 +138,17 @@ impl Memoria {
     }
 }
 
-/// Lowercase without accents (for matching what to forget).
-fn simples(s: &str) -> String {
-    s.to_lowercase().chars().map(|c| match c {
-        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-        'é' | 'ê' | 'è' | 'ë' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
-        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-        'ú' | 'ù' | 'û' | 'ü' => 'u',
-        'ç' => 'c',
-        c => c,
-    }).collect()
-}
-
 // ------------------------------------------------------------------ where it is kept
 
 fn pasta() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")).join("kalango")
+}
+
+/// Which old memories were already proposed to Kalango Mind (their ids only, never their text), in a folder of its own
+/// that kalangod protects whole (`memoria-migrada/`: the temporary file of a write is inside it too).
+pub fn migration_marker() -> PathBuf {
+    pasta().join("memoria-migrada").join("estado.json")
 }
 
 fn arquivo_aberto() -> PathBuf {
@@ -203,14 +168,18 @@ pub fn anonimo() -> bool {
 }
 
 pub fn set_anonimo(on: bool) -> Result<(), String> {
-    let m = anonimo_marca();
+    set_anonimo_at(&anonimo_marca(), on)
+}
+
+/// The anonymous mark at `m`: made empty, never through a link planted at its name (`O_NOFOLLOW`, nothing truncated).
+fn set_anonimo_at(m: &std::path::Path, on: bool) -> Result<(), String> {
     if on {
         if let Some(d) = m.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&m, b"").map_err(|e| e.to_string())
+        std::fs::OpenOptions::new().write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(m).map(|_| ()).map_err(|e| e.to_string())
     } else {
-        match std::fs::remove_file(&m) {
+        match std::fs::remove_file(m) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         }
@@ -311,12 +280,10 @@ pub fn carregar() -> Result<Memoria, String> {
     }
 }
 
+/// Writes the memory whole, through a temporary file of random name only ever created (`crate::motor::write_atomic`):
+/// `memoria.tmp`, the name it had, was predictable, and a link planted there was written through and renamed into place.
 fn escrever(p: &std::path::Path, dados: &[u8]) -> Result<(), String> {
-    let tmp = p.with_extension("tmp");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
-    f.write_all(dados).map_err(|e| e.to_string())?;
-    f.sync_all().map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, p).map_err(|e| e.to_string())
+    crate::motor::write_atomic(p, dados).map_err(|e| e.to_string())
 }
 
 pub fn salvar(m: &Memoria) -> Result<(), String> {
@@ -352,15 +319,53 @@ pub fn espaco_atual() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Every file the engine keeps of its own (the old memory, open or encrypted, the anonymous mark, a model server's
+    /// pid and last use) is written without following a link planted at its name or at any temporary name it had:
+    /// the link's target is never written, and what is left at the name is a file.
+    #[test]
+    fn the_engines_own_files_never_write_through_a_planted_link() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("alvo");
+        let plant = |name: &std::path::Path| {
+            let _ = std::fs::remove_file(name);
+            std::os::unix::fs::symlink(&target, name).unwrap();
+        };
+        type Writer = (std::path::PathBuf, Vec<std::path::PathBuf>, Box<dyn Fn(&std::path::Path)>);
+        let writers: Vec<Writer> = vec![
+            (d.path().join("memoria.json"), vec![d.path().join("memoria.tmp")], Box::new(|p| { let _ = super::escrever(p, b"{}"); })),
+            (d.path().join("memoria.bin"), vec![d.path().join("memoria.tmp")], Box::new(|p| { let _ = super::escrever(p, b"x"); })),
+            (d.path().join("memoria-anonima"), vec![], Box::new(|p| { let _ = super::set_anonimo_at(p, true); })),
+            (d.path().join("lfm.pid"), vec![d.path().join("lfm.pid.tmp")], Box::new(|p| { let _ = crate::motor::write_atomic(p, b"1"); })),
+            (d.path().join("lfm.usado"), vec![], Box::new(|p| crate::modelo::touch_used(&p.with_extension("sock")))),
+        ];
+        for (name, temps, write) in &writers {
+            for planted in temps.iter().chain([name]) {
+                std::fs::write(&target, "original").unwrap();
+                plant(planted);
+                write(name);
+                assert_eq!(std::fs::read_to_string(&target).unwrap(), "original", "{} through {}", name.display(), planted.display());
+                let _ = std::fs::remove_file(planted);
+            }
+            // (control: with nothing planted, it is written, as a file)
+            let _ = std::fs::remove_file(name);
+            write(name);
+            assert!(std::fs::symlink_metadata(name).unwrap().file_type().is_file(), "{}", name.display());
+        }
+    }
+
     use super::*;
 
+    /// What the person said once, as the old memory kept it (the agent no longer adds any).
+    fn said(m: &mut Memoria, texto: &str, espaco: Option<&str>) {
+        let id = m.proximo.max(1);
+        m.proximo = id + 1;
+        m.lembrancas.push(Lembranca { id, texto: texto.into(), categoria: "preferencias".into(), origem: "voce".into(), fonte: None, criado: 1, atualizado: 1, espaco: espaco.map(str::to_string), chave: None });
+    }
+
     #[test]
-    fn remembers_forgets_and_observes() {
+    fn observes_and_reads_back() {
         let mut m = Memoria { proximo: 1, ..Default::default() };
-        let a = m.lembrar("Prefere tema escuro.", "preferencias", "voce", None);
-        assert_eq!(m.lembrar("prefere tema escuro", "preferencias", "voce", None), a, "the same text only refreshes it");
-        m.lembrar("Responder em português, direto ao ponto", "preferencias", "voce", Some("Trabalho".into()));
-        assert_eq!(m.esquecer("portugues"), vec!["Responder em português, direto ao ponto".to_string()]);
+        said(&mut m, "Prefere tema escuro", None);
         assert_eq!(m.lembrancas.len(), 1);
         // observed facts replace their older version and go when the habit is gone
         m.observar(&[("app:term".into(), "Costuma abrir o Terminal entre 20h e 2h".into(), "rotinas".into())]);
@@ -375,8 +380,8 @@ mod tests {
     #[test]
     fn spaces_and_switch() {
         let mut m = Memoria { proximo: 1, ..Default::default() };
-        m.lembrar("geral", "preferencias", "voce", None);
-        m.lembrar("só do trabalho", "projetos", "voce", Some("Trabalho".into()));
+        said(&mut m, "geral", None);
+        said(&mut m, "só do trabalho", Some("Trabalho"));
         assert_eq!(m.para_o_agente(Some("Pessoal")).len(), 2, "not apart: everything");
         m.ajustes.por_espaco = true;
         assert_eq!(m.para_o_agente(Some("Pessoal")).len(), 1);

@@ -8,6 +8,9 @@
 //! Placeholders are named: `trf("{n} requests", &[("n", n.to_string())])`. Every catalog has the same keys as
 //! `pt_BR.json` (the tests say which are missing; `scripts/i18n-faltando.py` lists and applies them).
 
+mod safe;
+pub use safe::{is_hidden, safe_lines, safe_prose, safe_text};
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -110,11 +113,16 @@ pub fn active_locale() -> Option<&'static str> {
     *LOCALE.get_or_init(system_locale)
 }
 
+/// A locale's catalog. The two no-break spaces of French typography (U+00A0, U+202F) are read as plain spaces: they are
+/// hidden blanks for the safe-text functions (`safe`), and a sentence of the system often passes through one of them
+/// with the values it names — written as "\u{a0}" it would be noise in every French card, and kept it would hide a
+/// value's own. So no translation carries a hidden character, and every screen can stay strict.
 pub fn catalog(locale: Option<&str>) -> HashMap<String, String> {
-    locale
+    let catalog: HashMap<String, String> = locale
         .and_then(|l| CATALOGS.iter().find(|(n, _)| *n == l))
         .and_then(|(_, json)| serde_json::from_str(json).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    catalog.into_iter().map(|(k, v)| (k, v.replace(['\u{a0}', '\u{202f}'], " "))).collect()
 }
 
 fn active() -> &'static HashMap<String, String> {
@@ -405,6 +413,20 @@ mod tests {
 
     /// Every catalog has exactly pt_BR's keys, keeps each text's placeholders, markup and outer spaces, and has no
     /// empty text. New UI strings need every catalog: `scripts/i18n-faltando.py` lists what is missing.
+    /// No translation carries a hidden character (R5-2): a sentence of the system, passed through a safe-text function
+    /// with the values it names, shows no escape of its own. French's no-break spaces are read as spaces.
+    #[test]
+    fn no_translation_carries_a_hidden_character() {
+        for (name, _) in CATALOGS {
+            for (k, v) in catalog(Some(name)) {
+                assert!(!v.chars().any(|c| c != '\n' && is_hidden(c)), "{name}.json: '{k}' → {v:?}");
+            }
+        }
+        let fr = catalog(Some("fr"));
+        assert_eq!(fr["Asked for permission: {what}"], "A demandé une autorisation : {what}");
+        assert!(CATALOGS.iter().any(|(n, json)| *n == "fr" && json.contains('\u{a0}')), "the French file itself keeps its typography");
+    }
+
     #[test]
     fn every_catalog_has_the_same_keys_and_shapes() {
         let pt = catalog(Some("pt_BR"));
@@ -566,7 +588,7 @@ mod tests {
 
     /// Values equal to their English key in a language that does not share the word: brands, protocols, key names
     /// and a few format strings. Anything else left in English is an untranslated string.
-    const SAME_IN_EVERY_LANGUAGE: &[&str] = &["Alpha", "Bluetooth", "Caps Lock", "Esc", "Ethernet", "HTTP (streamable)", "OAuth", "Omni", "OpenAPI", "Shell",
+    const SAME_IN_EVERY_LANGUAGE: &[&str] = &["Alpha", "Bluetooth", "Caps Lock", "Esc", "Ethernet", "HTTP (streamable)", "Kalango Mind", "OAuth", "Omni", "OpenAPI", "Shell",
         "Web", "dd/mm/yyyy", "kalangod", "omni", "{n} tok/s", "{n} tokens/s"];
 
     fn has_words(key: &str) -> bool {

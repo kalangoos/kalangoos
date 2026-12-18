@@ -17,7 +17,7 @@
 //! Uso: `kalango-aprovacao` (sessão Wayland). `KALANGO_APROVACAO_JANELA=1` abre como janela comum (X11, testes).
 
 use gtk::prelude::*;
-use kalango_i18n::{tr, trf};
+use kalango_i18n::{tr, trf, safe_lines, safe_text};
 use gtk::{gdk, gio, glib, Align, Application, ApplicationWindow, Box as GBox, Button, Label, Orientation};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use serde_json::{json, Value};
@@ -100,6 +100,59 @@ fn label(text: &str, class: &str) -> Label {
     l
 }
 
+/// A text of the card that scrolls past its box, and whether the person saw its end for this request.
+struct Rolagem {
+    rol: gtk::ScrolledWindow,
+    fim_visto: Cell<bool>,
+}
+
+impl Rolagem {
+    fn new(rol: &gtk::ScrolledWindow) -> Rolagem {
+        Rolagem { rol: rol.clone(), fim_visto: Cell::new(false) }
+    }
+
+    /// Back to its top, unseen: a new request.
+    fn reset(&self) {
+        let a = self.rol.vadjustment();
+        a.set_value(a.lower());
+        self.fim_visto.set(false);
+    }
+
+    /// What the person sees now: its end, if it is in sight.
+    fn moved(&self) {
+        let a = self.rol.vadjustment();
+        self.fim_visto.set(end_seen(self.fim_visto.get(), a.value(), a.page_size(), a.upper()));
+    }
+
+    /// Whether some of it was never in sight.
+    fn unseen(&self) -> bool {
+        let a = self.rol.vadjustment();
+        self.rol.get_visible() && unseen(a.page_size(), a.upper(), self.fim_visto.get())
+    }
+}
+
+/// Whether a scrolled text is longer than its box (a pixel of rounding aside).
+fn overflows(page: f64, upper: f64) -> bool {
+    upper - page > 1.0
+}
+
+/// Whether the person has now seen a scrolled text's end: she had, or it is longer than its box and its end is in sight.
+/// (A text that fits is not "seen": before the card is laid out its box is empty, and a long text would pass.)
+fn end_seen(before: bool, value: f64, page: f64, upper: f64) -> bool {
+    before || (overflows(page, upper) && value + page >= upper - 1.0)
+}
+
+/// Whether some of a scrolled text was never in sight.
+fn unseen(page: f64, upper: f64, end_seen: bool) -> bool {
+    overflows(page, upper) && !end_seen
+}
+
+/// Whether "Allow" (and "Always", and Ctrl+Enter) answers: the moment after a request appears is over and nothing of it
+/// is left unseen below. "Deny" needs only the moment.
+fn may_allow(waited: bool, unseen: bool) -> bool {
+    waited && !unseen
+}
+
 struct Ui {
     win: ApplicationWindow,
     risco: Label,
@@ -120,6 +173,12 @@ struct Ui {
     aviso_texto: Label,
     diff: gtk::ScrolledWindow,
     diff_linhas: GBox,
+    /// the texts of a request that scroll (the command, a startup file's diff): "Allow" waits until each one's end was
+    /// seen, and `mais_abaixo` says so while one was not
+    rolagens: Vec<Rolagem>,
+    mais_abaixo: Label,
+    /// the moment after a request appears, when no button answers, is over
+    esperou: Cell<bool>,
     /// the d1's recommendation (design page 31): the box, its pieces and which request it is answering
     d1: GBox,
     d1_faisca: gtk::Image,
@@ -136,6 +195,33 @@ struct Ui {
     waiting: Cell<usize>,
     /// a request was already showing when this one came (the card changes without leaving)
     havia: Cell<bool>,
+}
+
+/// The request as the screen shows it: every text in it written safe (`kalango_i18n::safe_text`), once, before any card
+/// reads it, so a card added later is safe too. What an agent wrote (the arguments, a command, a path) goes on one line,
+/// a line break written out; kalangod's own texts and the diff's lines keep theirs. The request itself (what is decided,
+/// what the d1 reads) stays as it came.
+fn shown_request(p: &Value) -> Value {
+    fn walk(v: &Value, safe: fn(&str) -> String) -> Value {
+        match v {
+            Value::String(s) => Value::String(safe(s)),
+            Value::Array(a) => a.iter().map(|x| walk(x, safe)).collect(),
+            Value::Object(o) => o.iter().map(|(k, x)| (safe_text(k), walk(x, if matches!(k.as_str(), "args" | "arquivos" | "comando" | "escreve" | "no_path" | "caminho" | "entradas") { safe_text } else { safe }))).collect(),
+            other => other.clone(),
+        }
+    }
+    walk(p, safe_lines)
+}
+
+/// Why the person should look twice: the agent's conversation read from outside (kalangod's mark, `de_fora`).
+fn read_warning(p: &Value) -> Option<&'static str> {
+    (p["de_fora"] == true).then(|| tr("this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing"))
+}
+
+/// Whether a request may be answered for good ("Sempre"): never one kalangod refuses it for (`no_always`: a startup file,
+/// a conversation that read from outside). The third button of a card with an alternative is not "Sempre": it stays.
+fn may_offer_always(p: &Value) -> bool {
+    p["cartao"]["alternativa"].is_string() || (p["no_always"] != true && p["de_fora"] != true)
 }
 
 /// The facts of an internet card as aligned lines: the names in one column, the values in the other.
@@ -167,8 +253,8 @@ fn command_text(tool: &str, args: &Value) -> String {
     for (k, v) in map {
         lines.push(format!("  {k}: {}", word(v)));
     }
-    let text = lines.join("\n");
-    if text.chars().count() > 900 { format!("{}…", text.chars().take(900).collect::<String>()) } else { text }
+    // (whole, however long: its box scrolls. What was cut would be approved unseen)
+    lines.join("\n")
 }
 
 /// The warning over a change to files that run at login: a shell's file runs in every terminal, the rest at login.
@@ -228,6 +314,17 @@ fn is_platform_tool(tool: &str) -> bool {
 
 /// The preview lines as markup: the first line in bold, "· item" lines as they are, and the lines saying what was
 /// removed or tightened (everything after the items) in the error colour.
+/// The command box of a platform request: kalangod's preview, and for a connector's registration its arguments too, as
+/// they were written safe (`shown_request`): the exact command or address and every other field, not only the summary.
+fn platform_box(tool: &str, p: &Value) -> String {
+    let preview = platform_markup(p["reason"].as_str().unwrap_or(""));
+    if tool == "mcp.registrar" {
+        format!("{preview}\n{}", glib::markup_escape_text(&command_text(tool, &p["args"])))
+    } else {
+        preview
+    }
+}
+
 fn platform_markup(reason: &str) -> String {
     let esc = |t: &str| glib::markup_escape_text(t).to_string();
     let mut out = Vec::new();
@@ -418,6 +515,11 @@ impl Ui {
             return;
         }
         *self.atual.borrow_mut() = Some(p.clone());
+        // (a new request starts at the top of each text, unseen: the last one's scroll says nothing of it)
+        for r in &self.rolagens {
+            r.reset();
+        }
+        let p = &shown_request(p);
         let nivel = p["level"].as_str().unwrap_or("");
         let efeito = p["efeito"].as_str().unwrap_or("");
         let reversivel = p["reversivel"] == true;
@@ -634,7 +736,7 @@ impl Ui {
         // agent's ceiling): it is shown instead of the raw arguments, with what was removed in red
         let plataforma = is_platform_tool(tool);
         if plataforma {
-            self.comando.set_markup(&platform_markup(p["reason"].as_str().unwrap_or("")));
+            self.comando.set_markup(&platform_box(tool, p));
         } else {
             self.comando.set_text(&command_text(tool, &p["args"]));
         }
@@ -710,7 +812,18 @@ impl Ui {
         self.erro.set_text("");
         self.erro.set_visible(false);
         self.atualizar_prazo();
-        self.recommend(p);
+        // (the d1 reads the request as it came, not as shown)
+        let raw = self.atual.borrow().clone();
+        self.recommend(raw.as_ref().unwrap_or(p));
+        // a conversation that read from outside: every card says it, over its own warning if it has one
+        if let Some(w) = read_warning(p) {
+            let own = if self.aviso.get_visible() { format!("\n{}", if self.aviso_texto.uses_markup() { self.aviso_texto.label().to_string() } else { glib::markup_escape_text(&self.aviso_texto.label()).to_string() }) } else { String::new() };
+            self.aviso_texto.set_markup(&format!("<b>{}</b>{own}", glib::markup_escape_text(&capitalized(w))));
+            self.aviso.set_visible(true);
+        }
+        if !may_offer_always(p) {
+            self.sempre.set_visible(false);
+        }
         // botões travados por um instante: um pedido que aparece debaixo do cursor não é aprovado sem querer
         self.desde.set(Instant::now());
         self.set_buttons(false);
@@ -769,9 +882,23 @@ impl Ui {
     }
 
     fn set_buttons(&self, on: bool) {
-        for b in [&self.aprovar, &self.negar, &self.sempre] {
-            b.set_sensitive(on);
+        self.esperou.set(on);
+        self.update_buttons();
+    }
+
+    /// Whether some text of the request was never in sight.
+    fn unseen(&self) -> bool {
+        self.rolagens.iter().any(Rolagem::unseen)
+    }
+
+    /// The buttons as the moment and what was seen allow, and the notice of what is left below.
+    fn update_buttons(&self) {
+        let unseen = self.unseen();
+        self.negar.set_sensitive(self.esperou.get());
+        for b in [&self.aprovar, &self.sempre] {
+            b.set_sensitive(may_allow(self.esperou.get(), unseen));
         }
+        self.mais_abaixo.set_visible(unseen);
     }
 
     /// The small line under the buttons: when no answer becomes "no", and how many more requests wait.
@@ -792,6 +919,11 @@ impl Ui {
     fn decidir(&self, aprovar: bool, sempre: bool) {
         if self.desde.get().elapsed() < ESPERA_BOTOES {
             eprintln!("kalango-aprovacao: ignorado: o pedido acabou de aparecer");
+            return;
+        }
+        // (Ctrl+Enter too: what was not seen is not allowed)
+        if aprovar && self.unseen() {
+            eprintln!("kalango-aprovacao: ignorado: o pedido ainda não foi lido até o fim");
             return;
         }
         let Some(id) = self.atual.borrow().as_ref().and_then(|p| p["id"].as_u64()) else { return };
@@ -852,7 +984,18 @@ thread_local! {
 
 #[cfg(test)]
 mod platform_tests {
-    use super::{is_platform_tool, platform_markup};
+    use super::{is_platform_tool, platform_box, platform_markup, shown_request};
+
+    /// A connector's registration shows its arguments under kalangod's summary, written safe: the command, the address
+    /// and a field the summary leaves out.
+    #[test]
+    fn a_connector_shows_its_arguments_safe() {
+        let odd = "a\u{202e}b\nok\u{2009}";
+        let p = shown_request(&serde_json::json!({"reason": "add the connector", "args": {"nome": odd, "comando": "npx", "argumentos": [odd], "env": {"K": odd}}}));
+        let b = platform_box("mcp.registrar", &p);
+        assert!(!b.chars().any(|c| c != '\n' && kalango_i18n::is_hidden(c)) && b.matches("\\u{202e}").count() >= 3 && b.contains("\\u{a}") && b.contains("\\u{2009}"), "{b:?}");
+        assert!(!platform_box("agentes.criar", &p).contains("npx"));
+    }
 
     #[test]
     fn previews_of_the_platform() {
@@ -991,7 +1134,15 @@ fn build(app: &Application) {
     // the command and its muted lines share one box
     let caixa = GBox::new(Orientation::Vertical, 0);
     caixa.add_css_class("caixa-comando");
-    caixa.append(&comando);
+    let comando_rol = gtk::ScrolledWindow::new();
+    comando_rol.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    comando_rol.set_propagate_natural_height(true);
+    comando_rol.set_max_content_height(300);
+    // (a scroll bar that always shows: a long command looks long)
+    comando_rol.set_overlay_scrolling(false);
+    comando_rol.set_child(Some(&comando));
+    comando.bind_property("visible", &comando_rol, "visible").sync_create().build();
+    caixa.append(&comando_rol);
     caixa.append(&detalhe);
     let campos = gtk::Grid::new();
     campos.add_css_class("campos");
@@ -1019,8 +1170,12 @@ fn build(app: &Application) {
     diff.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     diff.set_propagate_natural_height(true);
     diff.set_max_content_height(300);
+    diff.set_overlay_scrolling(false);
     diff.set_child(Some(&diff_linhas));
     diff.set_visible(false);
+    // what is left below a text that scrolls: "Allow" waits for its end
+    let mais_abaixo = label(tr("There is more below: scroll to the end to allow"), "mais-abaixo");
+    mais_abaixo.set_visible(false);
 
     // the d1's recommendation (design page 31): the spark, "d1 seems safe · 91 %", why in one line, "the decision is yours"
     let d1 = GBox::new(Orientation::Horizontal, 8);
@@ -1067,7 +1222,7 @@ fn build(app: &Application) {
     acoes.append(&sempre);
     let rodape = label("", "prazo");
 
-    for w in [topo.upcast_ref::<gtk::Widget>(), frase.upcast_ref(), aviso.upcast_ref(), caixa.upcast_ref(), diff.upcast_ref(), d1.upcast_ref(), escopo.upcast_ref(), erro.upcast_ref(), acoes.upcast_ref(), rodape.upcast_ref()] {
+    for w in [topo.upcast_ref::<gtk::Widget>(), frase.upcast_ref(), aviso.upcast_ref(), caixa.upcast_ref(), diff.upcast_ref(), mais_abaixo.upcast_ref(), d1.upcast_ref(), escopo.upcast_ref(), erro.upcast_ref(), acoes.upcast_ref(), rodape.upcast_ref()] {
         cartao.append(w);
     }
     fundo.set_hexpand(true);
@@ -1092,7 +1247,26 @@ fn build(app: &Application) {
     comando.connect_visible_notify(move |_| m());
     campos.connect_visible_notify(move |_| mostrar_caixa());
     let ui = Rc::new(Ui { win: win.clone(), risco, frase, comando, detalhe, campos, escopo, rodape, erro, aprovar: aprovar.clone(), negar: negar.clone(), sempre: sempre.clone(),
+        rolagens: vec![Rolagem::new(&comando_rol), Rolagem::new(&diff)], mais_abaixo, esperou: Cell::new(false),
         aviso, aviso_texto, diff, diff_linhas, d1, d1_faisca: spark.clone(), d1_veredito, d1_confianca, d1_motivo, d1_pedido: Cell::new(0), atual: RefCell::new(None), camada: !janela, fundo: fundo_a, cartao: cartao_a, desde: Cell::new(Instant::now()), waiting: Cell::new(0), havia: Cell::new(false) });
+    // what scrolls into sight, and a text laid out anew (a longer request), change what "Allow" may do
+    for (i, r) in ui.rolagens.iter().enumerate() {
+        let a = r.rol.vadjustment();
+        let w = Rc::downgrade(&ui);
+        a.connect_value_changed(move |_| {
+            if let Some(ui) = w.upgrade() {
+                ui.rolagens[i].moved();
+                ui.update_buttons();
+            }
+        });
+        let w = Rc::downgrade(&ui);
+        a.connect_changed(move |_| {
+            if let Some(ui) = w.upgrade() {
+                ui.rolagens[i].moved();
+                ui.update_buttons();
+            }
+        });
+    }
     aprovar.connect_clicked({ let ui = ui.clone(); move |_| ui.decidir(true, false) });
     negar.connect_clicked({ let ui = ui.clone(); move |_| ui.decidir(false, false) });
     sempre.connect_clicked({ let ui = ui.clone(); move |_| ui.decidir(true, true) });
@@ -1173,6 +1347,113 @@ fn main() -> glib::ExitCode {
 
 #[cfg(test)]
 mod tests {
+    /// R4-4: no text of a request reaches a card as it came: a path that reorders itself, a line break that fakes another
+    /// line of the command, a tag nothing draws — in the arguments, the reason, a card's facts and a diff's lines.
+    #[test]
+    fn what_the_screen_shows_is_written_safe() {
+        let bad = "~/Downloads/x\u{202e}cod.sh\u{1b}[2K\r\u{200b}\u{e0041}";
+        let p = json!({"id": 1, "tool": "firewall.mudar", "caller": bad, "reason": format!("a\n· {bad}"), "descricao": bad, "args": {"nome": format!("{bad}\n  outro: x"), bad: [bad]},
+            "cartao": {"caminho": format!("{bad}\nb"), "entradas": [bad], "linhas": [[bad, bad]], "aviso": {"texto": bad}}, "startup": {"arquivos": [bad], "linhas": [{"t": "+", "l": format!("\t{bad}")}]}});
+        let s = shown_request(&p);
+        fn texts(v: &Value, out: &mut Vec<String>) {
+            match v {
+                Value::String(t) => out.push(t.clone()),
+                Value::Array(a) => a.iter().for_each(|x| texts(x, out)),
+                Value::Object(o) => o.iter().for_each(|(k, x)| {
+                    out.push(k.clone());
+                    texts(x, out)
+                }),
+                _ => {}
+            }
+        }
+        let mut all = Vec::new();
+        texts(&s, &mut all);
+        assert!(all.len() > 15 && !all.iter().any(|t| t.chars().any(|c| kalango_i18n::is_hidden(c) && c != '\n' && c != '\t')), "{all:?}");
+        // an argument is never cut: what is past the edge scrolls
+        let long = json!({"a": "x".repeat(5000), "z": "rm -rf"});
+        assert!(command_text("t", &long).ends_with("z: rm -rf"));
+        // the command keeps one line for each argument; kalangod's own text and a diff keep theirs
+        assert_eq!(command_text("firewall.mudar", &s["args"]).lines().count(), 3);
+        assert!(!s["cartao"]["caminho"].as_str().unwrap().contains('\n') && s["reason"].as_str().unwrap().lines().count() == 2);
+        assert!(s["startup"]["linhas"][0]["l"].as_str().unwrap().starts_with('\t'));
+        assert_eq!((&s["id"], &s["tool"]), (&p["id"], &p["tool"]));
+    }
+
+    /// R4-5 on this screen: a long command or diff scrolls, whole, and "Allow" waits until its end was in sight. A text
+    /// that fits asks nothing; one not laid out yet (an empty box) is not taken as seen.
+    #[test]
+    fn allow_waits_until_the_end_was_seen() {
+        // fits: nothing to scroll
+        assert!(!unseen(300.0, 120.0, false) && !unseen(300.0, 300.5, false));
+        // longer than its box: unseen until its end is in sight, and seen after, scrolled back up or not
+        assert!(unseen(300.0, 900.0, false));
+        let mut seen = end_seen(false, 0.0, 300.0, 900.0);
+        assert!(!seen);
+        seen = end_seen(seen, 400.0, 300.0, 900.0);
+        assert!(!seen);
+        seen = end_seen(seen, 600.0, 300.0, 900.0);
+        assert!(seen && !unseen(300.0, 900.0, seen));
+        assert!(end_seen(seen, 0.0, 300.0, 900.0));
+        // before the layout (an empty box) a text is not seen
+        assert!(!end_seen(false, 0.0, 0.0, 0.0));
+        // the buttons: the moment after it appears, and nothing unseen
+        assert!(may_allow(true, false) && !may_allow(true, true) && !may_allow(false, false));
+    }
+
+    /// ... on a real box: a long text laid out is unseen, its end scrolled into sight makes it seen, and a new request
+    /// starts at the top, unseen again. (Needs a display: `KALANGO_TESTE_GTK=1`, under `xvfb-run`.)
+    #[test]
+    fn rolagem_gtk_a_long_text_is_read_to_its_end() {
+        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
+            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+            return;
+        }
+        let text: String = (1..=200).map(|i| format!("  linha {i}\n")).collect();
+        let l = Label::new(Some(&text));
+        let rol = gtk::ScrolledWindow::new();
+        rol.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        rol.set_propagate_natural_height(true);
+        rol.set_max_content_height(300);
+        rol.set_child(Some(&l));
+        let win = gtk::Window::new();
+        win.set_default_size(400, 400);
+        win.set_child(Some(&rol));
+        win.present();
+        let a = rol.vadjustment();
+        let end = Instant::now() + Duration::from_secs(5);
+        while a.upper() <= a.page_size() + 1.0 && Instant::now() < end {
+            glib::MainContext::default().iteration(false);
+        }
+        let r = Rolagem::new(&rol);
+        r.moved();
+        assert!(r.unseen(), "laid out: page {} of {}", a.page_size(), a.upper());
+        a.set_value(a.upper() / 2.0);
+        r.moved();
+        assert!(r.unseen());
+        a.set_value(a.upper() - a.page_size());
+        r.moved();
+        assert!(!r.unseen());
+        a.set_value(0.0);
+        r.moved();
+        assert!(!r.unseen(), "seen stays seen");
+        a.set_value(a.upper() - a.page_size());
+        r.reset();
+        assert!(a.value() == a.lower() && r.unseen(), "a new request: top, unseen");
+        rol.set_visible(false);
+        assert!(!r.unseen(), "a hidden box asks nothing");
+        win.destroy();
+    }
+
+    /// R4-2: a request of a conversation that read from outside says it and offers no "Sempre"; the alternative of the
+    /// internet card (for that request only) stays.
+    #[test]
+    fn a_request_after_a_read_warns_and_offers_no_always() {
+        assert!(read_warning(&json!({"de_fora": true})).is_some() && read_warning(&json!({"de_fora": false})).is_none());
+        assert!(may_offer_always(&json!({"de_fora": false, "no_always": false})));
+        assert!(!may_offer_always(&json!({"de_fora": true, "no_always": false})) && !may_offer_always(&json!({"de_fora": false, "no_always": true})));
+        assert!(may_offer_always(&json!({"de_fora": true, "no_always": true, "cartao": {"alternativa": "Só no mais baixo"}})));
+    }
+
     #[test]
     fn the_internet_card_lines_are_aligned_and_never_run_into_each_other() {
         let rows = card_rows(&json!([["Address", "exemplo.trycloudflare.com"], ["Type", "quick tunnel"], ["Level", "lowest (observe)"]]));

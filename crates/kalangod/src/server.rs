@@ -170,6 +170,8 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            // (the agent's engine says whether its conversation read from outside: every screen this call asks on says it)
+            let _read = crate::approval::FromOutside::during(params["_meta"][kalango_d1::FROM_OUTSIDE_META] == true);
             match call(st, peer, rule, name, &args) {
                 Ok((value, summary)) => {
                     // a picture of the screen goes as an image (MCP clients that see images get it as one), not as text
@@ -401,7 +403,8 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
             let a = params.get("argumentos").cloned().unwrap_or(json!({}));
             let g = gate_hits(st, peer, rule, name, &a);
             let files: Vec<String> = g.all().iter().map(|(_, b)| crate::startup::tilde(b, &peer.home)).collect();
-            let ask = g.asks(st, peer);
+            // (and a folder asked for the commands: the approval screen asks it, with the folder)
+            let ask = g.asks(st, peer) || name == "tarefas.pedir_pasta";
             ok(id, json!({"pede": ask, "arquivos": files}))
         }
         // "Aprovar sozinho": the engine says the next call of this exact action was let through by the d1; kalangod keeps
@@ -444,7 +447,7 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
                 return Some(err(id, -32003, kalango_i18n::tr("only you change this, in Agents › Permissions")));
             }
             let raw = params.get("caminho").and_then(Value::as_str).unwrap_or("");
-            match crate::allowlist::ask_folder(st, peer, &format!("{} ({})", rule.name, peer.exe), "kalango/pastas_adicionar", raw, true) {
+            match crate::allowlist::ask_folder(st, peer, &format!("{} ({})", rule.name, peer.exe), "kalango/pastas_adicionar", raw, true, false) {
                 Ok((p, _)) => ok(id, json!({"caminho": crate::startup::tilde(&p, &peer.home)})),
                 Err(e) => err(id, -32003, &e),
             }
@@ -482,8 +485,34 @@ fn log_with(st: &State, peer: &Peer, rule: &CallerRule, tool: &str, level: Level
 fn log_full(st: &State, peer: &Peer, rule: &CallerRule, tool: &str, level: Level, args: &Value, status: &str, summary: &str, inverse: Option<Value>, rp: Option<String>, miniatura: Option<String>, startup: Option<Value>, d1: Option<Value>) -> u64 {
     st.timeline.append(Entry {
         id: 0, time: 0, caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
-        tool: tool.into(), level: level.name().into(), args: args.clone(), status: status.into(), summary: summary.into(), inverse, restore_point: rp, miniatura, startup, d1,
+        tool: tool.into(), level: level.name().into(), args: timeline_args(tool, args), status: status.into(), summary: summary.into(), inverse, restore_point: rp, miniatura, startup, d1,
     })
+}
+
+/// The arguments the timeline keeps of a call. Of Kalango Mind's tools, only their shape: what is asked of the Mind
+/// is the person's request in her words (the engine searches with it before answering), what is proposed is what she
+/// or an agent wants kept, and a note's id is its place in her vault — and the timeline is read by any agent of hers
+/// (`linha_do_tempo.listar`), also of an anonymous session, while the Mind shows each agent only what it may see.
+pub(crate) fn timeline_args(tool: &str, args: &Value) -> Value {
+    if !tool.starts_with("conhecimento.") {
+        return args.clone();
+    }
+    match args {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| {
+                    let v = match v {
+                        Value::String(s) => json!({"oculto": true, "caracteres": s.chars().count()}),
+                        Value::Bool(_) | Value::Number(_) | Value::Null => v.clone(),
+                        _ => json!({"oculto": true}),
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
+        ),
+        Value::Null => Value::Null,
+        _ => json!({"oculto": true}),
+    }
 }
 
 /// What a call changes that the startup gate asks about: the files that run at login (`startup.rs`), and anything
@@ -560,11 +589,9 @@ fn startup_gate(st: &State, peer: &Peer, rule: &CallerRule, tool: &tools::Tool, 
     if !auto {
         let p = Pending {
             id: 0, tool: name.into(), level: "inicio".into(), args: args.clone(), caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
-            reason: if outside_only { kalango_i18n::trf("change {files}, outside the folders agents work in", &[("files", files.join(", "))]) }
-                else if linked_only { kalango_i18n::trf("change {files}, a file with another name (a hard link)", &[("files", files.join(", "))]) }
-                else { kalango_i18n::trf("change {files}, which runs when you log in", &[("files", files.join(", "))]) },
+            reason: startup_reason(&files, outside_only, linked_only),
             descricao: kalango_i18n::tr(tool.description).into(), efeito: match tool.effect { crate::policy::Effect::Leitura => "leitura", crate::policy::Effect::Escreve => "escreve", crate::policy::Effect::Destrutiva => "destrutiva" }.into(),
-            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: Some(detail.clone()), no_always: true, cartao: None
+            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: Some(detail.clone()), de_fora: false, no_always: true, cartao: None
         };
         match st.approvals.request(p, Duration::from_secs(st.cfg.approval_timeout_s)) {
             Outcome::Approved => {}
@@ -577,6 +604,10 @@ fn startup_gate(st: &State, peer: &Peer, rule: &CallerRule, tool: &tools::Tool, 
             Outcome::Timeout => {
                 log_with(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None, None, Some(mark(false)));
                 return Err(kalango_i18n::tr("no approval within the time limit").into());
+            }
+            Outcome::TooLarge => {
+                log_with(st, peer, rule, name, tool.level, args, "negado", &crate::approval::too_large_text(), None, None, None, Some(mark(false)));
+                return Err(crate::approval::too_large_text());
             }
         }
     }
@@ -616,7 +647,7 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
         let p = Pending {
             id: 0, tool: name.into(), level: level.into(), args: args.clone(), caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid, reason,
             descricao: kalango_i18n::tr(tool.description).into(), efeito: match tool.effect { crate::policy::Effect::Leitura => "leitura", crate::policy::Effect::Escreve => "escreve", crate::policy::Effect::Destrutiva => "destrutiva" }.into(),
-            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, no_always: crate::tools::gatilho_internet::asks(name) || no_always_for(name), cartao
+            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: crate::tools::gatilho_internet::asks(name) || no_always_for(name), cartao
         };
         match st.approvals.request_with_always(p, timeout) {
             (Outcome::Approved, alternative) => (Ok(()), alternative),
@@ -627,6 +658,10 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
             (Outcome::Timeout, _) => {
                 log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None);
                 (Err(kalango_i18n::tr("no approval within the time limit").into()), false)
+            }
+            (Outcome::TooLarge, _) => {
+                log(st, peer, rule, name, tool.level, args, "negado", &crate::approval::too_large_text(), None, None);
+                (Err(crate::approval::too_large_text()), false)
             }
         }
     };
@@ -695,7 +730,7 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
                     id: 0, tool: name.into(), level: "craft".into(), args: args.clone(), caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
                     reason: kalango_i18n::trf("{app}: {why}", &[("app", app.nome.clone()), ("why", kalango_i18n::tr(porque).to_string())]),
                     descricao: kalango_i18n::tr(tool.description).into(), efeito: if aprovar { "destrutiva".into() } else { "escreve".into() },
-                    reversivel: false, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, no_always: aprovar,
+                    reversivel: false, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: aprovar,
                     cartao: Some(crate::tools::craft::cartao(&st.cfg, peer, args)),
                 };
                 match st.approvals.request(p, timeout) {
@@ -707,6 +742,10 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
                     Outcome::Timeout => {
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None);
                         return Err(kalango_i18n::tr("no approval within the time limit").into());
+                    }
+                    Outcome::TooLarge => {
+                        log(st, peer, rule, name, tool.level, args, "negado", &crate::approval::too_large_text(), None, None);
+                        return Err(crate::approval::too_large_text());
                     }
                 }
             }
@@ -737,6 +776,7 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
                 Outcome::Approved => ("ok", kalango_i18n::trf("the person allowed controlling “{w}” for {n} min", &[("w", w), ("n", min.to_string())])),
                 Outcome::Denied => ("negado", kalango_i18n::tr("the person denied").to_string()),
                 Outcome::Timeout => ("negado", kalango_i18n::tr("no answer from the person").to_string()),
+                Outcome::TooLarge => ("negado", crate::approval::too_large_text()),
             };
             log(st, peer, rule, "tela.controlar", Level::Usuario, args, status, &why, None, None);
             o
@@ -755,9 +795,9 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
             if !st.approvals.is_standing(peer.uid, &peer.exe, "rede_local", &endereco) {
                 let pedido = Pending {
                     id: 0, tool: "rede_local".into(), level: "rede local".into(), args: endereco, caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
-                    reason: kalango_i18n::trf("open {url}, on your local network", &[("url", args["url"].as_str().unwrap_or("").to_string())]),
+                    reason: local_network_reason(args["url"].as_str().unwrap_or("")),
                     descricao: kalango_i18n::tr("Reach an address of your local network (a router, a printer, a NAS)").into(), efeito: "leitura".into(),
-                    reversivel: true, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, no_always: false, cartao: None
+                    reversivel: true, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: false, cartao: None
                 };
                 match st.approvals.request(pedido, timeout) {
                     Outcome::Approved => {}
@@ -768,6 +808,10 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
                     Outcome::Timeout => {
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None);
                         return Err(kalango_i18n::tr("no approval within the time limit").into());
+                    }
+                    Outcome::TooLarge => {
+                        log(st, peer, rule, name, tool.level, args, "negado", &crate::approval::too_large_text(), None, None);
+                        return Err(crate::approval::too_large_text());
                     }
                 }
             }
@@ -892,6 +936,38 @@ pub fn no_always_for(tool: &str) -> bool {
     tool == "fluxos.concluir"
 }
 
+/// What the approval screen says of a change to a startup file, or outside the work folders: the files the model named,
+/// written safe (on one line each: a line break would write a line of its own on the screen).
+fn startup_reason(files: &[String], outside_only: bool, linked_only: bool) -> String {
+    let files = files.iter().map(|f| kalango_i18n::safe_text(f)).collect::<Vec<_>>().join(", ");
+    if outside_only {
+        kalango_i18n::trf("change {files}, outside the folders agents work in", &[("files", files)])
+    } else if linked_only {
+        kalango_i18n::trf("change {files}, a file with another name (a hard link)", &[("files", files)])
+    } else {
+        kalango_i18n::trf("change {files}, which runs when you log in", &[("files", files)])
+    }
+}
+
+/// What the approval screen says of an address of the local network: the model's address, written safe.
+fn local_network_reason(url: &str) -> String {
+    kalango_i18n::trf("open {url}, on your local network", &[("url", kalango_i18n::safe_text(url))])
+}
+
+#[cfg(test)]
+mod reason_tests {
+    /// The values in kalangod's reasons are written safe where the reason is built: a bidi mark, a line break and a
+    /// thin space never reach the approval screen or the log as they are.
+    #[test]
+    fn a_reason_writes_its_values_safe() {
+        let odd = "~/a\u{202e}b\nok\u{2009}";
+        let all = [super::startup_reason(&[odd.into()], true, false), super::startup_reason(&[odd.into()], false, true), super::startup_reason(&[odd.into()], false, false), super::local_network_reason(odd)];
+        for r in all {
+            assert!(!r.chars().any(kalango_i18n::is_hidden) && r.contains("\\u{202e}") && r.contains("\\u{a}") && r.contains("\\u{2009}"), "{r:?}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod no_always_tests {
     use super::*;
@@ -906,7 +982,7 @@ mod no_always_tests {
     fn the_approval_of_a_draft_refuses_always() {
         for (tool, refused) in [("fluxos.concluir", true), ("fluxos.editar", false)] {
             let approvals = std::sync::Arc::new(Approvals::default());
-            let p = Pending { id: 0, tool: tool.into(), level: "sistema".into(), args: serde_json::json!({"nome": "x"}), caller: "t".into(), uid: 1000, pid: 4001, reason: "r".into(), descricao: String::new(), efeito: "escreve".into(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(), decision: None, startup: None, no_always: no_always_for(tool), cartao: None };
+            let p = Pending { id: 0, tool: tool.into(), level: "sistema".into(), args: serde_json::json!({"nome": "x"}), caller: "t".into(), uid: 1000, pid: 4001, reason: "r".into(), descricao: String::new(), efeito: "escreve".into(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(), decision: None, startup: None, de_fora: false, no_always: no_always_for(tool), cartao: None };
             let a2 = approvals.clone();
             let waiter = std::thread::spawn(move || a2.request(p, std::time::Duration::from_secs(20)));
             let id = loop {
@@ -924,5 +1000,58 @@ mod no_always_tests {
             assert!(matches!(waiter.join().unwrap(), crate::approval::Outcome::Approved));
             assert!(approvals.standing_for(1000).is_empty() || !refused);
         }
+    }
+}
+
+#[cfg(test)]
+mod from_outside_tests {
+    use super::*;
+
+    /// A system action called by a conversation that read from outside (the engine says it in `_meta`) waits on the
+    /// approval screen with the mark and no "always"; the same call with no mark, or the mark written among the arguments
+    /// (the model's), does not get through as one.
+    #[test]
+    fn a_call_marked_by_the_engine_asks_with_the_warning() {
+        let d = tempfile::tempdir().unwrap();
+        let mut cfg = crate::policy::Config::system_default();
+        cfg.state_dir = d.path().join("estado");
+        cfg.dry_run = true;
+        cfg.approval_timeout_s = 20;
+        cfg.approval_requires_tty = false;
+        cfg.callers = vec![CallerRule { name: "t".into(), uid: None, exe_prefix: None, cgroup_prefix: None, max_level: Level::Total, allowed_paths: vec![] }];
+        std::fs::create_dir_all(&cfg.state_dir).unwrap();
+        let st = Arc::new(State {
+            timeline: Arc::new(Timeline::open(&cfg.state_dir).unwrap()),
+            approvals: Approvals::open(&cfg.state_dir),
+            folders: crate::allowlist::Store::open(&cfg.state_dir),
+            caches: crate::allowlist::CacheIndex::open(&cfg.state_dir),
+            remote_control: crate::remote_control::RemoteControl::new(d.path().join("rc"), vec![]),
+            screen: Default::default(),
+            d1_marks: Default::default(),
+            cfg,
+        });
+        let peer = |pid: i32| Peer { pid, uid: 1000, gid: 1000, exe: "/usr/bin/kalango-agente".into(), cgroup: String::new(), home: d.path().into(), passwd_home: d.path().into(), user: "t".into(), has_tty: true };
+        for read in [true, false] {
+            let mut params = json!({"name": "sysctl.definir", "arguments": {"chave": "vm.swappiness", "valor": "10"}});
+            if read {
+                params["_meta"] = json!({"os.kalango/de_fora": true});
+            }
+            let (s2, p2) = (st.clone(), peer(4242));
+            let asker = std::thread::spawn(move || dispatch(&s2, &p2, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})).unwrap());
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            let shown = loop {
+                if let Some(p) = st.approvals.list().first() {
+                    break p.clone();
+                }
+                assert!(std::time::Instant::now() < end && !asker.is_finished(), "nobody was asked");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!((shown.tool.as_str(), shown.de_fora, shown.no_always), ("sysctl.definir", read, read));
+            st.approvals.decide(shown.id, false, false, &peer(777), false, &[], Duration::from_secs(1)).unwrap();
+            assert_eq!(asker.join().unwrap()["result"]["isError"], true);
+        }
+        // in the arguments it is an undeclared key: refused, nobody asked
+        let r = dispatch(&st, &peer(4242), &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sysctl.definir", "arguments": {"chave": "vm.swappiness", "valor": "10", "de_fora": false}}})).unwrap();
+        assert!(r["result"]["isError"] == true && st.approvals.list().is_empty(), "{r}");
     }
 }

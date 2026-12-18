@@ -40,6 +40,9 @@ pub struct Pending {
     /// approval screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub startup: Option<Value>,
+    /// The agent's conversation read from outside (a page, a file, a note) and this may have come from it: the screen
+    /// says so, and "always" is refused (`FromOutside`).
+    pub de_fora: bool,
     /// "Always" is refused for this request (the screen shows no such button): each change to a startup file is
     /// seen before it happens.
     pub no_always: bool,
@@ -48,6 +51,33 @@ pub struct Pending {
     /// (level "instalar": where it writes and why).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cartao: Option<Value>,
+}
+
+thread_local! {
+    static FROM_OUTSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While it lives, every request for approval made on this thread is of a conversation that read from outside: a call
+/// runs whole on its connection's thread (`server::dispatch`), so whatever asks in it — the level, a startup file, the
+/// screen's session, an install, a screen added later — carries the mark, with no way to forget it.
+pub struct FromOutside(bool);
+
+/// The log line of a pending request, on one line: the caller, the tool and the reason with its values written safe
+/// (`safe_text`) — a line break in them would write a line of its own in the log.
+fn pending_line(p: &Pending, id: u64) -> String {
+    trf("approval #{id} pending: {caller} asks for {tool} ({reason}) — `kalangod aprovar {id}` or `kalangod negar {id}`", &[("id", id.to_string()), ("caller", kalango_i18n::safe_text(&p.caller)), ("tool", kalango_i18n::safe_text(&p.tool)), ("reason", kalango_i18n::safe_text(&p.reason))])
+}
+
+impl FromOutside {
+    pub fn during(read: bool) -> FromOutside {
+        FromOutside(FROM_OUTSIDE.replace(read))
+    }
+}
+
+impl Drop for FromOutside {
+    fn drop(&mut self) {
+        FROM_OUTSIDE.set(self.0);
+    }
 }
 
 #[derive(Default)]
@@ -93,6 +123,23 @@ pub enum Outcome {
     Approved,
     Denied,
     Timeout,
+    /// too large for a person to review (`MAX_REVIEW_BYTES`): nobody was asked
+    TooLarge,
+}
+
+/// The most a request may weigh, serialized as the approval screen receives it. A person reviews a request whole —
+/// no screen cuts it, and "Allow" waits until its end was seen —, which a megabyte of arguments would make a chore
+/// nobody does: a larger one is refused before anyone is asked, and the agent is told to split it.
+pub const MAX_REVIEW_BYTES: usize = 64 * 1024;
+
+/// Whether a request is past what a person can review (`MAX_REVIEW_BYTES`).
+pub fn too_large_to_review(p: &Pending) -> bool {
+    serde_json::to_vec(p).map_or(true, |v| v.len() > MAX_REVIEW_BYTES)
+}
+
+/// What the caller is told of a request too large to review.
+pub fn too_large_text() -> String {
+    trf("this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions", &[("n", (MAX_REVIEW_BYTES / 1024).to_string())])
 }
 
 impl Approvals {
@@ -142,6 +189,14 @@ impl Approvals {
 
     /// As `request`, also saying whether the person answered "always" (a folder: kept among the project folders).
     pub fn request_with_always(&self, mut p: Pending, timeout: Duration) -> (Outcome, bool) {
+        if FROM_OUTSIDE.get() {
+            p.de_fora = true;
+        }
+        p.no_always |= p.de_fora;
+        if too_large_to_review(&p) {
+            eprintln!("kalangod: {}", trf("refused without asking: {caller} asked for {tool} with a request too large to review", &[("caller", kalango_i18n::safe_text(&p.caller)), ("tool", kalango_i18n::safe_text(&p.tool))]));
+            return (Outcome::TooLarge, false);
+        }
         let id = {
             let mut g = self.inner.lock().unwrap();
             g.next += 1;
@@ -153,7 +208,7 @@ impl Approvals {
             self.cv.notify_all();
             p.id
         };
-        eprintln!("kalangod: {}", trf("approval #{id} pending: {caller} asks for {tool} ({reason}) — `kalangod aprovar {id}` or `kalangod negar {id}`", &[("id", id.to_string()), ("caller", p.caller.clone()), ("tool", p.tool.clone()), ("reason", p.reason.clone())]));
+        eprintln!("kalangod: {}", pending_line(&p, id));
         let deadline = Instant::now() + timeout;
         let mut g = self.inner.lock().unwrap();
         loop {
@@ -306,13 +361,78 @@ mod decision_tests {
         let p = Pending {
             id, tool: "gatilho_internet.criar".into(), level: "sistema".into(), args: json_null(), caller: "agente".into(), uid: 1000, pid: 4000,
             reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
-            decision: None, startup: None, no_always: true, cartao: Some(serde_json::json!({"alternativa": "Only at the lowest"})),
+            decision: None, startup: None, de_fora: false, no_always: true, cartao: Some(serde_json::json!({"alternativa": "Only at the lowest"})),
         };
         a.inner.lock().unwrap().pending.insert(id, p);
     }
 
     fn json_null() -> Value {
         Value::Null
+    }
+
+    /// What a call of a conversation that read from outside asks carries the mark and refuses "always", whoever built
+    /// the request; a call after it, on the same thread, does not.
+    /// The log line of a request stays one line, whatever its reason carries.
+    #[test]
+    fn the_log_line_of_a_request_stays_on_one_line() {
+        let p = Pending {
+            id: 0, tool: "t".into(), level: "sistema".into(), args: Value::Null, caller: "c".into(), uid: 1000, pid: 1,
+            reason: "a\u{202e}b\nok\u{2009}".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
+            decision: None, startup: None, de_fora: false, no_always: false, cartao: None,
+        };
+        let l = super::pending_line(&p, 7);
+        assert!(!l.chars().any(kalango_i18n::is_hidden) && l.contains("\\u{202e}") && l.contains("\\u{a}") && l.contains("\\u{2009}"), "{l:?}");
+    }
+
+    #[test]
+    fn a_request_made_after_a_read_says_so_and_refuses_always() {
+        for read in [true, false] {
+            let a = std::sync::Arc::new(Approvals::default());
+            let p = Pending {
+                id: 0, tool: "firewall.mudar".into(), level: "sistema".into(), args: json_null(), caller: "agente".into(), uid: 1000, pid: 4000,
+                reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
+                decision: None, startup: None, de_fora: false, no_always: false, cartao: None,
+            };
+            let b = a.clone();
+            let asker = std::thread::spawn(move || {
+                // (an earlier call of a conversation that read: over, its mark gone)
+                drop(FromOutside::during(true));
+                let _m = read.then(|| FromOutside::during(true));
+                b.request(p, Duration::from_secs(20))
+            });
+            let shown = loop {
+                if let Some(p) = a.list().first() {
+                    break p.clone();
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!((shown.de_fora, shown.no_always), (read, read));
+            let me = peer(5000, 1000);
+            assert_eq!(a.decide(shown.id, true, true, &me, false, &[], Duration::from_secs(1)).is_err(), read);
+            if read {
+                a.decide(shown.id, true, false, &me, false, &[], Duration::from_secs(1)).unwrap();
+            }
+            assert!(matches!(asker.join().unwrap(), Outcome::Approved));
+            assert_eq!(a.standing_for(1000).is_empty(), read);
+        }
+    }
+
+    /// A request past what a person can review is refused before she is asked: nothing waits on the screen. One just
+    /// under the limit is asked, whole.
+    #[test]
+    fn a_request_too_large_to_review_is_refused_unasked() {
+        let a = Approvals::default();
+        let with = |n: usize| Pending {
+            id: 0, tool: "arquivos.escrever".into(), level: "usuario".into(), args: serde_json::json!({"conteudo": "x".repeat(n)}), caller: "agente".into(), uid: 1000, pid: 4000,
+            reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
+            decision: None, startup: None, de_fora: false, no_always: false, cartao: None,
+        };
+        let edge = MAX_REVIEW_BYTES - serde_json::to_vec(&with(0)).unwrap().len();
+        assert!(!too_large_to_review(&with(edge)) && too_large_to_review(&with(edge + 1)));
+        assert!(matches!(a.request(with(edge + 1), Duration::from_secs(30)), Outcome::TooLarge));
+        assert!(a.list().is_empty());
+        assert!(matches!(a.request(with(edge), Duration::from_millis(30)), Outcome::Timeout));
+        assert!(too_large_text().contains("64"));
     }
 
     /// A request has one decision: the second answer (a refusal after the alternative approval, or the other way round) is

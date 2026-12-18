@@ -1,29 +1,36 @@
 //! A request as the shell sends it to the engine, with where each part of it came from. A line of the conversation is
-//! a JSON string (the whole request typed) or an object `{"parts": [{"text": "…", "origin": "typed|pasted|dictated"}]}`.
-//! What the person pasted came from somewhere else (a page, a mail, a chat): the traces say so, and a turn that has it
-//! is not taken for the person's own words.
+//! a JSON string (the whole request typed) or an object
+//! `{"parts": [{"text": "…", "origin": "typed|pasted|dictated|option"}]}`. What the person pasted came from somewhere else
+//! (a page, a mail, a chat): the traces say so, and a turn that has it is not taken for the person's own words. An
+//! `option` is one of the agent's question she clicked: the agent's words, never hers (the engine takes it as the
+//! agent's only when it offered it, whole: `motor::PasteMarks::settle`).
 
 use serde_json::Value;
 
-/// The request's text, and which parts of it (character ranges, half open) were pasted.
+/// The request's text, which parts of it (character ranges, half open) were pasted, and which the shell says are an
+/// option of the agent's question.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Request {
     pub text: String,
     pub pasted: Vec<(usize, usize)>,
+    pub options: Vec<(usize, usize)>,
 }
 
 /// The request in a `{"parts": …}` object; None for any other line. `typed` and `dictated` are the person's own words;
-/// any other origin, and a part with none, is not (a newer shell may name more kinds: when in doubt, it is external).
-/// Adjacent pasted parts are one range.
+/// `option` is the agent's (each one a range of its own); any other origin, and a part with none, is not hers either
+/// (a newer shell may name more kinds: when in doubt, it is external). Adjacent pasted parts are one range.
 pub fn from_parts(line: &Value) -> Option<Request> {
     let parts = line.get("parts")?.as_array()?;
     let mut req = Request::default();
     let mut at = 0usize;
     for p in parts {
         let text = p.get("text").and_then(Value::as_str).unwrap_or("");
-        let own = matches!(p.get("origin").and_then(Value::as_str), Some("typed" | "dictated"));
+        let origin = p.get("origin").and_then(Value::as_str);
+        let own = matches!(origin, Some("typed" | "dictated"));
         let len = text.chars().count();
-        if !own && len > 0 {
+        if origin == Some("option") && len > 0 {
+            req.options.push((at, at + len));
+        } else if !own && len > 0 {
             match req.pasted.last_mut() {
                 Some(last) if last.1 == at => last.1 = at + len,
                 _ => req.pasted.push((at, at + len)),
@@ -68,6 +75,16 @@ mod tests {
     fn an_unknown_or_missing_origin_is_not_the_persons_own() {
         let r = from_parts(&json!({"parts": [{"text": "a", "origin": "typed"}, {"text": "b", "origin": "dropped"}, {"text": "c"}]})).unwrap();
         assert_eq!(r.pasted, [(1, 3)]);
+    }
+
+    /// An option is a range of its own (two options side by side are two), never a paste nor her words.
+    #[test]
+    fn an_option_is_a_range_of_its_own() {
+        let r = from_parts(&json!({"parts": [
+            {"text": "Sim", "origin": "option"}, {"text": "Não", "origin": "option"}, {"text": "!", "origin": "typed"}, {"text": "x", "origin": "pasted"},
+        ]}))
+        .unwrap();
+        assert_eq!((r.text.as_str(), r.options.as_slice(), r.pasted.as_slice()), ("SimNão!x", [(0, 3), (3, 6)].as_slice(), [(7, 8)].as_slice()));
     }
 
     #[test]

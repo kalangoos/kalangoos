@@ -110,7 +110,7 @@ allowed_paths = ["{area}"]
     )
     .unwrap();
     std::fs::create_dir_all(dir.path().join("raiz/etc")).unwrap();
-    let kalangod = Command::new(kalangod_bin()).args(["servir", "--config"]).arg(&cfg).stderr(Stdio::null()).spawn().unwrap();
+    let kalangod = Command::new(kalangod_bin()).args(["servir", "--config"]).arg(&cfg).env("KALANGOD_RUNTIME_BASE", dir.path().join("run")).stderr(Stdio::null()).spawn().unwrap();
     for _ in 0..100 {
         if sock.exists() {
             break;

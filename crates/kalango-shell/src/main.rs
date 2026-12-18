@@ -81,6 +81,7 @@ mod clipboard;
 mod clipboard_watch;
 mod criativos;
 mod paste_keys;
+mod typed_input;
 mod voice_mode;
 mod configuracoes_entrada;
 mod configuracoes_sistema;
@@ -288,7 +289,7 @@ impl Shell {
             let (Some(s), Some(c)) = (s.upgrade(), cw.upgrade()) else { return };
             let Some(a) = s.aviso_pedido() else { return };
             match pedido {
-                Some((titulo, detalhe)) => a.mostrar(&c, id, &titulo, &detalhe),
+                Some(pedido) => a.mostrar(&c, id, &pedido),
                 None => a.respondido(id),
             }
         });

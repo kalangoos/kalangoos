@@ -1162,6 +1162,7 @@ dependencies = [
  "toml 0.8.23",
  "unicode-normalization",
  "ureq",
+ "url",
 ]
 
 [[package]]

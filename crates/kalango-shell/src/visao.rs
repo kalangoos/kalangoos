@@ -322,7 +322,9 @@ impl Visao {
             alvos: RefCell::default(), arrastando: Cell::new(false), renomeando: RefCell::default(),
         });
 
-        // typing goes on in the command bar (the same search everywhere)
+        // typing goes on in the command bar (the same search everywhere); what she typed stays hers there, what was
+        // pasted or dropped here does not
+        let typed = crate::typed_input::TypedEntry::watch(&v.busca);
         let w = Rc::downgrade(&v);
         v.busca.connect_changed(move |e| {
             let Some(v) = w.upgrade() else { return };
@@ -333,7 +335,7 @@ impl Visao {
             v.fechar(None);
             let shell = v.shell.borrow().upgrade();
             if let Some(s) = shell {
-                s.comando().abrir(&t);
+                s.comando().abrir_com(&t, typed.all_typed());
             }
         });
         let teclas = gtk::EventControllerKey::new();

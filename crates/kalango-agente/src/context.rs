@@ -47,6 +47,26 @@ pub const NOTE_KEY: &str = "nota_do_motor";
 /// Marks a request of the person that has text pasted from somewhere else (kept with the conversation, so later turns
 /// still know it was not their own words).
 pub const PASTED_KEY: &str = "colado_pela_pessoa";
+/// Marks a request that is an option of the agent's own question the person clicked (`pessoa.perguntar`): the agent's
+/// words, never hers (kept with the conversation, so later turns still know).
+pub const CHOSEN_KEY: &str = "opcao_do_agente";
+/// The options of the agent's question, on its message (kept with the conversation: a click after it is picked up is
+/// still known as one of them).
+pub const OPTIONS_KEY: &str = "opcoes_da_pergunta";
+/// On a request with pasted text: the parts the person typed herself around it (her own words still; kept with the
+/// conversation, so later turns still know).
+pub const TYPED_KEY: &str = "partes_digitadas";
+/// On the note of a task stopped for what it read (an order hidden in a file, a page, a note): what it read came from
+/// outside, and the note may name it (kept with the conversation, so a process that picks it up still knows).
+pub const STOPPED_KEY: &str = "parada_pelo_que_leu";
+/// On the request whose prompt had a connector's tools (their descriptions and schemas, a third party's text): the
+/// conversation read from outside from then on, kept with it (under the engine's proof) so a process that picks it
+/// up without the connector still knows (`taint::Taint::connector_offered`). The model never sees it (`clean`).
+pub const CONNECTOR_KEY: &str = "conector_no_prompt";
+/// On a tool's result the model got that the engine counts as read from outside (`taint::Taint::remember_external`),
+/// success or failure (a connector's error is a third party's text): kept with the conversation, so a process that
+/// picks it up still counts it as read.
+pub const READ_KEY: &str = "lido_de_fora";
 /// Characters per token for estimates (LFM3 on Portuguese and JSON is ~2.6–3.4; the model's own count decides near
 /// the budget).
 pub const CHARS_PER_TOKEN: f64 = 2.8;
@@ -201,6 +221,12 @@ fn clean(m: &Value) -> Value {
     if let Some(o) = m.as_object_mut() {
         o.remove(NOTE_KEY);
         o.remove(PASTED_KEY);
+        o.remove(CHOSEN_KEY);
+        o.remove(OPTIONS_KEY);
+        o.remove(TYPED_KEY);
+        o.remove(STOPPED_KEY);
+        o.remove(CONNECTOR_KEY);
+        o.remove(READ_KEY);
     }
     m
 }
@@ -859,12 +885,14 @@ pub fn reopen_tool() -> crate::kalangod::Tool {
 }
 
 /// What the taint check counts a summary as: content read on this computer, never as the web's (a whole address in
-/// web content may be followed; one the agent built with local data and the summary carried may not).
+/// web content may be followed; one the agent built with local data and the summary carried may not), as the model
+/// reads it (`defesa::as_read`, as every other text read: a value in it written with HTML references, percent escapes
+/// or invisible characters is still found).
 pub fn summary_taint_sources(summary: &str) -> Vec<(String, bool)> {
     if summary.trim().is_empty() {
         return Vec::new();
     }
-    vec![(summary.to_string(), false)]
+    vec![(defesa::as_read(summary), false)]
 }
 
 /// The tools of this module (handled by the engine, not by kalangod).
@@ -885,6 +913,14 @@ fn tools() -> Vec<crate::kalangod::Tool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The engine's marks on a message (a connector in its prompt, a paste, a stop, a read) are kept with the
+    /// conversation, never sent to the model.
+    #[test]
+    fn the_model_never_sees_the_engines_marks() {
+        let m = json!({"role": "user", "content": "x", CONNECTOR_KEY: true, PASTED_KEY: true, STOPPED_KEY: true, READ_KEY: true});
+        assert_eq!(clean(&m), json!({"role": "user", "content": "x"}));
+    }
 
     fn user(t: &str) -> Value {
         json!({"role": "user", "content": t})

@@ -204,7 +204,38 @@ pub fn protected_window(w: &Window) -> Option<String> {
     if t == "Agents" || t == tr("Agents") || app == "os.kalango.Agentes" {
         return Some(tr("the agents center (permissions, memory, timeline) is never an agent's to change").into());
     }
+    // (Kalango Mind: it reads her one-time code by itself when she presses Confirm or Approve, and its grants say what
+    // each agent may read; a click or a key of an agent's there would confirm what an agent asked to remember)
+    if mind_window(w) {
+        return Some(tr("Kalango Mind (what the agents know and may read) is never an agent's to change").into());
+    }
     None
+}
+
+/// Kalango Mind's window, its own dialogs (which carry its app id), and the system's file chooser opened for it (its
+/// export, its vault folder: the shell gives that chooser the app id `os.kalango.Seletor.Mind` and the Mind's name in
+/// its title, `arquivos_seletor::Pedido::for_mind`; an agent steering it would pick where what she knows is written):
+/// by app id, or a title that says it, whatever else the title says. A chooser opened for any other app is not.
+pub fn mind_window(w: &Window) -> bool {
+    matches!(w.app_id.as_str(), "os.kalango.Mind" | "os.kalango.Seletor.Mind")
+        || w.title.contains("Kalango Mind")
+        || w.title.contains(tr("Kalango Mind"))
+}
+
+/// Why a picture of `region` of `output` may not be taken: a window no agent ever sees is in it, wholly or in part
+/// (Kalango Mind: what she knows, and what each agent may read of it, is reached only through its own tools).
+pub fn look_refusal(screen: &Screen, output: &str, region: Rect) -> Option<String> {
+    let overlaps = |r: &Rect| r.x < region.x + region.w && region.x < r.x + r.w && r.y < region.y + region.h && region.y < r.y + r.h;
+    screen
+        .windows
+        .iter()
+        .any(|w| w.output == output && mind_window(w) && overlaps(&w.rect))
+        .then(|| tr("Kalango Mind is on that part of the screen: an agent never looks at it (it reaches it only through the conhecimento tools)").into())
+}
+
+/// The windows an agent is told of: never Kalango Mind's.
+pub fn listed_windows(screen: &Screen) -> impl Iterator<Item = &Window> {
+    screen.windows.iter().filter(|w| !mind_window(w))
 }
 
 /// What an action aims at.
@@ -420,6 +451,91 @@ mod tests {
         assert!(protected_window(&w("bash", "kitty")).is_some());
         assert!(protected_window(&w("Agents", "os.kalango.Shell")).is_some());
         assert!(protected_window(&w("Calculator", "os.kalango.Calculadora")).is_none());
+        assert!(protected_window(&w("Kalango Mind", "os.kalango.Mind")).is_some());
+        assert!(protected_window(&w("Mind", "os.kalango.Mind")).is_some(), "by its app id, whatever its title");
+        assert!(protected_window(&w("Kalango Mind", "kalango-mind-dev")).is_some(), "by its title, whatever its app id");
+    }
+
+    /// Kalango Mind's window, even the one she allowed the session (`Scope::Window`): no key typed into it
+    /// (`tela.digitar`, `tela.teclas`) and no click on it (`tela.clicar`), so an agent never presses its Confirm.
+    #[test]
+    fn the_mind_window_is_never_typed_into_nor_clicked() {
+        let s = parse_screen(&json!({
+            "saidas": {"winit": {"name": "winit", "logical": {"x": 0, "y": 0, "width": 1280, "height": 800, "scale": 1.0}}},
+            "espacos": [{"id": 1, "output": "winit", "is_active": true}],
+            "janelas": [{"id": 20, "title": "Kalango Mind", "app_id": "os.kalango.Mind", "pid": 60, "workspace_id": 1, "is_focused": true, "is_floating": false,
+                "layout": {"tile_pos_in_workspace_view": [100.0, 50.0], "window_offset_in_tile": [0.0, 0.0], "window_size": [800, 600]}}],
+            "camadas": [],
+        }));
+        let allowed = Scope::Window { id: 20, title: "Kalango Mind".into(), app_id: "os.kalango.Mind".into() };
+        let why = Some(tr("Kalango Mind (what the agents know and may read) is never an agent's to change").into());
+        assert_eq!(refusal(&s, &Facts::default(), Some(&allowed), &Target::Keys), why, "typing into it");
+        assert_eq!(refusal(&s, &Facts::default(), Some(&allowed), &Target::Point { output: "winit".into(), x: 500.0, y: 400.0 }), why, "clicking on it");
+        assert_eq!(refusal(&s, &Facts::default(), Some(&Scope::Screen { output: "winit".into() }), &Target::Point { output: "winit".into(), x: 500.0, y: 400.0 }), why);
+        // (control: outside it, on the same screen, the click goes on)
+        assert_eq!(refusal(&s, &Facts::default(), Some(&Scope::Screen { output: "winit".into() }), &Target::Point { output: "winit".into(), x: 1000.0, y: 700.0 }), None);
+    }
+
+    /// Kalango Mind, by its app id (its dialogs too) or by a title that says it: no picture of any region that holds
+    /// any of it (`tela.ver`, and the look after each action), it is never listed, and no action reaches it: keys
+    /// (`tela.digitar`, `tela.teclas`) or a point anywhere on it (`tela.clicar`, `tela.mover`, `tela.rolar`, either end of
+    /// `tela.arrastar`, and `tela.controlar`, which asks with its window's middle), in any scope.
+    #[test]
+    fn kalango_mind_is_never_seen_listed_nor_acted_on() {
+        let win = |id: u64, title: &str, app: &str, x: f64, focused: bool| {
+            json!({"id": id, "title": title, "app_id": app, "pid": 60, "workspace_id": 1, "is_focused": focused, "is_floating": false,
+                "layout": {"tile_pos_in_workspace_view": [x, 50.0], "window_offset_in_tile": [0.0, 0.0], "window_size": [400, 600]}})
+        };
+        for (title, app) in [
+            ("Kalango Mind", "os.kalango.Mind"),
+            ("Revisão", "os.kalango.Mind"),
+            ("Kalango Mind — Revisão", "kalango-mind-dev"),
+            // (the system's chooser, opened for the Mind's export: the shell's marks, each on its own)
+            ("Save the JSON export", "os.kalango.Seletor.Mind"),
+            ("Save the JSON export — Kalango Mind", "os.kalango.Seletor"),
+            ("Choose another folder… — Kalango Mind", "os.kalango.Seletor"),
+        ] {
+            for focused in [true, false] {
+                let s = parse_screen(&json!({
+                    "saidas": {"winit": {"name": "winit", "logical": {"x": 0, "y": 0, "width": 1280, "height": 800, "scale": 1.0}}},
+                    "espacos": [{"id": 1, "output": "winit", "is_active": true}],
+                    "janelas": [win(20, title, app, 100.0, focused), win(21, "Notes", "os.kalango.Editor", 700.0, !focused)],
+                    "camadas": [],
+                }));
+                let mind = s.window(20).unwrap().clone();
+                assert!(mind_window(&mind), "{title} {app}");
+                assert!(protected_window(&mind).is_some(), "{title} {app}");
+                assert_eq!(listed_windows(&s).map(|w| w.id).collect::<Vec<_>>(), [21], "{title}");
+                let r = mind.rect;
+                for region in [
+                    Rect { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 },
+                    r,
+                    Rect { x: r.x + r.w - 1.0, y: r.y + r.h - 1.0, w: 50.0, h: 50.0 },
+                    Rect { x: 0.0, y: 0.0, w: r.x + 1.0, h: r.y + 1.0 },
+                ] {
+                    assert!(look_refusal(&s, "winit", region).is_some(), "{title}: {region:?}");
+                }
+                let other = s.window(21).unwrap().rect;
+                assert_eq!(look_refusal(&s, "winit", other), None, "control: the other window");
+                let scopes = [
+                    Some(Scope::Window { id: 20, title: title.into(), app_id: app.into() }),
+                    Some(Scope::Screen { output: "winit".into() }),
+                    None,
+                ];
+                let points = [(r.x, r.y), (r.x + r.w - 1.0, r.y + r.h - 1.0), (r.x + r.w / 2.0, r.y + r.h / 2.0), (r.x + 1.0, r.y + r.h - 1.0)];
+                for scope in &scopes {
+                    for (x, y) in points {
+                        let t = Target::Point { output: "winit".into(), x, y };
+                        assert!(refusal(&s, &Facts::default(), scope.as_ref(), &t).is_some(), "{title} {scope:?} {x},{y}");
+                    }
+                    if focused {
+                        assert!(refusal(&s, &Facts::default(), scope.as_ref(), &Target::Keys).is_some(), "{title} {scope:?} keys");
+                    }
+                }
+                let t = Target::Point { output: "winit".into(), x: other.x + 10.0, y: other.y + 10.0 };
+                assert_eq!(refusal(&s, &Facts::default(), Some(&Scope::Screen { output: "winit".into() }), &t), None, "control");
+            }
+        }
     }
 
     #[test]

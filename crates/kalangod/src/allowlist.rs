@@ -519,7 +519,22 @@ pub fn candidates(st: &crate::server::State, peer: &Peer) -> Vec<PathBuf> {
 /// summary and the first entries). An agent's request: "only this task" (for the asking process) or "always" (a
 /// project folder). The person's own request (Permissões › Adicionar): a project folder once approved there, so an
 /// agent can't add one by calling the same method. Returns the folder and whether it became a project folder.
-pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &str, raw: &str, from_person: bool) -> Result<(PathBuf, bool), String> {
+/// What the approval screen says for a folder an agent asks for: the folder, and that the conversation read content
+/// from outside when it did (the folder may have come from it).
+pub fn folder_reason(shown: &str, from_outside: bool) -> String {
+    // (the folder is the model's: written safe, on one line)
+    let reason = trf("let commands write in {path}", &[("path", kalango_i18n::safe_text(shown))]);
+    if from_outside {
+        format!("{reason} — {}", tr("this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing"))
+    } else {
+        reason
+    }
+}
+
+/// `from_outside`: the agent's conversation read content from outside (its engine says it): the screen says the folder
+/// may have come from it, and offers no "always" (a grant for good would outlive the conversation).
+#[allow(clippy::too_many_arguments)]
+pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &str, raw: &str, from_person: bool, from_outside: bool) -> Result<(PathBuf, bool), String> {
     let startup = crate::startup::paths(&st.cfg, peer);
     let (real, id) = check_project(raw, &peer.home, &protected(&st.cfg, &peer.home), &startup)?;
     // (inside a work folder or a folder already allowed: nothing to add)
@@ -531,12 +546,13 @@ pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &s
     }
     let mut card = summary(&real, &home);
     card["pessoa"] = json!(from_person);
+    card["de_fora"] = json!(from_outside);
     let shown = crate::startup::tilde(&real, &home);
     let p = crate::approval::Pending {
         id: 0, tool: tool.into(), level: "pasta".into(), args: json!({"pasta": raw}), caller: caller.into(), uid: peer.uid, pid: peer.pid,
-        reason: trf("let commands write in {path}", &[("path", shown.clone())]),
+        reason: folder_reason(&shown, from_outside),
         descricao: tr("Lets commands create, change and delete files in a folder").into(), efeito: "escreve".into(), reversivel: true,
-        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, no_always: from_person, cartao: Some(card),
+        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: from_outside, no_always: from_person || from_outside, cartao: Some(card),
     };
     match st.approvals.request_with_always(p, std::time::Duration::from_secs(st.cfg.approval_timeout_s)) {
         (crate::approval::Outcome::Approved, always) => {
@@ -551,6 +567,7 @@ pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &s
         }
         (crate::approval::Outcome::Denied, _) => Err(trf("the person did not let commands write in {path}", &[("path", shown)])),
         (crate::approval::Outcome::Timeout, _) => Err(tr("no approval within the time limit").into()),
+        (crate::approval::Outcome::TooLarge, _) => Err(crate::approval::too_large_text()),
     }
 }
 
@@ -945,6 +962,18 @@ fn loader_vars_in(env: &[u8], allowed_env: &[String], strict: bool) -> Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder an agent asks for from a conversation that read content from outside: the screen says it may have
+    /// come from that content (and `ask_folder` offers no "always" then).
+    #[test]
+    fn a_folder_asked_after_a_read_says_so() {
+        let clean = folder_reason("~/Projetos/site", false);
+        assert!(clean.contains("~/Projetos/site") && !clean.contains("from outside"), "{clean}");
+        let read = folder_reason("~/.config/autostart", true);
+        assert!(read.contains("~/.config/autostart") && read.contains("read content from outside"), "{read}");
+        let odd = folder_reason("~/a\u{202e}b\nok\u{2009}", false);
+        assert!(!odd.chars().any(kalango_i18n::is_hidden) && odd.contains("\\u{202e}") && odd.contains("\\u{a}") && odd.contains("\\u{2009}"), "{odd:?}");
+    }
 
     #[test]
     fn user_dirs_are_read_and_bad_entries_left_out() {

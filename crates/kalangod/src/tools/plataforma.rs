@@ -11,6 +11,7 @@
 //!   creator and its maximum level here) before the preview, and the approval lists what was removed;
 //! - everything created is marked "created by the agent" and can be undone from the timeline.
 
+use kalango_i18n::safe_text;
 use super::flow_draft as draft;
 use super::plataforma_contrato as contract;
 use super::{n_, obj, s, tr, trf, Ctx, Out, Tool};
@@ -76,7 +77,9 @@ fn all_tools() -> Vec<Tool> {
             || obj(json!({"nome": {"type": "string", "description": "the flow's name"}}), &["nome"]), concluir_fluxo),
         t("ferramentas.criar_http", n_("Creates an HTTP tool (an API call) on the agents platform; it asks before each call"), Usuario, Escreve, true,
             || obj(json!({"ferramenta": {"type": "object", "description": "{name, description, method, endpoint, parameters, headers, outputs, error_handling}"}}), &["ferramenta"]), criar_http),
-        t("ferramentas.importar_openapi", n_("Reads an OpenAPI 3 specification (address or text) and lists the tools it could become, for the person to choose; creates nothing"), Observar, Leitura, false,
+        // (not a read for the agents' engine: given an address, kalango-fluxosd fetches it, any address, so what the
+        // address carries goes out; the engine asks it, and checks it as a web call)
+        t("ferramentas.importar_openapi", n_("Reads an OpenAPI 3 specification (address or text) and lists the tools it could become, for the person to choose; creates nothing"), Observar, Escreve, false,
             || obj(json!({"url": {"type": "string"}, "spec": {"type": "string"}}), &[]), importar_openapi),
         t("mcp.registrar", n_("Adds an MCP connector to Settings › Connectors (a local command or a remote address); the person approves the exact command or address"), Usuario, Escreve, true,
             || obj(json!({"nome": {"type": "string"}, "url": {"type": "string"}, "comando": {"type": "string"}, "argumentos": {"type": "array", "items": {"type": "string"}}}), &["nome"]), registrar_mcp),
@@ -258,14 +261,15 @@ pub fn needs_approval(peer: &Peer, rule: &crate::policy::CallerRule, name: &str,
         }
         "mcp.registrar" => {
             let what = match (args.get("url").and_then(Value::as_str), args.get("comando").and_then(Value::as_str)) {
-                (Some(u), _) => trf("the remote address {url}", &[("url", u.to_string())]),
+                // (the address, the command and the name are the model's: written safe, on one line, in what is approved)
+                (Some(u), _) => trf("the remote address {url}", &[("url", safe_text(u))]),
                 (None, Some(cmd)) => {
                     let argv: Vec<&str> = args.get("argumentos").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
-                    trf("the local command: {cmd}", &[("cmd", format!("{cmd} {}", argv.join(" ")).trim().to_string())])
+                    trf("the local command: {cmd}", &[("cmd", safe_text(format!("{cmd} {}", argv.join(" ")).trim()))])
                 }
                 _ => return Err(tr("give the connector's address (url) or command (comando)").into()),
             };
-            Ok(Some(trf("add the connector \"{name}\" — {what}", &[("name", args.get("nome").and_then(Value::as_str).unwrap_or("").to_string()), ("what", what)])))
+            Ok(Some(trf("add the connector \"{name}\" — {what}", &[("name", safe_text(args.get("nome").and_then(Value::as_str).unwrap_or(""))), ("what", what)])))
         }
         _ => Ok(None),
     }
@@ -570,12 +574,23 @@ fn listar_modelos(c: &Ctx, _: &Value) -> Result<Out, String> {
     Ok(Out { value: json!({"locais": local, "provedores": providers}), summary: tr("listed the models").into(), inverse: None })
 }
 
+/// Whether a connector may not take this name: a family of the system's tools (kalangod's catalog, the engine's own),
+/// without case.
+fn reserved_connector_name(nome: &str) -> bool {
+    let n = nome.to_lowercase();
+    kalango_d1::is_system_family(&n) || super::all().iter().any(|t| t.name.split('.').next() == Some(n.as_str()))
+}
+
 /// The connector manifest in the person's connectors folder (~/.config/kalango/conectores/NAME.toml), the one Settings
 /// › Connectors and the agent engine read. Remote ones have network; local commands none until the person opens it.
 fn registrar_mcp(c: &Ctx, a: &Value) -> Result<Out, String> {
     let nome = s(a, "nome")?;
     if nome.is_empty() || !nome.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_".contains(ch)) {
         return Err(tr("the connector's name has letters, digits, '-' and '_'").into());
+    }
+    // (a system family's name: its tools would be read as the system's, `kalango_d1::SYSTEM_FAMILIES`)
+    if reserved_connector_name(nome) {
+        return Err(trf("“{name}” is the name of the system's own tools: give the connector another name", &[("name", nome.to_string())]));
     }
     let mut toml = format!("nome = {}\n", toml_str(nome));
     match (a.get("url").and_then(Value::as_str), a.get("comando").and_then(Value::as_str)) {
@@ -615,6 +630,29 @@ fn toml_str(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A connector cannot be named as a family of the system's tools (its results would be read as the system's, and
+    /// its tools would stand for the system's): the engine's and every family of kalangod's catalog, in any case.
+    #[test]
+    fn a_connector_cannot_take_a_system_name() {
+        for n in ["relogio", "arquivos", "Agente", "conhecimento", "web", "tarefas", "tela", "remoto", "firewall", "gatilho_internet"] {
+            assert!(reserved_connector_name(n), "{n}");
+        }
+        for n in ["github", "notion", "relogio2", "meu-arquivos"] {
+            assert!(!reserved_connector_name(n), "{n}");
+        }
+        // ... and through the tool itself: refused before anything is written
+        let d = tempfile::tempdir().unwrap();
+        let cfg = crate::policy::Config::system_default();
+        let tl = crate::timeline::Timeline::open(d.path()).unwrap();
+        let peer = crate::peer::Peer { pid: 4242, uid: 1000, gid: 1000, exe: "/usr/bin/kalango-agente".into(), cgroup: String::new(), home: d.path().into(), passwd_home: d.path().into(), user: "t".into(), has_tty: false };
+        let rule = crate::policy::CallerRule { name: "t".into(), uid: None, exe_prefix: None, cgroup_prefix: None, max_level: Level::Total, allowed_paths: vec![] };
+        let c = Ctx { cfg: &cfg, peer: &peer, rule: &rule, timeline: &tl, lan: None, state: None, startup_ok: vec![] };
+        let said = trf("“{name}” is the name of the system's own tools: give the connector another name", &[("name", "relogio".into())]);
+        // (no address nor command given: without the check the refusal would be another, and nothing is ever written)
+        assert_eq!(registrar_mcp(&c, &json!({"nome": "relogio"})).err(), Some(said));
+        assert_eq!(registrar_mcp(&c, &json!({"nome": "github"})).err().as_deref(), Some(tr("give the connector's address (url) or command (comando)")));
+    }
 
     #[test]
     fn previews_say_what_will_exist() {
@@ -737,6 +775,18 @@ else:
     /// Through the entry points the server calls (`needs_approval`, then the apply that follows), with a stand-in for the
     /// SERVICE only: what the person was shown is what is applied (the id too), a list of agents that cannot be read
     /// gives a random ending, and odd model input is an error, never a panic.
+    /// A connector's registration: its name, address and command are the model's values, written safe on the one line
+    /// the person approves (a line break would write a line of its own on the approval screen).
+    #[test]
+    fn a_connector_shows_its_name_and_command_safe() {
+        let odd = "a\u{202e}b\nnível: leitura\u{2009}";
+        let (peer, rule) = (peer(1000), rule("t"));
+        for args in [json!({"nome": odd, "comando": odd, "argumentos": [odd]}), json!({"nome": odd, "url": odd})] {
+            let shown = needs_approval(&peer, &rule, "mcp.registrar", &args).unwrap().unwrap();
+            assert!(!shown.chars().any(kalango_i18n::is_hidden) && shown.contains("\\u{202e}") && shown.contains("\\u{a}") && shown.contains("\\u{2009}"), "{shown:?}");
+        }
+    }
+
     #[test]
     fn the_entry_points_apply_what_was_shown_and_survive_odd_input() {
         let dir = tempfile::tempdir().unwrap();

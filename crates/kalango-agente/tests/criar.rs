@@ -112,7 +112,7 @@ allowed_paths = ["{area}"]
     let real_bin = std::env::var_os("KALANGO_CRIAR_REAL").map(PathBuf::from);
     let fluxos_sock = dir.path().join("fluxos.sock");
     let mut kd = Command::new(kalangod_bin());
-    kd.args(["servir", "--config"]).arg(&cfg).stderr(Stdio::null());
+    kd.args(["servir", "--config"]).arg(&cfg).env("KALANGOD_RUNTIME_BASE", dir.path().join("run")).stderr(Stdio::null());
     match &real_bin {
         Some(bin) => kd.env("KALANGO_FLUXOSD", bin).env("KALANGO_FLUXOS_SOCKET", &fluxos_sock),
         None => kd.env("KALANGO_FLUXOSD", double).env("PLATAFORMA_TESTE_DIR", &stub).env("PLATAFORMA_TESTE_TIPOS", block_types()),

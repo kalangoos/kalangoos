@@ -694,6 +694,28 @@ pub fn may_try_auto(setting: &Setting, denials_in_a_row: u32, tainted: bool, aut
     setting.enabled && !asks_again(denials_in_a_row) && !tainted && auto_in_this_request < MAX_AUTO_PER_REQUEST
 }
 
+/// The tool families of the system itself: kalangod's (every family of its catalog: a test there keeps this list whole)
+/// and the agent engine's own. A connector may not be named as one (kalangod's `mcp.registrar` refuses it, the engine
+/// starts none, offers none and never sends a call to one): the exceptions by name below (`taints_conversation`,
+/// `is_own_file_change`) are for the system's tools, and a connector called `relogio` or `arquivos` would get them, or
+/// take the place of the system's tool.
+pub const SYSTEM_FAMILIES: &[&str] = &[
+    "agente", "agentes", "arquivos", "atualizacoes", "calculadora", "conector", "conhecimento", "conversa", "craft", "discos", "energia",
+    "exemplo", "ferramentas", "firewall", "fluxos", "gatilho_internet", "gpu", "grafico", "idioma", "importar", "internet", "kalango",
+    "kernel", "linha_do_tempo", "mcp", "modelos", "pacotes", "pessoa", "plataforma", "pontos", "processos", "rede", "registros", "relogio",
+    "remoto", "servicos", "sessao", "sistema", "sysctl", "tarefas", "tela", "tunel", "usuarios", "vm", "web",
+];
+
+/// In the `_meta` of a `tools/call` to kalangod: the agent's conversation read from outside (a page, a file, a note).
+/// Its engine says it; saying it only makes kalangod's approval screens stricter.
+pub const FROM_OUTSIDE_META: &str = "os.kalango/de_fora";
+
+/// Whether a name (a connector's, or a tool's family) is one of the system's, without case.
+pub fn is_system_family(name: &str) -> bool {
+    let n = name.to_lowercase();
+    SYSTEM_FAMILIES.contains(&n.as_str())
+}
+
 /// Whether a tool's result, once it is in the conversation, makes every later action of it "tainted" for "Aprovar
 /// sozinho": what a page, a file, a connector, another program or the screen said could be driving the agent, in
 /// this request or in any later one of the same conversation (the model can restate it in a form no text check

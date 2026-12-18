@@ -68,8 +68,10 @@ pub fn tools() -> Vec<Tool> {
                 "programa": {"type": "string"}, "argumentos": {"type": "array", "items": {"type": "string"}}, "pasta": {"type": "string"},
                 "memoria_mb": {"type": "integer", "minimum": 16}, "cpu_pct": {"type": "integer", "minimum": 1}, "processos": {"type": "integer", "minimum": 1}, "tempo_s": {"type": "integer", "minimum": 1}
             }), &["programa"]), task_run),
-        t("tarefas.pedir_pasta", n_("Asks the person to let your commands write in a folder (a project); outside the work folders and the approved ones, commands only read"), Usuario, Leitura, false,
-            || obj(json!({"pasta": {"type": "string", "description": "the folder, e.g. ~/Projetos/site"}}), &["pasta"]), folder_request),
+        // (it grants writing: not a read. `de_fora` is the engine's, never the model's: the conversation read from
+        // outside, so the approval screen says it and offers no "always")
+        t("tarefas.pedir_pasta", n_("Asks the person to let your commands write in a folder (a project); outside the work folders and the approved ones, commands only read"), Usuario, Escreve, false,
+            || obj(json!({"pasta": {"type": "string", "description": "the folder, e.g. ~/Projetos/site"}, "de_fora": {"type": "boolean"}}), &["pasta"]), folder_request),
         // ---------------------------------------------------------------- pontos de restauração
         t("pontos.listar", n_("System restore points"), Observar, Leitura, false, none, points_list),
         t("pontos.criar", n_("Creates a restore point now"), Sistema, Escreve, false, || obj(json!({"descricao": {"type": "string"}}), &[]), points_create),
@@ -695,6 +697,12 @@ fn pkg_versions(c: &Ctx, a: &Value) -> Result<Out, String> {
 const SISTEMA_LEITURA: &[&str] = &["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc", "/sys", "/dev", "/run", "/var/lib", "/var/cache", "/snap", "/nix"];
 pub const SISTEMA_ESCRITA: &[&str] = &["/tmp", "/var/tmp", "/dev/null", "/dev/zero", "/dev/full", "/dev/tty", "/dev/pts", "/dev/shm"];
 
+/// What the approval screen says of a command that installs for the person: what it is, and the folders it writes in,
+/// written safe (a folder can come from the command's arguments).
+fn install_reason(what: &str, writes: &[String]) -> String {
+    trf("{what}: writes in {folders}", &[("what", what.to_string()), ("folders", writes.iter().map(|w| kalango_i18n::safe_text(w)).collect::<Vec<_>>().join(", "))])
+}
+
 /// The system folders a command or a connector reads, as listed (for what the person is shown). The grants themselves
 /// only come from `agent_landlock`.
 #[cfg(test)]
@@ -745,7 +753,8 @@ fn system_read(protected: &[std::path::PathBuf]) -> (Vec<std::path::PathBuf>, Ve
 fn folder_request(c: &Ctx, a: &Value) -> Result<Out, String> {
     let st = c.state.ok_or(tr("not available here"))?;
     let raw = s(a, "pasta")?;
-    let (p, always) = crate::allowlist::ask_folder(st, c.peer, &format!("{} ({})", c.rule.name, c.peer.exe), "tarefas.pedir_pasta", raw, false)?;
+    let from_outside = a.get("de_fora").and_then(Value::as_bool).unwrap_or(false);
+    let (p, always) = crate::allowlist::ask_folder(st, c.peer, &format!("{} ({})", c.rule.name, c.peer.exe), "tarefas.pedir_pasta", raw, false, from_outside)?;
     let shown = crate::startup::tilde(&p, &c.peer.home);
     Ok(Out::read(json!({"pasta": shown, "sempre": always}), if always { trf("commands write in {path} from now on", &[("path", shown)]) } else { trf("commands write in {path} during this task", &[("path", shown)]) }))
 }
@@ -798,15 +807,16 @@ fn task_run(c: &Ctx, a: &Value) -> Result<Out, String> {
         let writes: Vec<String> = i.writes.iter().map(|w| crate::startup::tilde(w, &rh)).collect();
         let p = crate::approval::Pending {
             id: 0, tool: "tarefas.executar".into(), level: "instalar".into(), args: a.clone(), caller: format!("{} ({})", c.rule.name, c.peer.exe), uid: c.peer.uid, pid: c.peer.pid,
-            reason: trf("{what}: writes in {folders}", &[("what", i.what.to_string()), ("folders", writes.join(", "))]),
+            reason: install_reason(i.what, &writes),
             descricao: tr("Runs a command that installs for your user, outside the work folders").into(), efeito: "escreve".into(), reversivel: false,
-            criado: 0, prazo_s: 0, exe: c.peer.exe.clone(), decision: None, startup: None, no_always: true,
+            criado: 0, prazo_s: 0, exe: c.peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: true,
             cartao: Some(json!({"comando": std::iter::once(prog.to_string()).chain(args.iter().cloned()).collect::<Vec<_>>().join(" "), "escreve": writes, "no_path": on_path, "o_que": i.what})),
         };
         match st.approvals.request(p, std::time::Duration::from_secs(c.cfg.approval_timeout_s)) {
             crate::approval::Outcome::Approved => {}
             crate::approval::Outcome::Denied => return Err(trf("the person did not let {what} write outside the work folders (inside a project folder no approval is needed: python -m venv .venv, npm install without -g, cargo build — with the agents' own caches)", &[("what", i.what.to_string())])),
             crate::approval::Outcome::Timeout => return Err(tr("no approval within the time limit").into()),
+            crate::approval::Outcome::TooLarge => return Err(crate::approval::too_large_text()),
         }
         read_only.retain(|s| !i.writes.iter().any(|w| program_folder(s, w)));
         read_only.extend(i.keep);
@@ -935,4 +945,16 @@ fn points_restore(c: &Ctx, a: &Value) -> Result<Out, String> {
     v["ponto_anterior"] = json!(antes.id);
     Ok(Out { value: v, summary: trf("went back to point {id} (the previous state is in point {previous})", &[("id", id.to_string()), ("previous", antes.id.clone())]),
         inverse: Some(json!({"ferramenta": "pontos.restaurar", "argumentos": {"id": antes.id}})) })
+}
+
+#[cfg(test)]
+mod install_reason_tests {
+    use super::*;
+
+    /// The folders an install writes in are written safe on the approval screen.
+    #[test]
+    fn an_install_shows_its_folders_safe() {
+        let r = install_reason("npm", &["~/a\u{202e}b\nok\u{2009}".into(), "~/.local".into()]);
+        assert!(!r.chars().any(kalango_i18n::is_hidden) && r.contains("\\u{202e}") && r.contains("\\u{a}") && r.contains("\\u{2009}") && r.contains("~/.local"), "{r:?}");
+    }
 }

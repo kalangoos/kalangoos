@@ -89,7 +89,8 @@ impl Category {
 }
 
 pub fn category(t: &Tool) -> Category {
-    if t.name.starts_with("web.") {
+    // (the OpenAPI import fetches the address it is given: turning the network off turns it off too)
+    if t.name.starts_with("web.") || t.name == crate::motor::OPENAPI {
         Category::Network
     } else if matches!(t.name.as_str(), "sistema.executar" | "tarefas.executar") {
         Category::Terminal
@@ -301,7 +302,25 @@ fn normalize(p: &std::path::Path) -> PathBuf {
     out
 }
 
+// The tests' settings, for this thread only (`for_tests`): a test of the engine's steps never reads nor writes the
+// person's real file, and its settings are not another test's.
+#[cfg(test)]
+thread_local! {
+    static FOR_TESTS: std::cell::RefCell<Option<Settings>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sets this thread's settings for a test (`load`, `get`, `set`, `load_for_update` and `save` use them, never the file
+/// nor its lock); None goes back to the file.
+#[cfg(test)]
+pub fn for_tests(s: Option<Settings>) {
+    FOR_TESTS.with(|t| *t.borrow_mut() = s);
+}
+
 pub fn load() -> Settings {
+    #[cfg(test)]
+    if let Some(s) = FOR_TESTS.with(|t| t.borrow().clone()) {
+        return s;
+    }
     Settings::parse(&std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({})))
 }
 
@@ -343,6 +362,10 @@ fn write_atomic(p: &std::path::Path, s: &Settings) -> Result<(), String> {
 
 /// The settings for a change: takes the lock, held until `save` (or `release`, when nothing is to be saved).
 pub fn load_for_update() -> Settings {
+    #[cfg(test)]
+    if let Some(s) = FOR_TESTS.with(|t| t.borrow().clone()) {
+        return s;
+    }
     HELD.with(|h| {
         if h.borrow().is_none() {
             *h.borrow_mut() = lock_at(&path());
@@ -357,6 +380,10 @@ pub fn release() {
 }
 
 pub fn save(s: &Settings) -> Result<(), String> {
+    #[cfg(test)]
+    if FOR_TESTS.with(|t| t.borrow_mut().as_mut().map(|t| *t = s.clone()).is_some()) {
+        return Ok(());
+    }
     let p = path();
     // (a save with no earlier `load_for_update` still takes the lock for the write)
     HELD.with(|h| {
@@ -386,6 +413,10 @@ pub fn get(tool: &Tool) -> Perm {
 
 /// Changes a tool's permission (from the conversation's "Always" or the settings).
 pub fn set(tool: &str, perm: Perm) -> Result<(), String> {
+    #[cfg(test)]
+    if FOR_TESTS.with(|t| t.borrow_mut().as_mut().map(|s| s.tools.insert(tool.to_string(), perm)).is_some()) {
+        return Ok(());
+    }
     let mut s = load_for_update();
     s.tools.insert(tool.to_string(), perm);
     save(&s)

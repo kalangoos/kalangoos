@@ -31,7 +31,25 @@ pub fn socket_path() -> PathBuf {
     std::env::var_os("KALANGOD_SOCKET").map(PathBuf::from).unwrap_or_else(|| "/run/kalango/mcp.sock".into())
 }
 
+/// The parameters of a `tools/call`: the mark that the conversation read from outside goes in `_meta`, out of the
+/// arguments (which the tool's schema checks and the model writes).
+fn call_params(name: &str, args: &Value, read_outside: bool) -> Value {
+    let mut p = json!({"name": name, "arguments": args});
+    if read_outside {
+        p["_meta"] = json!({kalango_d1::FROM_OUTSIDE_META: true});
+    }
+    p
+}
+
 impl Client {
+    /// A client that reaches no kalangod (one end of a socket pair: every call fails), for the engine's tests.
+    #[cfg(test)]
+    pub fn detached() -> Client {
+        let (a, _b) = UnixStream::pair().expect("socket pair");
+        let writer = a.try_clone().expect("socket clone");
+        Client { reader: BufReader::new(a), writer, next_id: 1, instructions: String::new() }
+    }
+
     pub fn connect() -> Result<Client, String> {
         let path = socket_path();
         let s = UnixStream::connect(&path)
@@ -118,15 +136,44 @@ impl Client {
     /// text goes back to the model either way). The summary is kalangod's one-line description of what happened,
     /// in the system language.
     pub fn call(&mut self, name: &str, args: &Value) -> Result<(String, String), String> {
-        let r = self.request("tools/call", json!({"name": name, "arguments": args}))?;
+        self.call_or_refusal(name, args)?
+    }
+
+    /// `call` for a conversation that read from outside (`read_outside`): kalangod is told beside the arguments
+    /// (`_meta`), never in them, and its own approval screens say it and offer no "Sempre" (`approval::FromOutside`).
+    pub fn call_marked(&mut self, name: &str, args: &Value, read_outside: bool) -> Result<(String, String), String> {
+        self.request_call(call_params(name, args, read_outside))?
+    }
+
+    /// `call`, telling kalangod out of reach (`Err`: no answer, a broken connection) from the tool's own refusal
+    /// (`Ok(Err)`).
+    pub fn call_or_refusal(&mut self, name: &str, args: &Value) -> Result<Result<(String, String), String>, String> {
+        self.request_call(call_params(name, args, false))
+    }
+
+    fn request_call(&mut self, params: Value) -> Result<Result<(String, String), String>, String> {
+        let r = self.request("tools/call", params)?;
         let text = match r.get("structuredContent") {
             Some(v) if !v.is_null() => v.to_string(),
             _ => r["content"].as_array().map(|a| a.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
         };
         if r["isError"].as_bool().unwrap_or(false) {
-            Err(text)
+            Ok(Err(text))
         } else {
-            Ok((text, r["_meta"]["os.kalango/resumo"].as_str().unwrap_or("").to_string()))
+            Ok(Ok((text, r["_meta"]["os.kalango/resumo"].as_str().unwrap_or("").to_string())))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The mark goes beside the arguments, never in them, and only when the conversation read from outside.
+    #[test]
+    fn the_read_mark_goes_out_of_the_arguments() {
+        let args = json!({"acao": "desligar"});
+        assert_eq!(call_params("firewall.mudar", &args, true), json!({"name": "firewall.mudar", "arguments": args, "_meta": {"os.kalango/de_fora": true}}));
+        assert_eq!(call_params("firewall.mudar", &args, false), json!({"name": "firewall.mudar", "arguments": args}));
     }
 }

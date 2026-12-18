@@ -98,6 +98,8 @@ fn main() {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let res: Result<(), String> = match a.as_slice() {
         ["__auxiliar"] => sandbox::helper_main(),
+        // Kalango Mind as the caller (`tools::conhecimento`): one request to the service, with the caller's uid and gid
+        ["__mind", sock, ms] => tools::conhecimento::helper_main(sock, ms),
         ["__tarefa", plano] => limits::task_main(plano),
         ["servir", rest @ ..] => {
             let mut cfg = policy::Config::system_default();
@@ -133,7 +135,7 @@ fn main() {
                 println!("{}", tr("no approvals pending"));
             }
             for p in list {
-                println!("{}", trf("#{id}  {caller}  asks for {tool} (level {level})  {args}", &[("id", p["id"].to_string()), ("caller", p["caller"].as_str().unwrap_or("").to_string()), ("tool", p["tool"].as_str().unwrap_or("").to_string()), ("level", p["level"].as_str().unwrap_or("").to_string()), ("args", p["args"].to_string())]));
+                println!("{}", pending_line(&p));
             }
         }),
         ["aprovar", id] | ["negar", id] | ["aprovar", id, "--sempre"] => {
@@ -184,5 +186,31 @@ fn main() {
     if let Err(e) = res {
         eprintln!("kalangod: {e}");
         std::process::exit(1);
+    }
+}
+
+/// A request waiting for the person, as the terminal lists it: written safe (`kalango_i18n::safe_text`), and whether the
+/// agent's conversation read from outside.
+fn pending_line(p: &serde_json::Value) -> String {
+    let t = |k: &str| kalango_i18n::safe_text(p[k].as_str().unwrap_or(""));
+    let line = trf("#{id}  {caller}  asks for {tool} (level {level})  {args}", &[("id", p["id"].to_string()), ("caller", t("caller")), ("tool", t("tool")), ("level", t("level")), ("args", kalango_i18n::safe_text(&p["args"].to_string()))]);
+    if p["de_fora"] == true {
+        format!("{line} — {}", tr("this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing"))
+    } else {
+        line
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    /// What `kalangod pendentes` prints cannot steer the terminal, and says when the conversation read from outside.
+    #[test]
+    fn a_pending_request_is_listed_safe_and_says_it_read() {
+        let bad = "x\u{1b}[2K\r\u{202e}\u{e0041}";
+        let mut p = serde_json::json!({"id": 3, "caller": bad, "tool": "firewall.mudar", "level": "sistema", "args": {"nome": bad}, "de_fora": true});
+        let l = super::pending_line(&p);
+        assert!(!l.chars().any(kalango_i18n::is_hidden) && l.contains("read content from outside"), "{l:?}");
+        p["de_fora"] = serde_json::json!(false);
+        assert!(!super::pending_line(&p).contains("read content from outside"));
     }
 }

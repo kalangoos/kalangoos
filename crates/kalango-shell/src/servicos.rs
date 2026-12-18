@@ -129,8 +129,21 @@ pub(crate) fn kalangod_rpc_wait(metodo: &str, params: Value, prazo: Duration) ->
     kalangod_rpc_ate(metodo, params, prazo)
 }
 
+/// As `kalangod_rpc_wait`, telling kalangod out of reach (`None`: no socket, or none listening) from an answer or a
+/// failure once it was reached.
+// (the tests answer for kalangod: `typed_input::KALANGOD_SAYS`)
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn kalangod_rpc_reached(metodo: &str, params: Value, prazo: Duration) -> Option<Result<Value, String>> {
+    let s = UnixStream::connect(kalangod_socket()).ok()?;
+    Some(kalangod_rpc_on(s, metodo, params, prazo))
+}
+
 fn kalangod_rpc_ate(metodo: &str, params: Value, prazo: Duration) -> Result<Value, String> {
     let s = UnixStream::connect(kalangod_socket()).map_err(|e| format!("kalangod: {e}"))?;
+    kalangod_rpc_on(s, metodo, params, prazo)
+}
+
+fn kalangod_rpc_on(s: UnixStream, metodo: &str, params: Value, prazo: Duration) -> Result<Value, String> {
     s.set_read_timeout(Some(prazo)).ok();
     let mut w = s.try_clone().map_err(|e| e.to_string())?;
     writeln!(w, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": metodo, "params": params})).map_err(|e| e.to_string())?;
