@@ -516,9 +516,13 @@ que muda algo roda sem a pessoa.
     rola apareceu, e um aviso diz que há mais abaixo. Um pedido novo começa no topo. Um pedido de mais de 64 KiB
     (`approval::MAX_REVIEW_BYTES`) é recusado antes de perguntar, e o agente ouve que deve dividi-lo.
 
-    Três telas mostram um resumo, não o pedido inteiro:
+    Estas telas mostram um resumo, não o pedido inteiro:
     - o cartão dos apps criativos e o do gatilho de internet, na tela do `kalangod`. O `kalangod` monta os campos e corta
       os valores longos (com "…" ou "(+N more)"), e os argumentos da chamada não aparecem;
+    - o cartão da plataforma de agentes (`agentes.criar`, `agentes.editar`, `fluxos.criar`, `fluxos.editar`,
+      `fluxos.concluir`, `ferramentas.criar_http`), na tela do `kalangod`: mostra a prévia que o `kalangod` monta, no
+      lugar dos argumentos. De uma ferramenta HTTP aparecem só o nome, o método e o endereço (até 300 caracteres, com
+      "…"); cabeçalhos e parâmetros não aparecem. `mcp.registrar` mostra também os argumentos;
     - o aviso da ilha, no shell, que mostra só a descrição e o argumento principal. Por isso ele não aprova um pedido com
       aviso: o clique abre a conversa. Um pedido sem aviso ele ainda aprova.
 
