@@ -445,7 +445,7 @@ esteira as guarda quando a rodada falha.
   contas de sistema, como a da tela de entrada, sem o soquete é conferida no arquivo (a sessão da tela de entrada não).
 - **O serviço sob demanda**: o soquete aberto (0600) e o serviço **parado** até o primeiro pedido; o primeiro pedido da
   linha de comando da pessoa o sobe, e é ele que responde, em `app.slice/kalango-knowd.service`, com `memory.high`,
-  `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 7,8 MB** de RAM depois de responder.
+  `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 7,9 MB** de RAM depois de responder.
 - **O portão, pelo caminho por onde os agentes desta imagem chegam ao sistema** (o `kalangod`, com a pessoa aprovando
   cada chamada). Primeiro os controles: um comando lê e escreve numa pasta de trabalho, a ferramenta de arquivos lê um
   arquivo da pessoa, as variáveis que o próprio comando põe (`env`) chegam a ele, e o mesmo `systemd-run --user` roda
@@ -478,26 +478,33 @@ esteira as guarda quando a rodada falha.
 - **O trabalho pesado do Mind num escopo próprio**: a importação de 6000 notas inventadas roda no binário do serviço
   (`/proc/<pid>/exe --background-job`), num escopo `kalango-conhecimento-<pid>-<n>.scope` da `app.slice` preso ao
   serviço (`BindsTo=`), com `memory.high` 512 MB, `memory.max` 768 MB, `cpu.weight` 20, `io.weight` 20, `nice` 10,
-  `oom_score_adj` 500 e `ManagedOOMMemoryPressure=kill`; pico de **63 MB** no escopo e **9,8 s** do pedido à resposta.
+  `oom_score_adj` 500 e `ManagedOOMMemoryPressure=kill`; pico de **63 MB** no escopo e **7 a 10 s** do pedido à resposta (rodadas diferentes).
 - **A sessão**: o gerenciador da pessoa tem o controlador `io`; o `systemd-oomd` está ligado e vigia a `app.slice`, a
   unidade do Mind e as fatias dos agentes, nunca a `session.slice` nem o gerenciador inteiro (`oomctl dump`); o niri, o
   shell e a tela de aprovação ficam na `session.slice`; o shell de uma aba do Terminal aberto pelo shell nasce num
-  escopo `app-kalango-os.kalango.Terminal-<token>.scope` da `app.slice` (e o VTE não pede o escopo dele). Um app de teste na `app.slice` que força
+  escopo `kalango-aba-<token>.scope` da `app.slice` (e o VTE não pede o escopo dele). Um app de teste na `app.slice` que força
   pressão de memória é encerrado pelo `systemd-oomd` em cerca de 40 s, sozinho: o niri, o shell e a tela de aprovação
   seguem os mesmos processos. O `systemd-oomd` ocupa **7,6 MB** de RAM (RSS).
 - **O Remote e o Audio no ambiente novo da sessão**: os dois abrem pelo lançador do shell, cada um no seu escopo da
   `app.slice`, com `XDG_CURRENT_DESKTOP=KalangoOS`, `GDK_DEBUG=portals`, o soquete do niri e o `WAYLAND_DISPLAY`, sem
   variável de carregador, e as janelas ficam de pé; a captura de tela do niri segue atrás da lista do `kalangod`; o
   "Importar sessão" do Audio abre o seletor do KalangoOS pelo portal (foto `audio-seletor.png`) e o Esc o fecha com o
-  app de pé. O portal recusa os pedidos do próprio Remote (só as leituras do GTK dele ao subir, que ele dispensa: o tema
-  ele lê do arquivo do KalangoOS); o "Importar chave existente" dele pede o seletor por um processo auxiliar do mesmo
-  programa (`kalango-remote --choose-file`). O teste roda esse auxiliar à mão, como o botão o roda (não clica no botão):
-  ele abre o seletor do KalangoOS (foto `remote-seletor.png`), o arquivo escolhido com ↓ e Enter, como a pessoa faria,
-  volta como o caminho dele, e o Esc volta como cancelado.
+  app de pé. O Audio grava o som de um app: uma sessão dele que captura o `pw-play` (um tom inventado de 440 Hz, numa
+  saída nula do PipeWire, porque a VM não tem placa de som) grava o tom num WAV, com o `pw-record` no escopo do Audio na
+  `app.slice`. O portal recusa os pedidos do próprio Remote, que ninguém pode inspecionar; por isso o GTK dele não pede
+  nada ao portal (o tema ele lê do arquivo do KalangoOS), e nenhuma linha do portal sobra no diário dele, e o "Importar
+  chave existente" pede o seletor por um processo auxiliar do mesmo programa (`kalango-remote --choose-file`). O teste
+  roda esse auxiliar como o app o roda (não clica no botão): o mesmo binário, só com o ambiente que o app lhe passa, no
+  escopo do Remote. O portal o conhece como o Remote (o id `os.kalango.Remote` chega ao backend do shell, lido no
+  barramento), ele abre o seletor do KalangoOS em nome do Remote (foto `remote-seletor.png`), o arquivo escolhido com ↓
+  e Enter, como a pessoa faria, volta como o caminho dele, e o Esc volta como cancelado.
+- **O servidor do modelo local**, numa ISO montada com o modelo de texto (a publicada não traz modelos): o motor que
+  roda na unidade do shell sobe o `llama-server` num escopo `kalango-modelo-<pid do motor>-<n>.scope` da `app.slice`, com
+  cerca de **2,3 GB** de RAM (RSS) depois de carregar o LFM3-1.7B.
 - **O portal ao subir**: nem o diário da sessão ao vivo nem o do sistema instalado trazem um pedido ao portal sem o
   backend do KalangoOS, uma espera pelo shell, um aviso de nome do backend ou uma recusa do portal a um programa da
-  sessão (a tela de aprovação, que ele não pode inspecionar, deixava duas a cada login; só as do Remote ficam, conferidas
-  à parte); a mesma busca, na VM, acha cada aviso desses que as imagens de antes deixavam no diário.
+  sessão (a tela de aprovação e o Remote, que ele não pode inspecionar, deixavam duas a cada vez que subiam); a mesma
+  busca, na VM, acha cada aviso desses que as imagens de antes deixavam no diário.
 
 ### 6.3 O que segue aberto
 
@@ -529,6 +536,8 @@ esteira as guarda quando a rodada falha.
 - A regra de quando o portal pergunta (`opens_without_asking`, `apps.rs`) é uma cópia da do `open-uri.c` 1.21, lida no
   código dele: os testes a conferem contra essa leitura, não contra um portal rodando. Um portal novo com outra regra
   faria o shell abrir sozinho um arquivo sobre o qual o portal perguntaria, ou o contrário.
+- Um link que nenhum app abre ir ao "Abrir com" do portal (seção 6.4) é conferido só nos testes de unidade (a regra e a
+  ordem das chamadas em `apps.rs`); a VM não clica num link desses.
 - O motor dos agentes que o shell roda (`kalango-agente`, um comando curto a cada pedido) fica na unidade do shell, na
   `session.slice`; só o servidor do modelo que ele sobe, que é o que pesa, vai para um escopo da `app.slice` (seção 6.4).
 - Um app que o shell abre pelo nome e que entrega a janela a um processo que já roda (o `gnome-terminal` ao servidor
@@ -558,16 +567,19 @@ esteira as guarda quando a rodada falha.
   (uma pasta, um tipo com um app só, ou um tipo cujo app a pessoa já escolheu tantas vezes quanto o limite do portal ou
   com "Lembrar", lido na tabela `desktop-used-apps` como o `open-uri.c` lê: o shell o abre ele mesmo). Antes os apps
   nasciam no cgroup do shell: sob pressão, quem fosse encerrado levava a interface junto. Cada aba do Terminal e cada
-  divisão de aba, as de SSH e Mosh também, nasce num escopo `app-kalango-os.kalango.Terminal-<token>.scope`: o
-  `systemd-run --user --scope` cria o escopo e vira o shell da aba, então o que ele inicia logo de cara já fica lá.
+  divisão de aba, as de SSH e Mosh também, nasce num escopo `kalango-aba-<token>.scope`: o
+  `systemd-run --user --scope` cria o escopo e vira o shell da aba, então o que ele inicia logo de cara já fica lá. O
+  nome não começa com `app-`, e o portal não lê dele um id de app: o que roda numa aba é o que a pessoa roda, não o
+  Terminal (com o id, todo programa de uma aba pediria em nome do Terminal, e as escolhas lembradas iriam para ele).
   Antes cada aba ficava num escopo que o VTE pede na fatia de quem a abre, a `session.slice` do shell, fora da vigia;
   agora o VTE não pede o dele (os dois pedidos para o mesmo processo disputariam qual vale). Se o systemd recusar o
   escopo, a aba mostra o erro do `systemd-run` em vez de rodar fora da vigia. Um link que nenhum app instalado abre (uma
   página da web num sistema ainda sem navegador) vai ao portal, cujo "Abrir com" diz isso e oferece a Central de Apps,
   em vez de o clique não fazer nada. Do
-  mesmo jeito nascem os apps que o shell abre pelo nome: o de e-mail que o `xdg-email` chama ("Enviar por e-mail"), o
-  Remote na página de SSH, o VirtualDesk, o terminal de fora que a pessoa escolheu, e as ferramentas de outro sistema
-  que existirem (impressoras, calendário, Central de Software). Isso só acontece com o systemd da pessoa atendendo onde
+  mesmo jeito nascem os apps que o shell abre pelo nome: o Remote na página de SSH, o VirtualDesk e as ferramentas de
+  outro sistema que existirem (impressoras, calendário, Central de Software), cada um com o id dele; e, sem id, porque o
+  shell não sabe que app eles abrem, o de e-mail que o `xdg-email` chama ("Enviar por e-mail", `kalango-email-<token>`)
+  e o terminal de fora que a pessoa escolheu (`kalango-terminal-<token>`). Isso só acontece com o systemd da pessoa atendendo onde
   o `systemd-run` o procura (`$XDG_RUNTIME_DIR/systemd/private`); sem ele o programa sobe como antes, já que um
   `systemd-run` sem escopo não o rodaria. Ficam com o shell, por serem partes da sessão, o papel de parede, a luz
   noturna, o leitor de tela e os comandos curtos que o próprio shell espera. Só o shell da sessão (o
@@ -575,7 +587,7 @@ esteira as guarda quando a rodada falha.
   roda dentro da sessão de quem desenvolve e deixa os apps onde nascem. Os apps do sistema que o portal abre (o Editor, o Arquivos) são janelas do
   próprio shell (o `kalango-shell editor` que o portal roda passa o arquivo ao shell e sai): não sobra processo no
   cgroup do portal.
-- **O servidor do modelo local vai para um escopo próprio na `app.slice`** (`app-kalango-modelo-<token>.scope`): o motor
+- **O servidor do modelo local vai para um escopo próprio na `app.slice`** (`kalango-modelo-<pid>-<n>.scope`, sem id de app): o motor
   que o shell roda o sobe com o `systemd-run --user --scope` (`modelo.rs`), com as mesmas condições das abas. É o
   processo mais pesado da máquina: sob pressão o `systemd-oomd` pode encerrá-lo (o próximo pedido o sobe de novo), e um
   reinício do shell não o leva junto com a unidade do shell. Onde o motor roda fora do shell (o serviço dos Fluxos, na

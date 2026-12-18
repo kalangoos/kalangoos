@@ -2104,7 +2104,7 @@ impl Arquivos {
         let (s, f) = (sel.to_vec(), fechar);
         email_b.connect_clicked(move |_| {
             f();
-            let mut c = crate::apps::app_command("xdg-email", "xdg-email");
+            let mut c = crate::apps::program_command("email", "xdg-email");
             for p in &s {
                 c.arg("--attach").arg(p);
             }

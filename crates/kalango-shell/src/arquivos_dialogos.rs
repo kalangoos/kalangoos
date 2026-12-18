@@ -587,7 +587,7 @@ impl Arquivos {
             }
             if tb.as_ref().is_some_and(|t| t.is_active()) {
                 if let Some(t) = terminal() {
-                    let _ = crate::apps::app_command("terminal", t).arg("--").arg("less").arg(&pp).spawn();
+                    let _ = crate::apps::program_command("terminal", t).arg("--").arg("less").arg(&pp).spawn();
                 } else if let Some(s) = a.shell.upgrade() {
                     // (in KalangoOS's Terminal: a tab in the file's folder, less once its prompt is up)
                     let quoted = format!("'{}'", pp.display().to_string().replace('\'', "'\\''"));
@@ -808,7 +808,7 @@ impl Arquivos {
             }
             return;
         };
-        let mut c = crate::apps::app_command("terminal", &t);
+        let mut c = crate::apps::program_command("terminal", &t);
         c.current_dir(p);
         if t.ends_with("gnome-terminal") || t.ends_with("ptyxis") {
             c.arg(format!("--working-directory={}", p.display()));
@@ -1096,7 +1096,7 @@ impl Arquivos {
         let (s, f) = (sel.clone(), fechar.clone());
         email_b.connect_clicked(move |_| {
             f();
-            let mut c = crate::apps::app_command("xdg-email", "xdg-email");
+            let mut c = crate::apps::program_command("email", "xdg-email");
             for p in &s {
                 c.arg("--attach").arg(p);
             }

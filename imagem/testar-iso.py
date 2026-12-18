@@ -83,11 +83,9 @@ class Console:
 
 # what the portal and GTK say when a Settings request does not wait for the shell's backend, or waits for nothing; and
 # what GTK says when the portal refuses its own requests at the start (the settings, a monitor) to a process it cannot
-# inspect
+# inspect (the approval screen and the Remote turn GTK's portals off: their unit, the app itself)
 PORTAL_WARNINGS = ("Failed to ReadAll|impl.portal.desktop.kalango was not provided|Failed to create settings proxy|Settings portal not found|"
                    "releasing name org.freedesktop.impl.portal|Failed to read portal settings|Creating a portal monitor failed")
-# (only the Remote's are left aside: it does without them, and remote_and_audio checks they are nothing else)
-PORTAL_WARNINGS_OF_THE_REMOTE = r"kalango-remote(\.bin)?\["
 # lines those images left in the journal (one cut before its accented words: the serial console types them), which
 # the same grep must find: a pattern that no longer matches what GLib or the portal writes would pass every boot
 PORTAL_WARNINGS_SEEN = [
@@ -96,10 +94,8 @@ PORTAL_WARNINGS_SEEN = [
     "xdg-desktop-portal[576]: Failed to create settings proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.kalango: Timeout was reached",
     "kalango-aprovacao.bin[935]: Failed to read portal settings: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: Portal operation not allowed: Unable to open /proc/935/root",
     "kalango-aprovacao.bin[935]: Creating a portal monitor failed: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: Portal operation not allowed: Unable to open /proc/935/root",
+    "kalango-remote[2051]: Failed to read portal settings: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: Portal operation not allowed: Unable to open /proc/2051/root",
 ]
-# and one the search leaves aside
-PORTAL_WARNING_OF_THE_REMOTE_SEEN = ("kalango-remote[2051]: Failed to read portal settings: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: "
-                                     "Portal operation not allowed: Unable to open /proc/2051/root")
 
 
 def portal_waits(c, where):
@@ -107,12 +103,13 @@ def portal_waits(c, where):
     backend's unit (sessao/dist/share/dbus-1/services) and the shell owns the name before its own GTK asks the portal
     (portal::start_early). Without the first, the portal had no KalangoOS settings for the session; without the second,
     the shell and the portal waited for each other for 25 s at every login. Neither leaves a warning in this boot; nor
-    does the approval screen, which the portal cannot inspect: its unit turns GTK's portals off."""
+    do the approval screen and the Remote, which the portal cannot inspect: GTK's portals are off in them (the screen's
+    unit, the Remote itself; the Remote's chooser goes through a helper of its own)."""
     # (the same query sees the session's own lines of this boot — the shell's unit starting —, or it proves nothing: a
     # journal this account cannot read would pass)
     # (and the same grep, there, finds each warning those images wrote)
-    samples = " ".join(shlex.quote(s) for s in PORTAL_WARNINGS_SEEN + [PORTAL_WARNING_OF_THE_REMOTE_SEEN])
-    search = f"grep -E '{PORTAL_WARNINGS}' | grep -vE '{PORTAL_WARNINGS_OF_THE_REMOTE}'"
+    samples = " ".join(shlex.quote(s) for s in PORTAL_WARNINGS_SEEN)
+    search = f"grep -E '{PORTAL_WARNINGS}'"
     out, _ = c.run(f"journalctl -b -q --no-pager 2>&1 | {search} | cut -c1-200; "
                    "echo \"linhas do shell: $(journalctl -b -q --no-pager 2>&1 | grep -c 'kalango-shell')\"; "
                    f"echo \"avisos de exemplo achados: $(printf '%s\\n' {samples} | {search} | wc -l)\"")
@@ -122,7 +119,7 @@ def portal_waits(c, where):
     return check(warned == "" and seen is not None and int(seen.group(1)) > 0
                  and found is not None and int(found.group(1)) == len(PORTAL_WARNINGS_SEEN),
                  f"{where}: nenhum pedido ao portal fica sem o backend do KalangoOS nem espera à toa "
-                 "(o Settings espera o shell, e o GTK do shell não espera o portal), e o portal não recusa nada a ninguém além do Remote", out)
+                 "(o Settings espera o shell, e o GTK do shell não espera o portal), e o portal não recusa nada a ninguém", out)
 
 
 def dns_works(c, where):
@@ -562,17 +559,18 @@ def session_limits(c, user, password):
     good &= check(all(f"{n} session.slice/" in out for n in ("niri.bin", "kalango-shell.bin", "kalango-aprovacao")),
                   "sessão: o niri, o shell e a tela de aprovação ficam na session.slice (fora do que o systemd-oomd encerra)", out)
     # (a Terminal tab: its shell in a scope of its own from its first instruction — systemd-run --scope makes it and
-    # becomes the shell, the unit named with a random token, not with a pid moved after the start —, a child of the
-    # shell's own process; what is left in the shell's cgroup is printed for the log, the shell's own helpers included)
+    # becomes the shell, the unit named with a random token, not with a pid moved after the start, and with no app id
+    # for the portal, kalango-aba-<token>.scope: whatever runs in a tab is not the Terminal —, a child of the shell's own
+    # process; what is left in the shell's cgroup is printed for the log, the shell's own helpers included)
     shell_cg = f"{mgr}/session.slice/kalango-shell.service/cgroup.procs"
     out, _ = c.run(f"(cd / && python3 /tmp/gio-kalango.py --shell exec kalango-shell abrir-app os.kalango.Terminal >/tmp/terminal.log 2>&1); sleep 6; "
-                   f"for f in $(grep -l 'app-kalango-os.kalango.Terminal-' /proc/[0-9]*/cgroup 2>/dev/null); do p=${{f#/proc/}}; p=${{p%/cgroup}}; "
+                   f"for f in $(grep -l '/kalango-aba-[0-9a-f]*\\.scope$' /proc/[0-9]*/cgroup 2>/dev/null); do p=${{f#/proc/}}; p=${{p%/cgroup}}; "
                    f"echo \"aba $(ps -o comm= -p $(ps -o ppid= -p $p)) $(tr '\\0' ' ' < /proc/$p/cmdline | cut -c1-60) | $(grep -o 'app\\.slice/.*' /proc/$p/cgroup)\"; done; "
                    f"for p in $(cat {shell_cg}); do echo \"no shell: $(ps -o comm= -p $p)\"; done")
     tabs = [l for l in out.splitlines() if l.startswith("aba ")]
-    good &= check(any(l.startswith("aba kalango-shell.b") and re.search(r"\| app\.slice/app-kalango-os\.kalango\.Terminal-[0-9a-f]{32}\.scope$", l) for l in tabs),
+    good &= check(any(l.startswith("aba kalango-shell.b") and re.search(r"\| app\.slice/kalango-aba-[0-9a-f]{32}\.scope$", l) for l in tabs),
                   "sessão: o shell de uma aba do Terminal nasce num escopo próprio da app.slice (systemd-run --scope), não no cgroup do shell", out)
-    c.run("for f in $(grep -l 'app-kalango-os.kalango.Terminal-' /proc/[0-9]*/cgroup 2>/dev/null); do p=${f#/proc/}; kill -HUP ${p%/cgroup}; done; "
+    c.run("for f in $(grep -l '/kalango-aba-[0-9a-f]*\\.scope$' /proc/[0-9]*/cgroup 2>/dev/null); do p=${f#/proc/}; kill -HUP ${p%/cgroup}; done; "
           "rm -f /tmp/terminal.log")
     before, _ = c.run(f"pgrep -u {uid} -x -o niri.bin; pgrep -u {uid} -x kalango-shell.b; pgrep -u {uid} -x kalango-aprovac")
     # ---- the pressure: a test app in app.slice that wants far more memory than its own ceiling lets it hold (memory.high),
@@ -611,8 +609,8 @@ def session_limits(c, user, password):
 
 def model_server_scope(c, user, password):
     """The local model that the engine starts for the shell (kalango-agente, run by the shell's helpers in its unit, in
-    session.slice) goes to a scope of its own in app.slice, app-kalango-modelo-<token>.scope, which the systemd-oomd
-    watches. Only with a model in the image (a local test ISO); the published one has none and says so."""
+    session.slice) goes to a scope of its own in app.slice, kalango-modelo-<the engine's pid>-<n>.scope, which the
+    systemd-oomd watches. Only with a model in the image (a local test ISO); the published one has none and says so."""
     out, _ = c.run("ls /usr/share/kalango/modelos/*.gguf >/dev/null 2>&1 || echo SEM-MODELOS")
     if "SEM-MODELOS" in out:
         print("      (esta ISO não traz modelo: o escopo do servidor do modelo não foi exercitado)")
@@ -620,20 +618,34 @@ def model_server_scope(c, user, password):
     uid = c.run(f"id -u {user}")[0].strip()
     procs = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/session.slice/kalango-shell.service/cgroup.procs"
     as_root = f"echo {shlex.quote(password)} | sudo -S -p '' "
+    # (a server already up — the shell's own engine starts one after the login — is printed and ended: the engine of
+    # this test would find it answering and start none)
+    up, _ = c.run(f"for s in $(pgrep -u {uid} -x llama-server); do echo \"servidor de antes: $(grep -o '[^/]*\\.slice/[^/]*$' /proc/$s/cgroup)\"; done; "
+                  f"pkill -u {uid} -x llama-server; for i in $(seq 50); do pgrep -u {uid} -x llama-server >/dev/null || break; sleep 0.2; done")
+    if up.strip():
+        print("      " + up.strip().replace("\n", "\n      "))
     # (the engine where the shell runs it: a process with the shell's environment moves into the shell's unit — as
-    # root, from outside — and then becomes the engine)
-    c.run("rm -f /tmp/motor.pid /tmp/motor.log; (cd / && python3 /tmp/gio-kalango.py --shell exec sh -c "
-          "'echo $$ > /tmp/motor.pid; sleep 4; exec kalango-agente modelo texto' > /tmp/motor.log 2>&1 &)")
-    c.run(f"sleep 1; {as_root}sh -c 'cat /tmp/motor.pid > {procs}'")
-    out, _ = c.run("p=$(cat /tmp/motor.pid); echo \"motor $(grep -o '[^/]*\\.slice/[^/]*$' /proc/$p/cgroup)\"; "
+    # root, from outside — and then becomes the engine; it writes down the cgroup it becomes the engine in, since the
+    # engine exits once the server answers, before the test could read its cgroup. The engine only gives the server a
+    # scope of its own from the shell's unit, so the server's cgroup is the proof the move came first)
+    c.run("rm -f /tmp/motor.pid /tmp/motor.cgroup /tmp/motor.log; (cd / && python3 /tmp/gio-kalango.py --shell exec sh -c "
+          "'echo $$ > /tmp/motor.pid; i=0; while [ $i -lt 100 ] && ! grep -q /kalango-shell.service /proc/$$/cgroup; "
+          "do i=$((i+1)); sleep 0.2; done; cat /proc/$$/cgroup > /tmp/motor.cgroup; exec kalango-agente modelo texto' "
+          "> /tmp/motor.log 2>&1 &)")
+    c.run(f"for i in $(seq 50); do [ -s /tmp/motor.pid ] && break; sleep 0.2; done; {as_root}sh -c 'cat /tmp/motor.pid > {procs}'")
+    out, _ = c.run("for i in $(seq 50); do [ -s /tmp/motor.cgroup ] && break; sleep 0.2; done; p=$(cat /tmp/motor.pid); "
+                   "echo \"motor $p $(grep -o '[^/]*\\.slice/[^/]*$' /tmp/motor.cgroup)\"; "
                    "for i in $(seq 170); do kill -0 $p 2>/dev/null || break; sleep 1; done; tail -2 /tmp/motor.log; "
                    f"s=$(pgrep -u {uid} -x llama-server | head -1); "
                    "echo \"servidor $(grep -o '[^/]*\\.slice/[^/]*$' /proc/$s/cgroup) $(ps -o rss= -p $s) kB\"", 240)
-    good = check(re.search(r"motor session\.slice/kalango-shell\.service", out) is not None
-                 and re.search(r"servidor app\.slice/app-kalango-modelo-\d+\.scope \d+ kB", out) is not None,
+    engine = re.search(r"motor (\d+) session\.slice/kalango-shell\.service", out)
+    good = check(engine is not None and re.search(rf"servidor app\.slice/kalango-modelo-{engine.group(1)}-\d+\.scope \d+ kB", out) is not None,
                  "modelo: o servidor do modelo que o motor sobe para o shell (na session.slice) vai para um escopo próprio da app.slice, "
                  "que o systemd-oomd vigia", out)
-    c.run(f"pkill -u {uid} -x llama-server; rm -f /tmp/motor.pid /tmp/motor.log")
+    rss = re.search(r"servidor \S+ (\d+) kB", out)
+    if rss:
+        print(f"      RAM do servidor do modelo (RSS), no escopo dele: {int(rss.group(1)) / 1024:.0f} MB")
+    c.run(f"pkill -u {uid} -x llama-server; rm -f /tmp/motor.pid /tmp/motor.cgroup /tmp/motor.log")
     return good
 
 
@@ -646,7 +658,7 @@ def remote_and_audio(c, user, vm_dir, password):
     chooser through the portal (FileChooser.OpenFile); and so does the Remote's "Importar chave existente", through a
     helper of its own: the portal refuses every request of the Remote itself, which nobody may inspect
     (PR_SET_DUMPABLE=0, what kalangod asks of it), so the app asks the chooser from a short-lived copy of its binary that
-    does only that (kalango-remote --choose-file)."""
+    does only that (kalango-remote --choose-file), and its GTK asks the portal nothing."""
     good = True
     uid = c.run(f"id -u {user}")[0].strip()
     rt = f"/run/user/{uid}"
@@ -703,6 +715,8 @@ def remote_and_audio(c, user, vm_dir, password):
                   and any(secs >= 3 and top >= 3000 for secs, top in files),
                   "Audio: a sessão que grava o som de um app (um tom do pw-play) o captura pelo PipeWire, com o pw-record no escopo do "
                   "Audio na app.slice, e o arquivo gravado tem o tom", played + "\n" + stop + "\n" + rec)
+    for secs, top in files:
+        print(f"      o que o Audio gravou: {secs:.1f} s, pico {top} (o tom tocado tem 12000)")
     out, _ = c.run("stat -c '%U %a' /run/kalango/controle-remoto; tr '\\0' '\\n' < /proc/$(pgrep -u " + uid + " -x -o niri.bin)/environ | grep -c '^KALANGO_NIRI_CONTROLE='")
     good &= check(out.split()[:1] == ["root"] and out.strip().endswith("1"),
                   "Remote: a captura de tela do niri segue fechada atrás da lista do kalangod (o arquivo é do root e o niri o consulta)", out)
@@ -722,12 +736,31 @@ def remote_and_audio(c, user, vm_dir, password):
     good &= check(code == 0 and "os.kalango.Seletor" in seen and "xdg-desktop-portal" not in seen and gone.split()[:1] == ["0"] and "AUDIO-VIVO" in gone,
                   "Audio: \"Importar sessão\" abre o seletor do KalangoOS pelo portal (FileChooser.OpenFile), e o Esc o fecha com o app de pé",
                   out + "\n" + seen + "\n" + gone)
-    # (the Remote's "Importar chave existente", as its SSH page runs it in this session: the helper, in the session's
-    # environment; the person presses Esc)
-    remote = "/usr/bin/kalango-remote"  # (the wrapper: the libraries' folder, as the app gives the helper)
+    # (the Remote's "Importar chave existente", as the app runs it: its own program — /usr/lib/kalango/remote/
+    # kalango-remote, the app's /proc/self/exe — with only what the app hands it of its environment (the loader's path,
+    # the bus, HOME, the language: portal_chooser.rs), in the app's scope, where a child of the app is: a process moves
+    # into it, as root, and then starts the helper. The portal then knows the request as the Remote's, and the shell's
+    # chooser names the Remote — the app id the portal hands the shell's backend is read off the bus. The button
+    # itself is not clicked)
+    remote_pid = c.run(f"pgrep -u {uid} -x kalango-remote | head -1")[0].strip()
+    remote_cg = c.run(f"sed -n 's/^0:://p' /proc/{remote_pid or 0}/cgroup")[0].strip()
+    helper = ("sh -c 'echo $$ > /tmp/ajudante.pid; i=0; while [ $i -lt 100 ] && ! grep -q /app-kalango-os.kalango.Remote- /proc/$$/cgroup; "
+              "do i=$((i+1)); sleep 0.2; done; echo \"ajudante $(sed -n s/^0:://p /proc/$$/cgroup)\"; "
+              "env -i LD_LIBRARY_PATH=/usr/lib/kalango/remote DBUS_SESSION_BUS_ADDRESS=\"$DBUS_SESSION_BUS_ADDRESS\" "
+              "XDG_RUNTIME_DIR=\"$XDG_RUNTIME_DIR\" HOME=\"$HOME\" LANG=\"$LANG\" /usr/lib/kalango/remote/kalango-remote "
+              f"--choose-file \"Importar chave existente\" /home/{user}/.ssh; echo fim $?'")
+    watch = (f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus timeout 20 stdbuf -oL busctl --user monitor "
+             "--match type=method_call,interface=org.freedesktop.impl.portal.FileChooser,member=OpenFile")
+
+    def start_helper():
+        c.run(f"rm -f /tmp/ajudante.pid /tmp/remote-chave.log /tmp/portal-pedido.log; ({watch} > /tmp/portal-pedido.log 2>&1 &); "
+              f"({gui} exec {helper} > /tmp/remote-chave.log 2>&1 &)")
+        c.run(f"for i in $(seq 50); do [ -s /tmp/ajudante.pid ] && break; sleep 0.2; done; "
+              f"{root}sh -c \"cat /tmp/ajudante.pid > /sys/fs/cgroup{remote_cg}/cgroup.procs\"")
+
     c.run(f"mkdir -p /home/{user}/.ssh; rm -f /tmp/remote-chave.log")
     awake(c, vm_dir)
-    c.run(f"({gui} exec sh -c '{remote} --choose-file \"Importar chave existente\" /home/{user}/.ssh; echo fim $?' > /tmp/remote-chave.log 2>&1 &)")
+    start_helper()
     seen, _ = c.run(f"sleep 6; {niri} windows | grep -E 'App ID|Title'", 30)
     try:
         print("      a tela da VM com o seletor do Remote: " + screenshot(vm_dir, "remote-seletor"))
@@ -737,17 +770,21 @@ def remote_and_audio(c, user, vm_dir, password):
         monitor(vm_dir, "sendkey esc")
     except OSError as e:
         print(f"      (sem o Esc pelo monitor do QEMU: {e})")
-    gone, _ = c.run(f"sleep 3; {niri} windows | grep -c 'os.kalango.Seletor'; cat /tmp/remote-chave.log; pgrep -u {uid} -x kalango-remote >/dev/null && echo REMOTE-VIVO")
+    gone, _ = c.run(f"sleep 3; {niri} windows | grep -c 'os.kalango.Seletor'; cat /tmp/remote-chave.log; pgrep -u {uid} -x kalango-remote >/dev/null && echo REMOTE-VIVO; "
+                    "echo \"pedidos ao seletor em nome do Remote: $(grep -c 'STRING \"os.kalango.Remote\"' /tmp/portal-pedido.log)\"")
+    in_scope = re.search(r"^ajudante /user\.slice/.*/app\.slice/app-kalango-os\.kalango\.Remote-\d+\.scope$", gone, re.M) is not None
     good &= check("os.kalango.Seletor" in seen and "Importar chave existente" in seen and "xdg-desktop-portal" not in seen
+                  and "pedidos ao seletor em nome do Remote: 1" in gone and in_scope and remote_cg.endswith(".scope")
                   and gone.split()[:1] == ["0"] and "fim 1" in gone and "REMOTE-VIVO" in gone,
-                  "Remote: \"Importar chave existente\" abre o seletor do KalangoOS pelo portal (o ajudante kalango-remote --choose-file), e o "
-                  "Esc o fecha como cancelado, com o app de pé", seen + "\n" + gone)
+                  "Remote: \"Importar chave existente\" abre o seletor do KalangoOS pelo portal (o ajudante kalango-remote --choose-file, no "
+                  "escopo do Remote e com o ambiente que o app lhe dá), o portal o conhece como o Remote (os.kalango.Remote), e o Esc o "
+                  "fecha como cancelado, com o app de pé", f"escopo do Remote: {remote_cg}\n" + seen + "\n" + gone)
     # (and a file chosen: the only one in the folder, Down and Enter in the chooser, and its path comes back to the
     # helper through the real portal)
     key = f"/home/{user}/.ssh/chave-teste"
     c.run(f"rm -rf /home/{user}/.ssh/* /tmp/remote-chave.log; printf 'chave de teste\\n' > {key}; chown -R {user}: /home/{user}/.ssh")
     awake(c, vm_dir)
-    c.run(f"({gui} exec sh -c '{remote} --choose-file \"Importar chave existente\" /home/{user}/.ssh; echo fim $?' > /tmp/remote-chave.log 2>&1 &)")
+    start_helper()
     c.run("sleep 6")
     try:
         monitor(vm_dir, "sendkey down")
@@ -759,15 +796,12 @@ def remote_and_audio(c, user, vm_dir, password):
     said = [l.strip() for l in chosen.splitlines() if l.strip()]
     good &= check(key in said and "fim 0" in said and said[-1:] == ["0"],
                   "Remote: no seletor que o ajudante abre pelo portal, o arquivo escolhido volta como o caminho dele", chosen)
-    # (what the portal refuses of the Remote itself: only GTK's own reads when it starts — its settings and a monitor —,
-    # which the Remote does without: it reads its theme from ~/.config/kalango/tema.json)
+    # (the Remote itself asks the portal nothing: its GTK has the portals off, kalango-remote's keep_gtk_off_the_portal,
+    # and the portal, which cannot inspect it, refused GTK's reads at its start — its settings and a monitor)
     refused, _ = c.run(f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus journalctl --user -b -q --no-pager -o cat "
-                       "-t kalango-remote | grep 'Portal operation not allowed'")
-    asked = [l for l in refused.splitlines() if l.strip()]
-    print(f"      pedidos do Remote que o portal recusa (ninguém o inspeciona): {len(asked)}")
-    good &= check(all(l.startswith(("Failed to read portal settings", "Creating a portal monitor failed")) for l in asked),
-                  "Remote: o portal só recusa ao Remote as leituras do próprio GTK ao subir (configurações e monitor), nada que ele use", refused)
-    c.run(f"pkill -u {uid} -x kalango-audio; pkill -u {uid} -x kalango-remote; rm -f /tmp/app.log /tmp/remote-chave.log /tmp/tom.py /tmp/tom.wav "
+                       "-t kalango-remote | grep -c -i 'portal'")
+    good &= check(refused.strip() == "0", "Remote: o app não pede nada ao portal pelo GTK (que o portal lhe recusaria): nenhuma linha do portal no diário dele", refused)
+    c.run(f"pkill -u {uid} -x kalango-audio; pkill -u {uid} -x kalango-remote; rm -f /tmp/app.log /tmp/remote-chave.log /tmp/ajudante.pid /tmp/portal-pedido.log /tmp/tom.py /tmp/tom.wav "
           f"/tmp/tocar.sh /tmp/pico.py; rm -rf /home/{user}/.ssh/* {audio_dir} /home/{user}/.config/kalango/audio; "
           f"({gui} exec pw-cli destroy kalango-teste) >/dev/null 2>&1")
     return good
@@ -1015,18 +1049,14 @@ def mind(c, user, vm_dir):
                    f"{sysd} busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep -c -E '^org.freedesktop.portal.(FileChooser|OpenURI|Settings) '; "
                    f"{sysd} journalctl --user -b --no-pager -u xdg-desktop-portal.service | grep -c -i -E 'links simb|symbolic links|requires an access impl'; "
                    f"find /usr/share/xdg-desktop-portal/portals -xtype l | wc -l; "
-                   f"{sysd} journalctl --user -b --no-pager | grep 'Portal operation not allowed' | grep -v -c 'kalango-aprovacao'; "
+                   f"{sysd} journalctl --user -b --no-pager | grep -c 'Portal operation not allowed'; "
                    "grep -c -i 'not allowed' /tmp/mind-app.log; "
                    "ls -l /usr/share/xdg-desktop-portal/portals/")
     lines = [l.strip() for l in out.splitlines()]
     good &= check(lines[:1] and "KalangoOS" in lines[0] and lines[1:6] == ["3", "0", "0", "0", "0"],
                   "Mind: o portal da sessão usa a configuração do KalangoOS (kalangoos-portals.conf), carrega os seus backends sem link quebrado, "
-                  "e nem o diário da sessão nem o do app trazem uma recusa dele (fora a da tela de aprovação)", out)
-    # (the approval screen's GTK asks the portal for its settings and an inhibit monitor, with or without GDK_DEBUG, and the
-    # portal refuses it: it cannot identify a process that nobody may inspect, PR_SET_DUMPABLE=0. Before the portal worked
-    # in the image these failed too — there was no such interface — so the screen keeps GTK's own settings, as it did)
-    refused, _ = c.run(f"{sysd} journalctl --user -b --no-pager | grep 'Portal operation not allowed' | grep -c 'kalango-aprovacao'")
-    print(f"      pedidos da tela de aprovação que o portal recusa (ninguém a inspeciona, PR_SET_DUMPABLE=0): {refused.strip()}")
+                  "e nem o diário da sessão nem o do app trazem uma recusa dele (a tela de aprovação, que ninguém inspeciona, não pede "
+                  "portais: GDK_DEBUG=no-portals na unidade dela)", out)
     out, _ = c.run(f"{gui} padrao text/x-log inode/directory; grep -c -E '^text/plain=.*os.kalango.Editor.desktop' /usr/share/applications/mimeinfo.cache")
     good &= check("text/x-log os.kalango.Editor.desktop" in out and "inode/directory os.kalango.Arquivos.desktop" in out
                   and out.strip().splitlines()[-1:] == ["1"],

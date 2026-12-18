@@ -604,22 +604,41 @@ fn app_scope_unit(app_id: &str, tail: &str) -> String {
 /// person's systemd answering where systemd-run reaches it ([`user_manager_answers`]); otherwise, or without
 /// systemd-run, `argv` as it is: a systemd-run that cannot make the scope never starts the program.
 pub fn in_app_scope(app_id: &str, argv: Vec<String>) -> Vec<String> {
+    in_scope(argv, |token| app_scope_unit(app_id, token))
+}
+
+/// [`in_app_scope`] for what the shell starts without knowing which app it is: a terminal tab (whatever runs in it),
+/// the mail app that `xdg-email` picks, the person's terminal. The scope, `kalango-<what>-<token>.scope`, gives
+/// xdg-desktop-portal no app id (it reads one only from `app-…` names), as VTE's scope and the shell's unit gave none
+/// before: an id there would be the shell's guess, and to the portal every program of a tab would be the Terminal
+/// (who asks, in a dialog; whose choices it remembers).
+pub fn in_unnamed_scope(what: &str, argv: Vec<String>) -> Vec<String> {
+    in_scope(argv, |token| unnamed_scope_unit(what, token))
+}
+
+/// `kalango-<what>-<tail>.scope` (`what`: a word of the shell's, a unit name's letters).
+fn unnamed_scope_unit(what: &str, tail: &str) -> String {
+    format!("kalango-{what}-{tail}.scope")
+}
+
+/// `argv` through systemd-run in the scope that `unit` names from a random token, where the shell asks for scopes.
+fn in_scope(argv: Vec<String>, unit: impl FnOnce(&str) -> String) -> Vec<String> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     if argv.is_empty() || !session_shell() || !user_manager_answers(runtime.as_deref()) {
         return argv;
     }
     let Some(run) = gtk::glib::find_program_in_path("systemd-run") else { return argv };
-    let unit = app_scope_unit(app_id, &gtk::glib::uuid_string_random().replace('-', ""));
+    let unit = unit(&gtk::glib::uuid_string_random().replace('-', ""));
     scope_command(&run.to_string_lossy(), &unit, argv)
 }
 
-/// What a terminal tab spawns through VTE: [`in_app_scope`]'s command and the spawn flags. VTE puts each child in a
-/// scope of its own in the slice of the program that spawns it (`vte-spawn-<uuid>.scope`, systemd.cc): with the shell
-/// in `session.slice`, out of the systemd-oomd's watch. So when the command makes its own scope in `app.slice`, VTE's
-/// is left out — two scopes asked for the same process, the last one asked would win. Otherwise (a development
+/// What a terminal tab spawns through VTE: [`in_unnamed_scope`]'s command and the spawn flags. VTE puts each child in
+/// a scope of its own in the slice of the program that spawns it (`vte-spawn-<uuid>.scope`, systemd.cc): with the
+/// shell in `session.slice`, out of the systemd-oomd's watch. So when the command makes its own scope in `app.slice`,
+/// VTE's is left out — two scopes asked for the same process, the last one asked would win. Otherwise (a development
 /// session) VTE does as always.
 pub fn terminal_command(argv: Vec<String>) -> (Vec<String>, gtk::glib::SpawnFlags) {
-    let wrapped = in_app_scope("os.kalango.Terminal", argv.clone());
+    let wrapped = in_unnamed_scope("aba", argv.clone());
     let own_scope = wrapped != argv;
     (wrapped, vte_spawn_flags(own_scope))
 }
@@ -641,10 +660,19 @@ pub fn user_manager_answers(runtime_dir: Option<&std::path::Path>) -> bool {
     runtime_dir.and_then(|d| std::fs::metadata(d.join("systemd/private")).ok()).is_some_and(|m| m.file_type().is_socket())
 }
 
-/// A program the person sees as an app of its own (the mail app `xdg-email` opens, another system's tool), as a
-/// `Command` to add arguments to and start: in a scope of its own like a terminal tab ([`in_app_scope`]).
+/// A program the person sees as an app of its own (another system's tool, by its desktop id), as a `Command` to add
+/// arguments to and start: in a scope of its own like a terminal tab ([`in_app_scope`]).
 pub fn app_command(app_id: &str, program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    let argv = in_app_scope(app_id, vec![program.as_ref().to_string_lossy().into_owned()]);
+    command_of(in_app_scope(app_id, vec![program.as_ref().to_string_lossy().into_owned()]))
+}
+
+/// [`app_command`] for a program that starts an app the shell does not know (`xdg-email` and the mail app it picks,
+/// the person's terminal): in a scope that names no app ([`in_unnamed_scope`]).
+pub fn program_command(what: &str, program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    command_of(in_unnamed_scope(what, vec![program.as_ref().to_string_lossy().into_owned()]))
+}
+
+fn command_of(argv: Vec<String>) -> std::process::Command {
     let mut c = std::process::Command::new(&argv[0]);
     c.args(&argv[1..]);
     c
@@ -1181,6 +1209,10 @@ mod app_scope_tests {
                 ] {
                     assert!(!s.contains(app), "{}: {app} starts an app outside a scope: apps::app_command", path.display());
                 }
+                // (and a program that does not say which app it starts gives the portal no app id: program_command)
+                for guess in ["app_command(\"xdg-email\"", "app_command(\"terminal\"", "app_command(t, t)", "app_command(&t, &t)"] {
+                    assert!(!s.contains(guess), "{}: {guess} names an app the shell does not know: apps::program_command", path.display());
+                }
             }
         }
         assert!(include_str!("terminal_ssh.rs").contains("in_app_scope(\"os.kalango.Remote\""));
@@ -1190,7 +1222,7 @@ mod app_scope_tests {
     fn a_terminal_tab_starts_inside_its_scope() {
         let argv = vec!["/bin/bash".to_string(), "--rcfile".into(), "/x/${HOME}/bashrc".into()];
         assert_eq!(
-            scope_command("/usr/bin/systemd-run", &app_scope_unit("os.kalango.Terminal", "abc123"), argv.clone()),
+            scope_command("/usr/bin/systemd-run", &unnamed_scope_unit("aba", "abc123"), argv.clone()),
             [
                 "/usr/bin/systemd-run",
                 "--user",
@@ -1199,7 +1231,7 @@ mod app_scope_tests {
                 "--collect",
                 "--expand-environment=no",
                 "--slice=app.slice",
-                "--unit=app-kalango-os.kalango.Terminal-abc123.scope",
+                "--unit=kalango-aba-abc123.scope",
                 "--",
                 "/bin/bash",
                 "--rcfile",
@@ -1207,8 +1239,24 @@ mod app_scope_tests {
             ]
         );
         // outside the session's shell (this test, a development session): as it is
-        assert_eq!(in_app_scope("os.kalango.Terminal", argv.clone()), argv);
-        assert!(in_app_scope("os.kalango.Terminal", Vec::new()).is_empty());
+        assert_eq!(in_unnamed_scope("aba", argv.clone()), argv);
+        assert!(in_unnamed_scope("aba", Vec::new()).is_empty());
+        assert_eq!(in_app_scope("os.kalango.Remote", argv.clone()), argv);
+    }
+
+    /// A tab runs whatever the person runs in it, and `xdg-email` or a terminal of the person's start an app the shell
+    /// does not know: their scopes give xdg-desktop-portal no app id, as before (VTE's scope, the shell's unit).
+    #[test]
+    fn a_tab_or_a_program_of_an_unknown_app_names_no_app_to_the_portal() {
+        for (what, tail) in [("aba", "abc123"), ("email", "4242"), ("terminal", "x9")] {
+            let unit = unnamed_scope_unit(what, tail);
+            assert_eq!(unit, format!("kalango-{what}-{tail}.scope"));
+            // (the portal reads an id only from app-<launcher>-<id>-<random>.scope)
+            assert!(!unit.starts_with("app-"), "{unit}");
+        }
+        let src = include_str!("apps.rs");
+        let tab = &src[src.find("pub fn terminal_command").unwrap()..];
+        assert!(tab[..tab.find("\n}\n").unwrap()].contains("in_unnamed_scope(\"aba\""), "a tab's scope names no app");
     }
 
     #[test]

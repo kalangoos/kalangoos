@@ -1044,6 +1044,7 @@ fn start_server(bin: &Path, model: &Path, projector: Option<&Path>, sock: &Path,
 /// app.slice, as the shell does with every app. The model is the heaviest thing on the machine: under memory pressure
 /// the oomd may end it (the next request starts it again), and a restart of the shell no longer ends it with the
 /// shell's unit. Anywhere else (a test, a development session, kalango-fluxosd in the agents' slice) nothing changes.
+/// The scope is `kalango-modelo-<the engine's pid>-<nanoseconds>.scope`.
 fn server_launcher(bin: &Path) -> Vec<std::ffi::OsString> {
     let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
     let answers = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| {
@@ -1052,7 +1053,7 @@ fn server_launcher(bin: &Path) -> Vec<std::ffi::OsString> {
     });
     let run = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("systemd-run")).find(|f| f.is_file()));
     let token = format!(
-        "{}{}",
+        "{}-{}",
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0)
     );
@@ -1067,7 +1068,8 @@ pub fn server_command(bin: &Path, cgroup: &str, manager_answers: bool, run: Opti
         Some(run) if for_the_shell && manager_answers => {
             let mut a: Vec<std::ffi::OsString> = vec![run.into()];
             a.extend(["--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--slice=app.slice"].map(Into::into));
-            a.push(format!("--unit=app-kalango-modelo-{token}.scope").into());
+            // (a name xdg-desktop-portal reads no app id from: it reads one only from app-…)
+            a.push(format!("--unit=kalango-modelo-{token}.scope").into());
             a.push("--".into());
             a.push(bin.into());
             a
@@ -1344,7 +1346,7 @@ mod scope_tests {
                 "--collect",
                 "--expand-environment=no",
                 "--slice=app.slice",
-                "--unit=app-kalango-modelo-42.scope",
+                "--unit=kalango-modelo-42.scope",
                 "--",
                 "/usr/lib/kalango/llama-server"
             ]
