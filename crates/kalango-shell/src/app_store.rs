@@ -787,14 +787,11 @@ impl AppStore {
                     }
                     it
                 }
-                // not in a catalog here: shown only when it is installed some other way
-                None => match local {
-                    Some(d) => AppItem {
-                        id: e.id.clone(), name: d.display_name().to_string(), kind: if e.tipo.is_empty() { tr("App").to_string() } else { e.tipo.clone() },
-                        icon: None, category: e.categoria.clone(), desktop: Some(d), flatpak: false, remote: None,
-                    },
-                    None => continue,
-                },
+                // not in a catalog here: shown when it is installed some other way, or when it comes with KalangoOS
+                None => {
+                    let Some((name, kind)) = data::off_catalog_card(e, local.as_ref().map(|d| d.display_name().to_string())) else { continue };
+                    AppItem { id: e.id.clone(), name, kind, icon: None, category: e.categoria.clone(), desktop: local, flatpak: false, remote: None }
+                }
             };
             if (cat.is_empty() || item.category == cat) && (q.is_empty() || item.name.to_lowercase().contains(&q) || item.kind.to_lowercase().contains(&q)) {
                 v.push(item);

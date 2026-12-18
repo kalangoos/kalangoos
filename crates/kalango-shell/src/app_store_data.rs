@@ -269,6 +269,22 @@ pub struct ShelfEntry {
     pub local: Vec<String>,
     #[serde(default)]
     pub tipo: String,
+    /// An app that comes with KalangoOS and is in no catalog (the Kalango Mind): its name and what its card says while
+    /// it is not installed, so that a search finds it (the Memória card's "Abrir a Central de Apps" searches for it).
+    #[serde(default)]
+    pub nome: String,
+    #[serde(default)]
+    pub ausente: String,
+}
+
+/// The card of a shelf app no catalog here has: (name, what it is) — the installed app's own name, or, not installed,
+/// the shelf's `nome` and `ausente` for an app that comes with KalangoOS; None (no card) for any other.
+pub fn off_catalog_card(e: &ShelfEntry, installed_name: Option<String>) -> Option<(String, String)> {
+    match installed_name {
+        Some(n) => Some((n, if e.tipo.is_empty() { tr("App").to_string() } else { e.tipo.clone() })),
+        None if !e.nome.trim().is_empty() => Some((e.nome.clone(), e.ausente.clone())),
+        None => None,
+    }
 }
 
 /// The folders with the store's own data (the shelf, the models' catalog), the person's first.
@@ -609,6 +625,20 @@ mod tests {
         assert_eq!(kind_of(&v[0].categories), "Communication");
         assert_eq!(kind_of(&v[1].categories), "Video");
         assert_eq!(category_of(&v[1].categories), "criacao");
+    }
+
+    /// The Kalango Mind is in no Flatpak catalog: installed, its card is the app's; removed, a search still finds it,
+    /// saying it is not installed and comes with KalangoOS; a shelf app of a catalog this system lacks stays hidden.
+    #[test]
+    fn a_system_app_off_every_catalog_is_still_found() {
+        let shelf: Vec<ShelfEntry> = serde_json::from_str(include_str!("../../../sessao/dist/share/kalango/loja/essenciais.json")).unwrap();
+        let mind = shelf.iter().find(|e| e.id == "os.kalango.Mind").expect("the Mind on the shelf");
+        assert_eq!(off_catalog_card(mind, Some("Kalango Mind".into())).map(|c| c.0).as_deref(), Some("Kalango Mind"));
+        let (name, says) = off_catalog_card(mind, None).expect("the Mind's card without the app");
+        assert_eq!(name, "Kalango Mind");
+        assert!(says.contains("KalangoOS"), "{says}");
+        let zed = shelf.iter().find(|e| e.id == "dev.zed.Zed").unwrap();
+        assert_eq!(off_catalog_card(zed, None), None);
     }
 
     #[test]
