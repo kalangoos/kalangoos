@@ -106,7 +106,8 @@ fn known(t: &Target, given: &[String]) -> (Option<(String, String)>, Vec<String>
 
 /// Kalango Remote on its SSH page (servers, keys and known servers: `kalango-remote --page ssh`).
 fn open_remote_ssh() {
-    detach(&absolute(vec!["kalango-remote".into(), "--page".into(), "ssh".into()]));
+    // (an app of its own: in its scope, as from the launcher)
+    detach(&crate::apps::in_app_scope("os.kalango.Remote", absolute(vec!["kalango-remote".into(), "--page".into(), "ssh".into()])));
 }
 
 /// Runs a command in the background, its output thrown away.
@@ -336,14 +337,16 @@ impl Terminal {
     /// Runs the session's command in the tab, and watches for the login.
     fn start_remote(self: &Rc<Self>, x: &Rc<Tab>, argv: Vec<String>, gen: u32) {
         let Some(r) = x.remote.clone() else { return };
-        let argv_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
         let program_name = argv.first().cloned().unwrap_or_default();
+        // in a scope of its own in app.slice, as every tab
+        let (argv, flags) = crate::apps::terminal_command(argv);
+        let argv_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
         let env = ["COLORTERM=truecolor", "TERM_PROGRAM=KalangoOS-Terminal"];
         if debug() {
             eprintln!("debug terminal: ssh conectando {} (tentativa {}): {}", r.target.id, r.attempts.get(), argv.join(" "));
         }
         let (w, xw) = (Rc::downgrade(self), Rc::downgrade(x));
-        x.term.spawn_async(vte4::PtyFlags::DEFAULT, Some(&glib::home_dir().display().to_string()), &argv_refs, &env, glib::SpawnFlags::DEFAULT, || {}, -1,
+        x.term.spawn_async(vte4::PtyFlags::DEFAULT, Some(&glib::home_dir().display().to_string()), &argv_refs, &env, flags, || {}, -1,
             gio::Cancellable::NONE, move |res| {
                 let (Some(t), Some(x)) = (w.upgrade(), xw.upgrade()) else { return };
                 match res {

@@ -269,6 +269,32 @@ pub struct ShelfEntry {
     pub local: Vec<String>,
     #[serde(default)]
     pub tipo: String,
+    /// An app that comes with KalangoOS and is in no catalog (the Kalango Mind): its name, so that a search finds it
+    /// while it is not installed (the Memória card's "Abrir a Central de Apps" searches for it).
+    #[serde(default)]
+    pub nome: String,
+    #[serde(default)]
+    pub sistema: bool,
+}
+
+/// What the shelf's `tipo` may say, in English (each one in the catalogs: the card shows it in the person's language).
+pub const SHELF_KINDS: &[&str] = &[n_("Local models")];
+
+/// The card's word for what a shelf app is (its `tipo`), translated; None when it has none (or one not in
+/// [`SHELF_KINDS`], which the shelf's test refuses).
+pub fn shelf_kind(e: &ShelfEntry) -> Option<&'static str> {
+    SHELF_KINDS.iter().find(|k| **k == e.tipo).map(|k| tr(k))
+}
+
+/// The card of a shelf app no catalog here has: (name, what it is) — the installed app's own name, or, not installed,
+/// for an app that comes with KalangoOS (`sistema`), the shelf's `nome` and that it is not installed; None (no card)
+/// for any other.
+pub fn off_catalog_card(e: &ShelfEntry, installed_name: Option<String>) -> Option<(String, String)> {
+    match installed_name {
+        Some(n) => Some((n, shelf_kind(e).unwrap_or(tr("App")).to_string())),
+        None if e.sistema && !e.nome.trim().is_empty() => Some((e.nome.clone(), tr("Not installed · comes with KalangoOS").to_string())),
+        None => None,
+    }
 }
 
 /// The folders with the store's own data (the shelf, the models' catalog), the person's first.
@@ -609,6 +635,24 @@ mod tests {
         assert_eq!(kind_of(&v[0].categories), "Communication");
         assert_eq!(kind_of(&v[1].categories), "Video");
         assert_eq!(category_of(&v[1].categories), "criacao");
+    }
+
+    /// The Kalango Mind is in no Flatpak catalog: installed, its card is the app's; removed, a search still finds it,
+    /// saying it is not installed and comes with KalangoOS; a shelf app of a catalog this system lacks stays hidden.
+    /// Every `tipo` of the shelf is a word the catalogs translate.
+    #[test]
+    fn a_system_app_off_every_catalog_is_still_found() {
+        let shelf: Vec<ShelfEntry> = serde_json::from_str(include_str!("../../../sessao/dist/share/kalango/loja/essenciais.json")).unwrap();
+        let mind = shelf.iter().find(|e| e.id == "os.kalango.Mind").expect("the Mind on the shelf");
+        assert_eq!(off_catalog_card(mind, Some("Kalango Mind".into())).map(|c| c.0).as_deref(), Some("Kalango Mind"));
+        let (name, says) = off_catalog_card(mind, None).expect("the Mind's card without the app");
+        assert_eq!(name, "Kalango Mind");
+        assert_eq!(says, tr("Not installed · comes with KalangoOS"));
+        let zed = shelf.iter().find(|e| e.id == "dev.zed.Zed").unwrap();
+        assert_eq!(off_catalog_card(zed, None), None);
+        for e in shelf.iter().filter(|e| !e.tipo.is_empty()) {
+            assert!(shelf_kind(e).is_some(), "{}: the tipo {:?} is not in SHELF_KINDS (the catalogs would not translate it)", e.id, e.tipo);
+        }
     }
 
     #[test]

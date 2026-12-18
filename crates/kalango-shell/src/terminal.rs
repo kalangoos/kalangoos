@@ -889,9 +889,12 @@ impl Terminal {
         let env_refs: Vec<&str> = env.iter().map(String::as_str).collect();
         let rc = self.dir.join("bashrc").display().to_string();
         let argv: Vec<String> = if shell_name == "bash" { vec![shell.clone(), "--rcfile".into(), rc] } else { vec![shell.clone()] };
+        // what the person runs here is in a scope of its own in app.slice, as the apps are: under memory pressure the
+        // systemd-oomd ends that, not the shell with every tab (VTE's own scope would be in the shell's session.slice)
+        let (argv, flags) = crate::apps::terminal_command(argv);
         let argv_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
         let (w, xw) = (Rc::downgrade(self), Rc::downgrade(&x));
-        term.spawn_async(vte4::PtyFlags::DEFAULT, Some(&dir.display().to_string()), &argv_refs, &env_refs, glib::SpawnFlags::DEFAULT, || {}, -1,
+        term.spawn_async(vte4::PtyFlags::DEFAULT, Some(&dir.display().to_string()), &argv_refs, &env_refs, flags, || {}, -1,
             gio::Cancellable::NONE, move |r| {
                 let Some(x) = xw.upgrade() else { return };
                 match r {

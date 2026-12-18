@@ -143,7 +143,8 @@ pub fn open_virtualdesk() -> Result<(), String> {
     let Some(bin) = virtualdesk_program() else {
         return Err(tr("Kalango VirtualDesk is not installed on this computer.").to_string());
     };
-    std::process::Command::new(&bin).spawn().map(|_| ()).map_err(|e| {
+    // (an app of its own, with its virtual machines: in its scope, as from the launcher)
+    crate::apps::app_command("os.kalango.VirtualDesk", &bin).spawn().map(|_| ()).map_err(|e| {
         eprintln!("ajustes sandbox: VirtualDesk não abriu ({}): {e}", bin.display());
         tr("Kalango VirtualDesk did not open. Try again in a moment.").to_string()
     })

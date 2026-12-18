@@ -1,0 +1,9 @@
+# KalangoOS · o backend do portal do KalangoOS (o seletor de arquivos, a permissão de app, o compartilhar tela e os ajustes)
+# é o kalango-shell, que pega este nome no barramento logo que sobe (crates/kalango-shell/src/portal.rs). Um pedido que
+# chega antes, como o primeiro Settings do portal quando a sessão abre, espera o shell em vez de falhar: o barramento pede
+# ao systemd a unidade do shell (que já está subindo) e entrega o pedido quando ele pega o nome. Fora da sessão do
+# KalangoOS nada chama este backend (UseIn=KalangoOS no kalango.portal).
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.kalango
+Exec=/bin/false
+SystemdService=kalango-shell.service

@@ -20,6 +20,9 @@ libgl1-mesa-dri libegl-mesa0 mesa-vulkan-drivers libgtk4-layer-shell0 libseat1 l
 # /usr/share/applications/mimeinfo.cache, de que o GIO precisa para achar quem abre um tipo: sem ele o portal sempre
 # perguntava com o diálogo do GTK, e o "Abrir com" ficava sem lista)
 network-manager bluez polkitd upower udisks2 pipewire pipewire-pulse wireplumber
+# (o systemd-oomd encerra um app ou um agente sob pressão de memória antes de a sessão travar; a política, só para as
+# fatias dos apps e dos agentes, fica em imagem/construir.sh, e o shell e o compositor ficam fora dela)
+systemd-oomd
 xdg-desktop-portal xdg-desktop-portal-gtk desktop-file-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire flatpak
 # O que o shell chama (fundo, luz noturna, captura) e as fontes do Design System
 swaybg wlsunset grim openssh-client mosh fonts-inter fonts-jetbrains-mono fonts-noto-cjk

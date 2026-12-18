@@ -11,3 +11,9 @@ sistema que nenhum agente desenha. Detalhes de segurança: `crates/kalangod/READ
 Compilar: `PKG_CONFIG_PATH=poc/.deps/root/usr/lib/x86_64-linux-gnu/pkgconfig cargo build --release -p kalango-aprovacao`
 (o `gtk4-layer-shell` vem de `poc/setup-deps.sh`). Em produção: `/usr/libexec/kalango/kalango-aprovacao`, de dono root,
 iniciado com a sessão.
+
+Na sessão (`dist/kalango-aprovacao.service`): a tela fica na `session.slice`, junto do niri e do shell, fora do que o
+`systemd-oomd` encerra (ele vigia só a `app.slice` e as fatias dos agentes). Ninguém pode inspecioná-la
+(`PR_SET_DUMPABLE=0`), e por isso o portal (`xdg-desktop-portal`) também não a identifica e recusaria o que o GTK dela
+pede ao subir: a unidade desliga os portais do GTK (`GDK_DEBUG=no-portals`); a tela não abre arquivos nem links e lê o
+tema do arquivo do KalangoOS (`docs/ISO-CONTEUDO.md`, seção 6.1).
