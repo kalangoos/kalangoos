@@ -136,7 +136,8 @@ fn remember_label_for(content_type: &str, file_name: &str) -> Option<String> {
 
 /// GIO's type for a file's name alone. (gio-rs 0.20 hands GIO an empty buffer, never "no data": GIO then sniffs an
 /// empty file, and where two types share the extension, as with .png or .html, it answers "application/x-zerosize".)
-fn type_of_name(name: &str) -> String {
+/// Every guess by the name alone goes through here (the Arquivos' columns, the files a conversation attaches).
+pub fn type_of_name(name: &str) -> String {
     use glib::translate::from_glib_full;
     let Ok(name) = std::ffi::CString::new(name) else { return String::new() };
     // SAFETY: a NUL-terminated name, no data (NULL and 0) and no "uncertain" out-parameter, all of which GIO accepts;
@@ -884,6 +885,20 @@ mod tests {
         assert_eq!(note(true, false, "x"), tr("recommended"));
         assert_eq!(note(false, true, "x"), tr("the last one you used"));
         assert_eq!(note(false, false, " shows the text "), "shows the text");
+    }
+
+    /// A guess by the name alone gives the extension's type, never "an empty file" (gio-rs's empty buffer): a .png in
+    /// the Arquivos' columns or attached to a conversation is an image. And nobody guesses with an empty buffer.
+    #[test]
+    fn a_guess_by_the_name_alone_is_the_extension_type() {
+        for (name, mime) in [("/a/Foto da orla.PNG", "image/png"), ("/a/pagina.html", "text/html"), ("/a/som.flac", "audio/flac")] {
+            let t = type_of_name(name);
+            assert_ne!(t, "application/x-zerosize", "{name}");
+            assert_eq!(gio::content_type_get_mime_type(&t).as_deref(), Some(mime), "{name}: {t}");
+        }
+        for (file, src) in [("arquivos.rs", include_str!("arquivos.rs")), ("conversa.rs", include_str!("conversa.rs"))] {
+            assert!(!src.contains(&format!("content_type_guess(Some(p), &{}", "[])")), "{file}: a guess with an empty buffer; use type_of_name");
+        }
     }
 
     #[test]

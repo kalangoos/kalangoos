@@ -2524,7 +2524,7 @@ impl Arquivos {
         if e_pasta {
             r.append(&arte_pasta(p, None, 16));
         } else {
-            let tipo = gio::content_type_guess(Some(p), &[]).0;
+            let tipo = crate::app_chooser::type_of_name(&p.to_string_lossy());
             let mime = gio::content_type_get_mime_type(&tipo).map(|m| m.to_string()).unwrap_or_default();
             let falso = Item { caminho: p.to_path_buf(), nome: nome.to_string(), pasta: false, tamanho: 0, modificado: 0, criado: 0, tipo: mime, filhos: None, emblema: None, etiquetas: vec![] };
             let (g, tom, cor) = glifo_do_tipo(&falso);
