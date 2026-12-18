@@ -105,8 +105,25 @@ impl Receiver {
         self.bodies.lock().unwrap().join("\n")
     }
 
-    /// Every span received, with the privacy mode of its resource.
+    /// Every finished span received, with the privacy mode of its resource.
     fn spans(&self) -> Vec<(Value, String)> {
+        self.received().into_iter().filter(|(s, _)| !is_start(s)).collect()
+    }
+
+    /// What was received of spans that only began.
+    fn starts(&self) -> Vec<Value> {
+        self.received().into_iter().map(|(s, _)| s).filter(is_start).collect()
+    }
+
+    fn wait_for_starts(&self, n: usize) -> Vec<Value> {
+        let end = Instant::now() + Duration::from_secs(30);
+        while self.starts().len() < n && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.starts()
+    }
+
+    fn received(&self) -> Vec<(Value, String)> {
         let mut out = Vec::new();
         for r in self.requests() {
             validate_request(&r);
@@ -133,6 +150,16 @@ impl Receiver {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+}
+
+fn is_start(sp: &Value) -> bool {
+    sp["endTimeUnixNano"].is_null()
+}
+
+impl Turn {
+    fn clock(&self) -> Clock {
+        self.chat_start("lfm3-test")
     }
 }
 
@@ -167,11 +194,34 @@ fn validate_request(r: &Value) {
         for ss in rs["scopeSpans"].as_array().unwrap() {
             for sp in ss["spans"].as_array().unwrap() {
                 total += 1;
-                validate_span(sp, mode);
+                if is_start(sp) {
+                    validate_start(sp);
+                } else {
+                    validate_span(sp, mode);
+                }
             }
         }
     }
     assert!(total <= 2000);
+}
+
+/// A span that only began: ids, parent, kind, time, the model or the tool's name. Nothing else, whatever the turn holds.
+fn validate_start(sp: &Value) {
+    let allowed = ["traceId", "spanId", "parentSpanId", "name", "kind", "startTimeUnixNano", "attributes"];
+    assert!(sp.as_object().unwrap().keys().all(|k| allowed.contains(&k.as_str())), "{sp}");
+    assert!(is_hex(sp["traceId"].as_str().unwrap(), 32) && is_hex(sp["spanId"].as_str().unwrap(), 16));
+    assert!(sp["startTimeUnixNano"].as_str().unwrap().parse::<u64>().unwrap() > 0);
+    let attrs: Vec<(&str, &str)> =
+        sp["attributes"].as_array().unwrap().iter().map(|a| (a["key"].as_str().unwrap(), a["value"]["stringValue"].as_str().unwrap())).collect();
+    let name = sp["name"].as_str().unwrap();
+    if let Some(m) = name.strip_prefix("chat ") {
+        assert_eq!(attrs, [("gen_ai.operation.name", "chat"), ("gen_ai.provider.name", "llama.cpp"), ("gen_ai.request.model", m)]);
+    } else if let Some(t) = name.strip_prefix("execute_tool ") {
+        assert_eq!(attrs, [("gen_ai.operation.name", "execute_tool"), ("gen_ai.tool.name", t), ("kalango.tool.name", t)]);
+    } else {
+        assert_eq!((name, attrs.len()), ("kalango.turn", 0));
+        assert!(sp["parentSpanId"].is_null());
+    }
 }
 
 fn validate_span(sp: &Value, mode: &str) {
@@ -232,7 +282,7 @@ fn validate_span(sp: &Value, mode: &str) {
         }
         assert!(list_attr(sp, "gen_ai.response.finish_reasons").is_some());
         for e in &events {
-            assert!(e["name"].as_str().unwrap().starts_with("gen_ai."), "{e}");
+            assert!(e["name"].as_str().unwrap().starts_with("gen_ai.") || e["name"] == "kalango.prompt.body", "{e}");
         }
     } else if let Some(tool) = name.strip_prefix("execute_tool ") {
         assert_eq!(op, Some("execute_tool"));
@@ -2359,4 +2409,263 @@ fn the_engines_system_prompt_keeps_the_minds_part_out_of_the_trace() {
         assert!(!raw.contains(gone), "{gone} went into a trace");
     }
     assert!(raw.contains("PROMPT-BASE-KEPT") && raw.contains("unit:cc33"), "the rest of the prompt and the ids are kept");
+}
+
+// ---------------------------------------------------------------- what is running now
+
+/// A sink to look into, with no receiver of its own to read from.
+fn setup_at(dir: tempfile::TempDir, path: &Path, tuning: Tuning) -> Setup {
+    Setup { _dir: dir, rx: Receiver { bodies: Default::default(), stop: Default::default() }, sink: Sink::start(path, tuning) }
+}
+
+#[test]
+fn a_running_turn_shows_each_call_when_it_begins_and_its_end_has_the_same_ids() {
+    let s = setup();
+    let t = begin(&s, Config::default(), "PEDIDO-DA-PESSOA");
+    let root = s.rx.wait_for_starts(1)[0].clone();
+    assert_eq!(root["name"], "kalango.turn");
+    let c = t.clock();
+    let chat = s.rx.wait_for_starts(2)[1].clone();
+    assert_eq!((&chat["name"], &chat["parentSpanId"]), (&json!("chat lfm3-test"), &root["spanId"]));
+    t.chat("lfm3-test", &msgs("PEDIDO-DA-PESSOA"), c, &reply("", &[("call-1", "arquivos.listar", json!({}))]));
+    t.observe(&Event::ToolStart {
+        tool: "arquivos.listar".into(),
+        args: json!({"caminho": "~/PASTA-DA-PESSOA"}),
+        level: "observar".into(),
+        description: "DESCRICAO-COM-CAMINHO".into(),
+    });
+    let tool = s.rx.wait_for_starts(3)[2].clone();
+    assert_eq!((&tool["name"], &tool["parentSpanId"]), (&json!("execute_tool arquivos.listar"), &chat["spanId"]));
+    let begun = s.rx.starts().iter().map(Value::to_string).collect::<String>();
+    for text in ["PEDIDO-DA-PESSOA", "PASTA-DA-PESSOA", "DESCRICAO-COM-CAMINHO"] {
+        assert!(!begun.contains(text), "{text} in a start: {begun}");
+    }
+    t.observe(&Event::ToolDone { tool: "arquivos.listar".into(), ok: true, text: "a.txt".into(), summary: String::new() });
+    t.end(&Ok(()));
+    let ended = s.rx.wait_for(3);
+    assert_eq!(ended.len(), 3, "one end for each start");
+    for start in [&root, &chat, &tool] {
+        let same: Vec<&Value> = ended.iter().map(|(e, _)| e).filter(|e| e["spanId"] == start["spanId"]).collect();
+        assert_eq!(same.len(), 1, "{start}");
+        for k in ["traceId", "parentSpanId", "name", "kind", "startTimeUnixNano"] {
+            assert_eq!(same[0][k], start[k], "{k} of {}", start["name"]);
+        }
+    }
+    assert_eq!(s.rx.starts().len(), 3, "no start after the end");
+    s.sink.flush(Duration::from_secs(10));
+    assert_eq!(s.sink.counters().sent, 3, "the counters count finished spans");
+}
+
+/// The type itself has no place for content. A new field, or a new kind of start, does not compile here: read
+/// `StartData`'s rule before adding it.
+#[test]
+fn a_start_has_no_place_for_content() {
+    for what in [Began::Turn, Began::Chat { model: "m".into() }, Began::Tool { name: "x.y".into() }] {
+        let start = StartData { trace_id: [1; 16], span_id: [2; 8], parent: None, what, start_ns: 5, privacy: "content" };
+        validate_start(&start.to_otlp());
+        let StartData { trace_id: _, span_id: _, parent: _, what, start_ns: _, privacy: _ } = start;
+        match what {
+            Began::Turn => {}
+            Began::Chat { model: _ } => {}
+            Began::Tool { name: _ } => {}
+        }
+    }
+}
+
+#[test]
+fn recording_off_sends_no_start_and_metadata_only_sends_the_same_starts() {
+    let s = setup();
+    let t = begin(&s, Config { record: false, content: true }, "oi");
+    let c = t.clock();
+    t.observe(&Event::ToolStart { tool: "arquivos.listar".into(), args: json!({}), level: "observar".into(), description: String::new() });
+    std::thread::sleep(Duration::from_millis(150));
+    t.chat("lfm3-test", &msgs("oi"), c, &reply("Oi.", &[]));
+    t.end(&Ok(()));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(s.rx.requests().is_empty(), "nothing is sent with the collection off, not even that a turn began");
+    let t = begin(&s, Config { record: true, content: false }, "oi");
+    let _c = t.clock();
+    assert_eq!(s.rx.wait_for_starts(2).len(), 2);
+    assert!(s.rx.received().iter().all(|(_, mode)| mode == "metadata"));
+}
+
+#[test]
+fn a_turn_with_a_secret_starts_its_calls_without_a_word_of_it() {
+    let s = setup();
+    let t = begin(&s, Config::default(), "qual a senha do banco?");
+    t.set_prompt(&prompt());
+    call_tool(&t, "cofre.ler", json!({"nome": "ENTRADA-DO-COFRE"}), true, "SENHA-DO-COFRE-9");
+    let c = t.clock();
+    t.observe(&Event::ToolStart {
+        tool: "arquivos.escrever".into(),
+        args: json!({"texto": "SENHA-DO-COFRE-9"}),
+        level: "usuario".into(),
+        description: String::new(),
+    });
+    let starts = s.rx.wait_for_starts(3);
+    assert!(starts.iter().any(|x| x["name"] == "execute_tool arquivos.escrever"), "{starts:?}");
+    t.observe(&Event::ToolDone { tool: "arquivos.escrever".into(), ok: true, text: "ok".into(), summary: String::new() });
+    t.chat("lfm3-test", &msgs("qual a senha do banco?"), c, &reply("SENHA-DO-COFRE-9", &[]));
+    t.end(&Ok(()));
+    let spans = s.rx.wait_for(4);
+    let raw = s.rx.raw();
+    assert!(!raw.contains("SENHA-DO-COFRE-9") && !raw.contains("ENTRADA-DO-COFRE"));
+    let chat = by_name(&spans, "chat")[0];
+    assert_eq!(s_attr(chat, "kalango.prompt.name"), Some("teste.sistema"));
+    assert!(!raw.contains("kalango.prompt.body"), "a turn with a secret does not carry the prompt's text");
+}
+
+/// A connector names its tools: the name goes in the start as in the finished span, and one that looks like a
+/// credential takes neither out of the process.
+#[test]
+fn a_connectors_tool_name_is_treated_in_a_start_as_in_a_finished_span() {
+    let s = setup();
+    let token = concat!("ghp", "_abcdefghijklmnopqrstuvwxyz0123456789");
+    let t = begin(&s, Config::default(), "oi");
+    for name in ["gmail.listar".to_string(), format!("gmail.{token}")] {
+        t.observe(&Event::ToolStart { tool: name.clone(), args: json!({}), level: "usuario".into(), description: String::new() });
+        s.rx.wait_for_starts(2);
+        std::thread::sleep(Duration::from_millis(80));
+        t.observe(&Event::ToolDone { tool: name, ok: true, text: "ok".into(), summary: String::new() });
+    }
+    t.end(&Ok(()));
+    let spans = s.rx.wait_for(2);
+    s.sink.flush(Duration::from_secs(10));
+    assert_eq!(by_name(&spans, "execute_tool").len(), 1);
+    let names: Vec<Value> = s.rx.starts().iter().map(|x| x["name"].clone()).collect();
+    assert_eq!(names, ["kalango.turn", "execute_tool gmail.listar"]);
+    assert!(!s.rx.raw().contains(token));
+    assert_eq!(s.sink.counters().dropped, 1, "the finished span that could not go, once");
+}
+
+#[test]
+fn a_short_call_goes_once_and_a_start_takes_no_finished_spans_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("traind.sock");
+    let _rx = Receiver::start(&path, Mode::Stall);
+    // (the sender waits for more until told: what is in the queue stays there to be looked at)
+    let s = setup_at(dir, &path, Tuning { capacity: 4, linger: Duration::from_secs(60), ..fast() });
+    let kinds = || s.sink.shared.q.lock().unwrap().items.iter().map(Queued::finished).collect::<Vec<_>>();
+    let t = begin(&s, Config::default(), "oi");
+    assert_eq!(kinds(), [false], "the turn began");
+    for n in 1..=3 {
+        call_tool(&t, "arquivos.listar", json!({}), true, "ok");
+        assert_eq!(kinds().len(), 1 + n, "a call that ended before its start went is one span");
+    }
+    assert_eq!(kinds(), [false, true, true, true]);
+    let _c = t.clock();
+    assert_eq!(kinds(), [false, true, true, true], "no room: the start is left out");
+    call_tool(&t, "arquivos.listar", json!({}), true, "ok");
+    assert_eq!(kinds(), [true; 4]);
+    assert_eq!(s.sink.counters().dropped, 0, "only the turn's start left, and it is not a loss");
+}
+
+/// With the receiver down, a start that could not go does not hold back the finished spans behind it.
+#[test]
+fn a_start_that_failed_loses_no_finished_span() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("traind.sock");
+    drop(UnixListener::bind(&path).unwrap());
+    let s = setup_at(dir, &path, Tuning { retry_base: Duration::from_secs(60), retry_max: Duration::from_secs(60), ..fast() });
+    let t = begin(&s, Config::default(), "oi");
+    let waiting = || {
+        let q = s.sink.shared.q.lock().unwrap();
+        !q.items.is_empty() || q.inflight
+    };
+    while waiting() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(s.sink.counters(), Counters::default(), "a start lost is not a span lost");
+    let rx = Receiver::start(&path, Mode::Ok);
+    t.end(&Ok(()));
+    s.sink.flush(Duration::from_secs(10));
+    assert_eq!(rx.wait_for(1).len(), 1);
+    assert_eq!((s.sink.counters().sent, s.sink.counters().dropped), (1, 0));
+}
+
+// ---------------------------------------------------------------- the registered prompt
+
+fn prompt() -> Arc<Prompt> {
+    Arc::new(Prompt { name: "teste.sistema".into(), version: 3, body: "TEXTO-FIXO, em {language}.".into() })
+}
+
+#[test]
+fn each_model_call_names_its_prompt_and_the_text_goes_once_and_only_as_content() {
+    for content in [true, false] {
+        let s = setup();
+        let t = begin(&s, Config { record: true, content }, "oi");
+        t.set_prompt(&prompt());
+        // a call that failed has no content, so the text waits for the next one
+        let c = t.clock();
+        let running = s.rx.wait_for_starts(2).iter().map(Value::to_string).collect::<String>();
+        assert!(!running.contains("teste.sistema") && !running.contains("TEXTO-FIXO"), "never in a start");
+        t.chat("lfm3-test", &msgs("oi"), c, &Err("caiu".into()));
+        full_turn(&t, "oi", "arquivos.listar", "a.txt");
+        let spans = s.rx.wait_for(5);
+        let chats = by_name(&spans, "chat");
+        assert_eq!(chats.len(), 3);
+        for c in &chats {
+            assert_eq!(s_attr(c, "kalango.prompt.name"), Some("teste.sistema"));
+            assert_eq!(attr(&c["attributes"], "kalango.prompt.version").unwrap()["intValue"], "3");
+        }
+        // (the first event of its call: after a message that ends in "senha:", it would read as the password)
+        let bodies: Vec<Value> = spans
+            .iter()
+            .flat_map(|(x, _)| x["events"].as_array().cloned().unwrap_or_default().into_iter().enumerate())
+            .filter(|(_, e)| e["name"] == "kalango.prompt.body")
+            .inspect(|(at, _)| assert_eq!(*at, 0))
+            .map(|(_, e)| e)
+            .map(|e| attr(&e["attributes"], "body").unwrap()["stringValue"].clone())
+            .collect();
+        assert_eq!(bodies, if content { vec![json!("TEXTO-FIXO, em {language}.")] } else { vec![] }, "content: {content}");
+    }
+}
+
+// ---------------------------------------------------------------- what a turn costs
+
+/// Measured, not asserted (`--ignored --nocapture`): what the capture adds to the engine's thread in one turn (two model
+/// calls and a tool), by the state of the receiver. The same code runs before and after a change to the exporter.
+#[test]
+#[ignore]
+fn measure_the_cost_of_a_turn_by_receiver_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let prompt = "Uma frase do prompt do sistema, com palavras comuns. ".repeat(120);
+    let input = vec![json!({"role": "system", "content": prompt}), json!({"role": "user", "content": "liste meus arquivos"})];
+    for state in ["off", "absent", "dead", "stalled", "up"] {
+        let path = dir.path().join(format!("{state}.sock"));
+        let _rx = match state {
+            "dead" => {
+                drop(UnixListener::bind(&path).unwrap());
+                None
+            }
+            "stalled" => Some(Receiver::start(&path, Mode::Stall)),
+            "up" => Some(Receiver::start(&path, Mode::Ok)),
+            _ => None,
+        };
+        let sink = Sink::start(&path, Tuning::default());
+        let s = Setup { _dir: tempfile::tempdir().unwrap(), rx: Receiver { bodies: Default::default(), stop: Default::default() }, sink };
+        let cfg = Config { record: state != "off", content: true };
+        let mut times = Vec::new();
+        for _ in 0..3000 {
+            let started = Instant::now();
+            let t = begin(&s, cfg, "liste meus arquivos");
+            let c = t.clock();
+            t.chat("lfm3", &input, c, &reply("", &[("call-1", "arquivos.listar", json!({"caminho": "~/Documentos"}))]));
+            call_tool(&t, "arquivos.listar", json!({"caminho": "~/Documentos"}), true, "a.txt b.txt");
+            let c = t.clock();
+            t.chat("lfm3", &input, c, &reply("Pronto.", &[]));
+            t.end(&Ok(()));
+            times.push(started.elapsed());
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        times.sort();
+        let us = |d: Duration| d.as_secs_f64() * 1e6;
+        eprintln!(
+            "turn cost, receiver {state:8}: p50 {:7.1} us, p99 {:7.1} us, max {:8.1} us ({:?})",
+            us(times[1500]),
+            us(times[2970]),
+            us(times[2999]),
+            s.sink.counters()
+        );
+    }
 }

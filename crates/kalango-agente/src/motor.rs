@@ -88,12 +88,30 @@ pub fn max_steps() -> usize {
     agent_prefs()["passos_por_pedido"].as_u64().map(|n| n.clamp(4, 48) as usize).unwrap_or(MAX_STEPS)
 }
 
-/// How long the answers are (Agents › Settings › General › Answers), in the person's language.
-fn answer_rule(language: &str) -> String {
-    match agent_prefs()["respostas"].as_str() {
-        Some("curtas") => trf_model("Answer in one or two sentences, in the person's language ({language}).", &[("language", language.into())]),
-        Some("detalhadas") => trf_model("Answer in detail, in the person's language ({language}): say how you got to the answer and suggest a next step.", &[("language", language.into())]),
-        _ => trf_model("Answer briefly, in the person's language ({language}).", &[("language", language.into())]),
+/// How long the answers are (Agents › Settings › General › Answers).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AnswerStyle {
+    Short,
+    Brief,
+    Detailed,
+}
+
+impl AnswerStyle {
+    fn chosen() -> AnswerStyle {
+        match agent_prefs()["respostas"].as_str() {
+            Some("curtas") => AnswerStyle::Short,
+            Some("detalhadas") => AnswerStyle::Detailed,
+            _ => AnswerStyle::Brief,
+        }
+    }
+}
+
+/// What the model is told about it, in the person's language.
+fn answer_rule(style: AnswerStyle, language: &str) -> String {
+    match style {
+        AnswerStyle::Short => trf_model("Answer in one or two sentences, in the person's language ({language}).", &[("language", language.into())]),
+        AnswerStyle::Detailed => trf_model("Answer in detail, in the person's language ({language}): say how you got to the answer and suggest a next step.", &[("language", language.into())]),
+        AnswerStyle::Brief => trf_model("Answer briefly, in the person's language ({language}).", &[("language", language.into())]),
     }
 }
 /// Turns in a row where every call failed: the agent is going in circles (stop and ask the person).
@@ -965,7 +983,30 @@ fn api_tool(t: &Tool) -> Value {
     json!({"type": "function", "function": {"name": api_name(&t.name), "description": kalango_i18n::for_model(&t.description), "parameters": t.schema}})
 }
 
-fn system_prompt(kalangod_instructions: &str) -> String {
+/// The number of the system prompt's fixed text (`system_prompt_text` with its blanks). **Any change to that text, in
+/// English or in a language the model gets (`tr_model`), takes the next number**: Kalango Train keeps one text per
+/// version, the first one it got, and compares versions by it. `the_text_of_a_prompt_version_never_changes` fails until
+/// it is raised.
+const PROMPT_VERSION: i64 = 1;
+
+/// The system prompt as Kalango Train registers it: the fixed sentences, with `{language}`, `{folders}` and
+/// `{kalangod_instructions}` where the person's data goes (their folders' paths; their user name is in kalangod's
+/// instructions). The notes of one request, the memory and the Mind's part are added after it and are not in it. Its
+/// name says which of the texts it is: the language it is written in and the length of the answers.
+fn prompt_template(style: AnswerStyle) -> crate::traces::Prompt {
+    let length = match style {
+        AnswerStyle::Short => "short",
+        AnswerStyle::Brief => "brief",
+        AnswerStyle::Detailed => "detailed",
+    };
+    crate::traces::Prompt {
+        name: format!("kalango.agent.system.{}.{length}", kalango_i18n::model_locale()),
+        version: PROMPT_VERSION,
+        body: system_prompt_text(style, "{language}", "{folders}", "{kalangod_instructions}"),
+    }
+}
+
+fn system_prompt(style: AnswerStyle, kalangod_instructions: &str) -> String {
     // the language the person chose for the answers (Settings › System › Date and language), else the system's
     let chosen = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
         .and_then(|d| std::fs::read(d.join("kalango/configuracoes.json")).ok())
@@ -976,6 +1017,11 @@ fn system_prompt(kalangod_instructions: &str) -> String {
     let system = std::env::var("LANGUAGE").ok().and_then(|l| l.split(':').next().map(str::to_string)).filter(|l| !l.is_empty())
         .or_else(|| ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|l| !l.is_empty())));
     let language = chosen.or(system).map(|l| kalango_i18n::answer_language(&l)).unwrap_or_else(|| "English".to_string());
+    system_prompt_text(style, &language, &folders_list(), kalangod_instructions)
+}
+
+/// The system prompt's text: the one place it is written, for the model and (with its blanks) for `prompt_template`.
+fn system_prompt_text(style: AnswerStyle, language: &str, folders: &str, kalangod_instructions: &str) -> String {
     [
         tr_model("You are the KalangoOS agent. You act on this computer only through the tools offered; each one goes through kalangod, which checks the level, asks the person when needed and records everything in the timeline, where it can be undone."),
         tr_model("Use a tool when the request needs information about the computer or a change to it; do not make up results. Call one tool at a time and wait for its result."),
@@ -986,15 +1032,15 @@ fn system_prompt(kalangod_instructions: &str) -> String {
         tr_model("Words in brackets in a page's text are its icons and images ([Gol], [yellowcard], [substituição]): they say what each line is. Say only what the pages you read say: never complete a list, a name or a number from memory, and say what you did not find."),
         tr_model("Write web searches in the language of the request, in plain words (the team, the subject, \"último jogo\"), not with full dates. Open the best result instead of searching again. When the exact day asked has nothing (no game yesterday), say so and give the latest one you found, with its date."),
         tr_model("When you report what a file or page says, keep its facts exactly as written (numbers, dates, names, and whether something rose, fell or stayed the same); do not add conclusions it does not state."),
-        &answer_rule(&language),
-        &folders_note(),
+        &answer_rule(style, language),
+        &folders_note(folders),
         kalangod_instructions,
     ].join("\n\n")
 }
 
 /// The person's folders as paths the tools take (a small model made one up from the computer's name: "/home-MS-7C95").
 /// From user-dirs.dirs, with "~"; in a session test, the test area's (absolute: kalangod's "~" is the real home).
-fn folders_note() -> String {
+fn folders_list() -> String {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let area = std::env::var_os("KALANGO_AREA_TESTE").map(std::path::PathBuf::from);
     let config = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"));
@@ -1002,11 +1048,13 @@ fn folders_note() -> String {
     let mut lista = person_folders(&dirs, area.as_deref());
     // (the home too: "my .bashrc" is there)
     lista.insert(0, "~ (home)".into());
-    if lista.is_empty() {
-        return String::new();
-    }
+    lista.join(", ")
+}
+
+/// What the model is told about those folders.
+fn folders_note(folders: &str) -> String {
     // (commands write only in the work folders, the approved project folders and their own TMPDIR: kalangod's allowlist)
-    trf_model("The person's folders: {list}. Use these paths (absolute or starting with ~); never build one from the computer's name.", &[("list", lista.join(", "))])
+    trf_model("The person's folders: {list}. Use these paths (absolute or starting with ~); never build one from the computer's name.", &[("list", folders.into())])
         + " " + tr_model("Commands you run write only in these work folders (not elsewhere in the home), in the project folders the person approved and in $TMPDIR; to work in another folder, ask for it first with tarefas__pedir_pasta.")
 }
 
@@ -1138,6 +1186,8 @@ pub struct Agent {
     flow_created: bool,
     /// the system prompt without the per-request part (actions turned off)
     base_prompt: String,
+    /// what of `base_prompt` is fixed, for the traces
+    prompt_template: std::sync::Arc<crate::traces::Prompt>,
     /// keeps a turned-off move from being rebuilt as copy + trash
     moves: crate::composed::MoveGuard,
     /// the old memory (memoria.json) was offered to Kalango Mind's review queue in this process
@@ -1510,9 +1560,10 @@ impl Agent {
 
     /// The agent over a kalangod connection and a model, with no connector yet (`new` opens them).
     fn with(kalangod: Box<dyn Gate>, instructions: &str, model: Model, tools: Vec<Tool>, n_ctx: usize) -> Agent {
-        let base_prompt = system_prompt(instructions);
+        let style = AnswerStyle::chosen();
+        let base_prompt = system_prompt(style, instructions);
         let messages = vec![json!({"role": "system", "content": base_prompt})];
-        Agent { kalangod, model, tools, messages, person_text: String::new(), taint: Default::default(), last_request: String::new(), draft_open: false, draft_nudges: 0, force_plan: false, force_conclude: false, force_propose: false, no_block: false, unsupported_named: false, flow_created: false, allow_web: true, next_ask: 0, d1_auto_in_request: 0, base_prompt, moves: Default::default(), mind_migrated: false, external_at_request: 0, mind_external_at_request: 0, offered_options: Offered::default(), request_chosen: false,
+        Agent { kalangod, model, tools, messages, person_text: String::new(), taint: Default::default(), last_request: String::new(), draft_open: false, draft_nudges: 0, force_plan: false, force_conclude: false, force_propose: false, no_block: false, unsupported_named: false, flow_created: false, allow_web: true, next_ask: 0, d1_auto_in_request: 0, base_prompt, prompt_template: prompt_template(style).into(), moves: Default::default(), mind_migrated: false, external_at_request: 0, mind_external_at_request: 0, offered_options: Offered::default(), request_chosen: false,
             conectores: Vec::new(), conectores_assinatura: Default::default(), desligadas: Vec::new(), conversa: None, autonomia: None, escopo: Escopo::default(), simular: false, buscas_seguidas: 0, resultados_busca: Vec::new(), fontes: String::new(), conferida: false, buscas: 0, consultas: Vec::new(), lidas: 0, plan: Vec::new(), plan_done: 0, nome: None,
             context: context::State::default(), n_ctx, search: false, largest_prompt: 0, tail_note: String::new(),
             trace: crate::traces::Turn::disabled(), trace_conv: crate::traces::Conversation::new(), pasted: PasteMarks::default() }
@@ -2083,6 +2134,7 @@ impl Agent {
             session: &self.trace_conv.session, agent: &self.agent_name_id(), index: self.trace_conv.turns, request, tools: &self.tools, local_tools,
             connectors: self.conectores.iter().map(|c| c.nome.clone()).collect(), taint: self.trace_conv.taint.clone(), secret: self.trace_conv.secret, pasted,
         });
+        self.trace.set_prompt(&self.prompt_template);
         // (a secret tool's result already in the kept history marks the turn, whatever the earlier turns recorded: they may
         // have been paused)
         if self.trace.is_on() && !self.trace_conv.secret && crate::traces::context_has_secret(&self.messages) {
@@ -2345,7 +2397,7 @@ impl Agent {
             self.force_plan = false;
             self.force_conclude = false;
             self.force_propose = false;
-            let chat_clock = self.trace.clock();
+            let chat_clock = self.trace.chat_start(&self.model.name);
             let chat_result = self.model.chat(&window.messages, &turn_tools, required);
             self.trace.chat_marked(&self.model.name, &window.messages, &window.marks, chat_clock, &chat_result);
             let Reply { content, tool_calls, cut, tokens, prompt_tokens, evaluated } = chat_result?;
@@ -2964,6 +3016,64 @@ mod tests {
         assert!(e.check("web.ler", &serde_json::json!({"url": "https://exemplo.org/"})).is_err());
         assert!(e.check("web.buscar", &serde_json::json!({"consulta": "x"})).is_err(), "a search is another site");
         assert!(Escopo::default().check("web.buscar", &serde_json::json!({"consulta": "x"})).is_ok());
+    }
+
+    use super::{prompt_template, system_prompt_text, Agent, AnswerStyle, Client, Model};
+
+    const STYLES: [AnswerStyle; 3] = [AnswerStyle::Short, AnswerStyle::Brief, AnswerStyle::Detailed];
+
+    /// The text of each version of the system prompt, by name: Kalango Train keeps the first text it gets for a version.
+    /// This failing means the text changed (here or in `pt_BR.json`): raise `PROMPT_VERSION` and write the new digests.
+    const PROMPT_TEXTS: (i64, [(&str, &str); 6]) = (1, [
+        ("kalango.agent.system.en.short", "d65e7462f23f207c5537bbed8a0bbba2e415f55d1ca0c0c8798ad25ea4d4dd2d"),
+        ("kalango.agent.system.en.brief", "6340e931b6d7fc1a8e399801231b4b031a97d84cbee2be727f64e9aeb9a574ee"),
+        ("kalango.agent.system.en.detailed", "7184164f1172bf104083a7932e9c053e3755a4384b543d7a1d57af20b99ff89c"),
+        ("kalango.agent.system.pt_BR.short", "65a75731838d676b24f2a42f95848df056d3157ba038c3c15b0f4f5b3da21260"),
+        ("kalango.agent.system.pt_BR.brief", "1ef13a28e02a3b289cdd9403bd018c90e8ff70725dbac03e28a83a74469f5e35"),
+        ("kalango.agent.system.pt_BR.detailed", "1334828bac4cd2b4c6bd19502f655b4e597a83dda5ecec2a32155bf87729733a"),
+    ]);
+
+    /// (the language is read once per process: `the_text_of_a_prompt_version_never_changes` runs this in each)
+    #[test]
+    fn the_prompt_texts_of_this_language() {
+        let wrong: Vec<String> = STYLES.map(prompt_template).iter().filter_map(|p| {
+            assert_eq!(p.version, PROMPT_TEXTS.0, "{}", p.name);
+            let digest = crate::traces_redact::sha256_hex(p.body.as_bytes());
+            let known = PROMPT_TEXTS.1.iter().find(|(n, _)| *n == p.name).unwrap_or_else(|| panic!("{} is not listed", p.name)).1;
+            (known != digest).then(|| format!("{} {digest}", p.name))
+        }).collect();
+        assert!(wrong.is_empty(), "the text changed; raise PROMPT_VERSION: {wrong:#?}");
+    }
+
+    #[test]
+    fn the_text_of_a_prompt_version_never_changes() {
+        for language in ["en", "pt_BR", "ja"] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "motor::tests::the_prompt_texts_of_this_language"])
+                .env("LANGUAGE", language).env("LC_ALL", language).output().unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{language}: {text}");
+        }
+    }
+
+    /// What is registered is the prompt the model gets, with blanks where the person's data is: filling them gives the
+    /// same text, and the agent's own data is in none of it.
+    #[test]
+    fn the_registered_prompt_is_the_models_with_blanks_for_the_persons_data() {
+        for style in STYLES {
+            let (language, folders, said) = ("Klingon", "~/PASTA-DE-ANA (documents)", "connected as 'ana' (uid 1234)");
+            let template = prompt_template(style);
+            for blank in ["{language}", "{folders}", "{kalangod_instructions}"] {
+                assert_eq!(template.body.matches(blank).count(), 1, "{blank}");
+            }
+            let filled = template.body.replace("{language}", language).replace("{folders}", folders).replace("{kalangod_instructions}", said);
+            assert_eq!(filled, system_prompt_text(style, language, folders, said));
+        }
+        // and the agent has the one it was made with
+        let agent = Agent::with(Box::new(Client::detached()), "connected as 'ana' (uid 1234)", Model::detached(), vec![], 8192);
+        let (before, after) = agent.prompt_template.body.split_once("{language}").unwrap();
+        let after = after.split("{folders}").next().unwrap();
+        assert!(agent.base_prompt.starts_with(before) && agent.base_prompt.contains(after) && agent.base_prompt.contains("uid 1234"));
+        assert!(!agent.prompt_template.body.contains("uid 1234") && !agent.prompt_template.body.contains("~/"), "{}", agent.prompt_template.body);
     }
 
     #[test]

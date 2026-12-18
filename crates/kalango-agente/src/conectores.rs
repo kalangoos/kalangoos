@@ -79,7 +79,10 @@ impl Conector {
     /// Starts the connector through kalangod's bridge, does the MCP handshake and lists its tools.
     pub fn abrir(manifesto: &std::path::Path) -> Result<Conector, String> {
         let nome = manifesto.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut child = Command::new(kalangod_bin()).args(["conector", "rodar"]).arg(manifesto)
+        let mut cmd = Command::new(kalangod_bin());
+        // (a third party's program: nothing this process was started with is its business)
+        crate::modelo::keep_only_stdio(&mut cmd);
+        let mut child = cmd.args(["conector", "rodar"]).arg(manifesto)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("kalangod: {e}"))?;
         let w = child.stdin.take().ok_or("stdin")?;
         let out = child.stdout.take().ok_or("stdout")?;

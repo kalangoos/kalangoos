@@ -1030,6 +1030,22 @@ fn registrar_uso(modelo: &str, v: &Value) {
     }
 }
 
+/// The child gets its standard input, outputs and nothing else of this process. What the engine opens is closed in a
+/// child already (`O_CLOEXEC`), but what the engine itself was started with is not: a lock or a file of whoever ran it
+/// stayed held by the model server, which lives on after the engine ends.
+pub fn keep_only_stdio(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: between fork and exec, a single system call with constant arguments (async-signal-safe, no allocation).
+    // The descriptors are marked to close at the exec, not closed: the standard library still reports an exec that
+    // fails through one of them. (A kernel without it, before 5.11, starts the child as before.)
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC);
+            Ok(())
+        });
+    }
+}
+
 /// Starts llama-server in the background, detached from this process (it serves later requests too), on the
 /// Unix socket only. The whole context; --fit puts on the GPU as many layers and as much of the cache as the free
 /// memory allows and leaves the rest on the CPU.
@@ -1056,6 +1072,7 @@ fn start_server(bin: &Path, model: &Path, projector: Option<&Path>, sock: &Path,
         // a decision prompt is evaluated in one batch (images and audio included)
         cmd.args(["--batch-size", &ctx.to_string(), "--ubatch-size", &ctx.to_string()]);
     }
+    keep_only_stdio(&mut cmd);
     // its own session, so closing the terminal or the shell does not take the model down
     use std::os::unix::process::CommandExt;
     unsafe {
@@ -1370,6 +1387,57 @@ mod server_tests {
         assert_eq!(main_checkout(dir.path()), Some(PathBuf::from("/src/kalangoos")));
         std::fs::create_dir_all(dir.path().join("plain/.git")).unwrap();
         assert_eq!(main_checkout(&dir.path().join("plain")), None, "a main checkout is no worktree");
+    }
+}
+
+#[cfg(test)]
+mod descriptor_tests {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    /// Runs alone, in the process `nothing_the_engine_was_started_with_reaches_its_long_lived_children` starts with a
+    /// descriptor of its own left open: what each child of the engine has open is written in the test's folder.
+    #[test]
+    #[ignore = "run by nothing_the_engine_was_started_with_reaches_its_long_lived_children"]
+    fn children_say_what_they_have_open() {
+        let dir = std::path::PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap());
+        let server = dir.join("server");
+        std::fs::write(&server, "#!/bin/sh\nexec ls -l /proc/self/fd\n").unwrap();
+        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut child = super::start_server(&server, &dir.join("m.gguf"), None, &dir.join("run/m.sock"), 512, "server.log", false).unwrap();
+        assert!(child.wait().unwrap().success());
+        std::fs::copy(super::data_dir().join("server.log"), dir.join("server.txt")).unwrap();
+        // the same for a connector (it is started through kalangod, here a script that only lists and ends)
+        let _ = crate::conectores::Conector::abrir(&dir.join("teste.toml"));
+    }
+
+    #[test]
+    fn nothing_the_engine_was_started_with_reaches_its_long_lived_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let kalangod = dir.path().join("kalangod");
+        std::fs::write(&kalangod, format!("#!/bin/sh\nls -l /proc/self/fd > {}/connector.txt\n", dir.path().display())).unwrap();
+        std::fs::set_permissions(&kalangod, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let held = std::fs::File::create(dir.path().join("SOMEONES-LOCK")).unwrap();
+        let fd = held.as_raw_fd();
+        let mut engine = Command::new(std::env::current_exe().unwrap());
+        engine.args(["--ignored", "--exact", "modelo::descriptor_tests::children_say_what_they_have_open"])
+            .env("XDG_DATA_HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("HOME", dir.path()).env("KALANGOD_BIN", &kalangod);
+        // SAFETY: fcntl on a descriptor this test keeps open, between fork and exec: the engine alone gets it.
+        unsafe {
+            engine.pre_exec(move || {
+                libc::fcntl(fd, libc::F_SETFD, 0);
+                Ok(())
+            });
+        }
+        let out = engine.output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        for child in ["server.txt", "connector.txt"] {
+            let open = std::fs::read_to_string(dir.path().join(child)).unwrap();
+            assert!(open.contains("/proc/"), "{child}: {open}");
+            assert!(!open.contains("SOMEONES-LOCK"), "{child} holds what the engine was started with: {open}");
+        }
     }
 }
 
