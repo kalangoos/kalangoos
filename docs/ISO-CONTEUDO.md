@@ -439,21 +439,33 @@ com o "Abrir com" do KalangoOS (`AppChooser` no portal do shell, `app_chooser.rs
 sistema"): o último app usado já marcado, ↑ ↓ e Enter, e "Lembrar para arquivos .md" grava o padrão do tipo no
 `mimeapps.list` e avisa o portal (tabela `desktop-used-apps`), que para de perguntar.
 
-### 6.2 O que a VM provou (rodadas de 2026-12-11 a 2026-12-15)
+### 6.2 O que a VM provou (rodadas de 2026-12-11 a 2026-12-18)
 
 `imagem/testar-iso.sh instalar`, nas partes `ao-vivo` e `instalado` (kernel 7.3.4-kalango, eBPF LSM ativo): com uma ISO
-montada localmente, numa VM sem rede (só as conferências de DNS falham, por isso), e na esteira da release, que monta a
-ISO e roda a mesma lista numa VM com rede. As fotos da tela da VM ficam na pasta da rodada (`target/iso/teste-*/`); a
-esteira as guarda quando a rodada falha. A última rodada (15/12) usou a ISO do commit 3794c21 com o Mind do #5
-(37b4018) e o Remote do #17 (385da1b), antes do kalango-remote#18; o que este documento descreve depois disso, e que
-nenhuma VM rodou, está na lista do fim desta seção.
+montada localmente e na esteira da release, que monta a ISO e roda a mesma lista numa VM com rede. As fotos da tela da
+VM ficam na pasta da rodada (`target/iso/teste-*/`); a esteira as guarda quando a rodada falha.
+
+A última rodada local (18/12) usou a ISO do commit 709da8b com o Mind de 073b1ce (o `MIND_REF`), o Remote de c48d025
+(o `REMOTE_REF`, com o kalango-remote#18), o Audio de 3e68e34 (o `AUDIO_REF`) e o niri do fork no commit fixado em
+`imagem/dependencias.sh` (cfc21a0), com os três modelos que o plano do teste escolhe dentro dela (texto, voz e visão,
+por `KALANGO_IMAGEM_MODELOS`: uma ISO só local). A VM tinha rede, e o `imagem/testar-iso.sh instalar` rodou como está
+no repositório: as 94 conferências passaram, as de DNS inclusive (ao vivo e no sistema instalado), que as rodadas de
+11 a 15/12, numa VM sem rede, não tinham como passar. Doze programas do sistema instalado (o shell, o `kalangod`, o
+motor, a tela de aprovação, o instalador, o niri, o Remote e o núcleo dele, o Audio e os três do Mind) foram conferidos
+pelo SHA-256 contra os compilados desses commits; o núcleo do Remote veio de uma compilação de antes, do commit
+2d962ab, e nada dele mudou até o c48d025.
+
+Uma primeira rodada do mesmo dia parou em 93 de 94. A conferência do "Importar chave existente" do Remote, que nunca
+tinha rodado, procurava a linha do auxiliar com um `$` que não casa antes do `\r` com que o console serial termina
+cada linha: tudo o que ela olha estava certo. A expressão foi corrigida, e a rodada seguinte, com a mesma ISO, é a das
+94. Dessa rodada em diante o tom que o Audio grava é conferido também pela frequência.
 
 - **Os arquivos**: os três programas sem biblioteca faltando, as unidades e os drop-ins, o atalho, os ícones, a pasta de
   `/etc/skel`, a licença, o `NOTICE`, as crates e o `COMMIT` igual ao `MIND_REF` do `release.yml`; a condição que deixa as
   contas de sistema, como a da tela de entrada, sem o soquete é conferida no arquivo (a sessão da tela de entrada não).
 - **O serviço sob demanda**: o soquete aberto (0600) e o serviço **parado** até o primeiro pedido; o primeiro pedido da
   linha de comando da pessoa o sobe, e é ele que responde, em `app.slice/kalango-knowd.service`, com `memory.high`,
-  `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 7,9 MB** de RAM depois de responder (7,9 MB em 15/12).
+  `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 8,4 MB** de RAM depois de responder (8,4 MB em 18/12).
 - **O portão, pelo caminho por onde os agentes desta imagem chegam ao sistema** (o `kalangod`, com a pessoa aprovando
   cada chamada). Primeiro os controles: um comando lê e escreve numa pasta de trabalho, a ferramenta de arquivos lê um
   arquivo da pessoa, as variáveis que o próprio comando põe (`env`) chegam a ele, e o mesmo `systemd-run --user` roda
@@ -473,6 +485,10 @@ nenhuma VM rodou, está na lista do fim desta seção.
 - **O app** abre pelo atalho com o ambiente do shell (como o lançador o abre), com a janela `os.kalango.Mind` no niri e o
   ícone na dock (foto `mind-app.png`); o lançador o mostra e a Central de Apps o tem como instalado, pelo
   que os dois leem do GIO da sessão (`apps.rs` e `app_store_data.rs`), sem foto dessas telas.
+- **A Central de Apps com e sem o app** (18/12, à mão, fora da lista do teste; duas fotos da tela da VM): a busca por
+  "Mind" (`kalango-shell loja Mind`) mostra o cartão do Kalango Mind com "Abrir"; com o atalho tirado de
+  `/usr/share/applications` (o que a Central lê como instalado) e posto de volta depois, o GIO da sessão deixa de ter o
+  app e a mesma busca mostra o cartão sem botão, com "Não instalado · vem com o KalangoOS".
 - **O portal**: o da sessão usa o `kalangoos-portals.conf` e carrega os backends sem link quebrado, e nem o diário da sessão
   nem o do app trazem uma recusa dele. Com o mesmo pedido que o app faz (um script
   na sessão, não um clique no app), um registro abre no Editor sem perguntar (`OpenURI.OpenFile`), "Abrir a pasta" (a
@@ -486,12 +502,19 @@ nenhuma VM rodou, está na lista do fim desta seção.
 - **O trabalho pesado do Mind num escopo próprio**: a importação de 6000 notas inventadas roda no binário do serviço
   (`/proc/<pid>/exe --background-job`), num escopo `kalango-conhecimento-<pid>-<n>.scope` da `app.slice` preso ao
   serviço (`BindsTo=`), com `memory.high` 512 MB, `memory.max` 768 MB, `cpu.weight` 20, `io.weight` 20, `nice` 10,
-  `oom_score_adj` 500 e `ManagedOOMMemoryPressure=kill`; pico de **63 MB** no escopo e **7,0 s** do pedido à resposta em 15/12 (9,8 s numa rodada de antes).
+  `oom_score_adj` 500 e `ManagedOOMMemoryPressure=kill`; pico de **53 a 67 MB** no escopo e **5,8 a 6,0 s** do pedido à
+  resposta nas duas rodadas de 18/12 (63 MB e 7,0 s em 15/12).
+- **O `systemd-oomd` e o trabalho do Mind** (`mind_oomd`, 18/12, a primeira vez): com uma importação de 20000 notas
+  inventadas abrindo o escopo do trabalho, um processo que quer mais que o `MemoryHigh` do escopo (512 MB) e menos que o
+  `MemoryMax` dele, e que lê um arquivo próprio sem parar, é posto nesse escopo de fora, como root. O `systemd-oomd`
+  encerra só esse escopo (`kalango-conhecimento-<pid>-<n>.scope`, a única linha `Killed` do diário dele), 43 a 44 s
+  depois do começo da conferência; o serviço do Mind segue o mesmo processo e responde, e o niri, o shell e a tela de
+  aprovação seguem os mesmos processos. A pressão vem de fora, não de um cofre de verdade (seção 6.3).
 - **A sessão**: o gerenciador da pessoa tem o controlador `io`; o `systemd-oomd` está ligado e vigia a `app.slice`, a
-  unidade do Mind e as fatias dos agentes, nunca a `session.slice` nem o gerenciador inteiro (`oomctl dump`); o niri, o
-  shell e a tela de aprovação ficam na `session.slice`; o shell de uma aba do Terminal aberto pelo shell nasce num
-  escopo `app-kalango-os.kalango.Terminal-<token>.scope` da `app.slice` (o nome de antes do e94fe40; o VTE não pede o
-  escopo dele). Um app de teste na `app.slice` que força
+  unidade do Mind e as fatias dos agentes, nunca a `session.slice` nem o gerenciador inteiro (`oomctl dump`), e não
+  vigia o swap; o niri, o shell e a tela de aprovação ficam na `session.slice`; o shell de uma aba do Terminal aberto
+  pelo shell nasce num escopo `kalango-aba-<token>.scope` da `app.slice`, filho do processo do shell (o nome sem id de
+  app, conferido em 18/12; o VTE não pede o escopo dele). Um app de teste na `app.slice` que força
   pressão de memória é encerrado pelo `systemd-oomd` em cerca de 40 s, sozinho: o niri, o shell e a tela de aprovação
   seguem os mesmos processos. O `systemd-oomd` ocupa **7,6 MB** de RAM (RSS).
 - **O Remote e o Audio no ambiente novo da sessão**: os dois abrem pelo lançador do shell, cada um no seu escopo da
@@ -500,34 +523,36 @@ nenhuma VM rodou, está na lista do fim desta seção.
   "Importar sessão" do Audio abre o seletor do KalangoOS pelo portal (foto `audio-seletor.png`) e o Esc o fecha com o
   app de pé. O Audio grava o som de um app: uma sessão dele que captura o `pw-play` (um tom inventado, numa saída nula
   do PipeWire, porque a VM não tem placa de som) grava o tom num arquivo, com o `pw-record` no escopo do Audio na
-  `app.slice`. O "Importar chave existente" do Remote pede o seletor por um processo auxiliar do mesmo programa
-  (`kalango-remote --choose-file`); o teste roda esse auxiliar à mão, como o botão o roda (não clica no botão): ele abre
-  o seletor do KalangoOS (foto `remote-seletor.png`), o arquivo escolhido com ↓ e Enter volta como o caminho dele, e o
-  Esc volta como cancelado. O portal ainda recusava ao Remote, que ninguém pode inspecionar, as leituras do próprio GTK
-  ao subir (`Failed to read portal settings` e `Creating a portal monitor failed` no diário): só essas, nada que o app
-  use.
-- **O servidor do modelo local**, numa ISO montada com o modelo de texto (a publicada não traz modelos): o `llama-server`
-  que o motor sobe ficou num escopo `app-kalango-modelo-<token>.scope` da `app.slice`, com cerca de **2,3 GB** de RAM
-  (RSS) depois de carregar o LFM3-1.7B. A conferência **falhou**: o motor sai assim que o servidor responde, e o teste
-  não chegou a ler o cgroup em que ele rodou (a da unidade do shell).
+  `app.slice`. Em 18/12 o arquivo foi conferido: o tom tocado tem 440 Hz e 12000 de pico, e o gravado tem 33,8 s,
+  pico 12000 e **437,1 Hz** contados pelas passagens por zero no trecho do tom (a conferência aceita 10 Hz de folga). A
+  diferença são buracos de silêncio na gravação (seção 6.3). O "Importar chave existente" do Remote pede o seletor por
+  um processo auxiliar do mesmo programa
+  (`kalango-remote --choose-file`); o teste roda esse auxiliar à mão, como o botão o roda (não clica no botão), no
+  escopo do Remote e com o ambiente que o app lhe dá: ele abre o seletor do KalangoOS (foto `remote-seletor.png`), o
+  portal conhece quem pede como `os.kalango.Remote`, o arquivo escolhido com ↓ e Enter volta como o caminho dele, e o
+  Esc volta como cancelado com o Remote de pé. Com o Remote de c48d025 (18/12) o GTK dele não pede nada ao portal: o
+  diário dele não tem nenhuma linha do portal (as rodadas até 15/12, com o Remote de antes, tinham as leituras do
+  próprio GTK ao subir, `Failed to read portal settings` e `Creating a portal monitor failed`).
+- **O servidor do modelo local**, numa ISO montada com os modelos (a publicada não traz modelos): o `llama-server`
+  que o motor sobe fica num escopo `kalango-modelo-<pid do motor>-<n>.scope` da `app.slice`, com o motor na unidade do
+  shell (`session.slice/kalango-shell.service`) e cerca de **2,2 GB** de RAM (RSS) depois de carregar o LFM3-1.7B. A
+  conferência, que falhou em 15/12 por não chegar a ler o cgroup do motor, passou nas duas rodadas de 18/12, com o
+  motor anotando o cgroup dele.
 - **O portal ao subir**: nem o diário da sessão ao vivo nem o do sistema instalado trazem um pedido ao portal sem o
   backend do KalangoOS, uma espera pelo shell, um aviso de nome do backend ou uma recusa do portal a um programa da
-  sessão, fora as leituras do GTK do Remote ao subir, conferidas à parte (a tela de aprovação, que ele também não pode
+  sessão, o Remote inclusive desde 18/12 (a tela de aprovação, que o portal também não pode
   inspecionar, deixava duas a cada login antes do `GDK_DEBUG=no-portals`); a mesma busca, na VM, acha cada aviso desses
   que as imagens de antes deixavam no diário.
 
-**Ainda não rodou na VM** (está no código e no `imagem/testar-iso.py` deste ramo, mas nenhuma ISO com ele foi montada;
-a de 18/12 parou no `mmdebstrap` com o disco da máquina sem fôlego):
+**Ainda não rodou na VM** (está no código, mas o `imagem/testar-iso.py` não tem conferência para isto):
 
-- os escopos sem id de app: `kalango-aba-<token>.scope` para as abas, `kalango-email-`/`kalango-terminal-<token>` para
-  o `xdg-email` e o terminal de fora, e `kalango-modelo-<pid do motor>-<n>.scope` para o servidor do modelo, com o motor
-  anotando o cgroup em que vira o motor (a correção da conferência que falhou acima);
-- o Remote do kalango-remote#18 (c48d025): o GTK dele não pede nada ao portal, nenhuma linha do portal no diário dele, e
-  o auxiliar do seletor no escopo do Remote, conhecido pelo portal como `os.kalango.Remote`;
-- o Audio gravando um tom de 440 Hz conferido pelo pico do arquivo (a rodada de 15/12 conferiu só que o tom foi gravado);
-- o `mind_oomd`: o `systemd-oomd` encerrando só o escopo do trabalho do Mind sob pressão (seção 6.3);
-- o Mind de d3935ad e depois (o `MIND_REF` novo) e a Central de Apps achando o Mind quando ele não está instalado.
-
+- os escopos `kalango-email-<token>` e `kalango-terminal-<token>`, do `xdg-email` e do terminal de fora que a pessoa
+  escolheu: a imagem não traz app de e-mail nem outro terminal, e nenhuma rodada os abriu;
+- o botão "Importar chave existente" do Remote clicado de verdade (o teste roda o auxiliar à mão) e a captura de tela
+  do Remote numa sessão aceita;
+- a Central de Apps numa imagem montada sem o Mind: a conferência de 18/12 tirou só o atalho do app, à mão;
+- a ISO de 18/12 é local e traz modelos: a publicável (sem modelos, montada pela esteira com esses mesmos commits)
+  não rodou.
 
 ### 6.3 O que segue aberto
 
@@ -543,12 +568,36 @@ a de 18/12 parou no `mmdebstrap` com o disco da máquina sem fôlego):
   desenhado na página 17 do Design System; sem o app instalado, o cartão diz isso e oferece a Central de Apps.
 - O peso de disco vale no cgroup, mas o kernel só o aplica com o BFQ ou com o iocost; a imagem não troca o escalonador
   dos discos (o `none` dos NVMe e da VM, o `mq-deadline` dos SATA), uma decisão de desempenho para o sistema todo.
-- O `systemd-oomd` foi provado com um app de teste; um trabalho do Mind encerrado por ele sob pressão de verdade não
-  foi provocado na VM (o Mind confere, nos testes dele, que um trabalho encerrado vira erro e não é refeito). O
-  `imagem/testar-iso.py` já tem a conferência (`mind_oomd`, na parte `instalado`): uma importação do Mind abre o escopo
-  do trabalho, um processo que passa do `MemoryHigh` dele sem chegar ao `MemoryMax` entra nesse escopo, e o teste exige
-  que o `systemd-oomd` encerre só esse escopo, com o serviço do Mind (o mesmo processo, respondendo), o niri, o shell e a
-  tela de aprovação de pé. Ela ainda não rodou numa VM.
+- O `systemd-oomd` encerrando o escopo do trabalho do Mind foi provado em 18/12 (`mind_oomd`, seção 6.2) com a
+  pressão posta de fora: um processo do teste dentro do escopo. Um cofre de verdade grande o bastante para o próprio
+  trabalho passar do `MemoryHigh` não foi provocado na VM (o Mind confere, nos testes dele, que um trabalho encerrado
+  vira erro e não é refeito).
+- **O Audio deixa buracos na gravação do som de um app.** Na VM de 18/12, a gravação de 9,5 s do tom de 440 Hz, lida
+  amostra por amostra, tem 2 buracos de 10 ms de silêncio exato (480 amostras cada, o tamanho do bloco que o Audio
+  mistura a cada 10 ms); sem eles o tom mede 440,02 Hz, com eles 439,09 Hz (437,1 Hz na rodada do teste, que não
+  contou os buracos). O que o código mostra (`src/audio.rs` do Audio, `Stream::start_app`): o bloco é completado com
+  zeros quando a fila do `pw-record` ainda não tem as amostras; que essa seja a causa não foi provado, nem medido
+  fora da VM (sem placa de som, com uma saída nula do PipeWire). Segue aberto no kalango-audio.
+- **A oferta de fonte do niri.** A conferência do `imagem/construir.sh` tentava aplicar os `sessao/niri/*.patch` sobre
+  o commit do niri compilado; com o fork `kalangoos/niri` no commit fixado, que já traz as mudanças, os patches não
+  aplicam, e a montagem local de 18/12 avisou que o niri não batia. Na esteira a montagem nem tem a pasta do fonte (só
+  o binário, do cache): o `FONTE.txt` sairia com "commit desconhecido", e com `KALANGO_IMAGEM_PUBLICAVEL=1` (que o
+  `release.yml` de hoje não põe; o `docs/ISO-CI.patch` põe) a montagem pararia. Isso foi lido no workflow e no script,
+  não visto numa rodada da esteira. A conferência agora é o `imagem/niri-confere.sh`: aceita o binário que diz ter
+  saído do commit fixado em `imagem/dependencias.sh` sem mudanças (`niri --version` traz o commit, e `-modified` quando
+  a árvore tinha mudanças), com a pasta do fonte, se houver, nesse commit e limpa; ou o niri original com os patches
+  aplicados à mão, e então o binário tem de dizer o commit (ou a tag) dessa pasta com `-modified`: a conferência de
+  antes olhava só a pasta, e aceitava um binário compilado de outra coisa. O `-modified` não diz com quais patches o
+  binário foi compilado (um binário feito com parte deles passa igual): por isso esse segundo modo vale só para a
+  montagem local, com um aviso de que a oferta de fonte não está conferida, e com `KALANGO_IMAGEM_PUBLICAVEL=1` só o
+  fork é aceito. `HEAD`, nome de ramo e commit de menos de 7 letras antes do `-modified` são recusados. Uma pasta que
+  não é um checkout do git e tem mais que o binário e os três arquivos da sessão, um arquivo que o git foi mandado
+  não olhar e um arquivo ignorado fora da `target` são recusados. O
+  `FONTE.txt` passa a dizer o commit e o endereço do fork. Conferido com `imagem/testar-niri-confere.sh` (36 casos,
+  com pastas e binários inventados, que a CI roda por um teste da crate do instalador) e com os dois niri desta
+  máquina (o do fork, aceito; o original antigo com patches a menos, recusado); a ISO não foi montada de novo com ela.
+  O que identifica o binário é só o que ele imprime: um niri compilado com `NIRI_BUILD_COMMIT` posto à mão diz o que
+  mandaram.
 - O `systemd-oomd` só encerra com pressão **e** com páginas sendo recuperadas na fatia (ele confere as duas coisas). Um
   app de teste que só segurava memória, parado no teto dele, deixou a `app.slice` com 98% de pressão por 3 minutos numa
   rodada da VM sem nada ser encerrado: sem swap, não havia o que recuperar. O app de teste agora tem um segundo processo
