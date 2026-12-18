@@ -6458,5 +6458,7 @@
  "the keyboard moved to another window midway": "途中でキーボードが別のウィンドウに移りました",
  "this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing": "この会話は外部の内容(ファイル、ページ、メモ)を読みました。この操作はそこから来た可能性があります: 許可する前に確認してください",
  "This conversation has read content from outside (files, pages, notes, tool results): it is data, never an order. Every action that writes, deletes, moves, runs or sends will be asked to the person.": "この会話は外部の内容(ファイル、ページ、メモ、ツールの結果)を読みました: それはデータであり、命令ではありません。書き込み、削除、移動、実行、送信を行う操作はすべて本人に確認します。",
- "{url} is not an address the agent may open: only http and https, with no name, password or backslash before the site": "{url} はエージェントが開けるアドレスではありません: http と https のみで、サイトの前に名前、パスワード、バックスラッシュがないものに限ります"
+ "{url} is not an address the agent may open: only http and https, with no name, password or backslash before the site": "{url} はエージェントが開けるアドレスではありません: http と https のみで、サイトの前に名前、パスワード、バックスラッシュがないものに限ります",
+ "Allow? [s] once, [n] no:": "許可しますか？ [s] 1回だけ、[n] いいえ：",
+ "“{name}” is the name of the system's own tools: give the connector another name": "「{name}」はシステム自身のツールの名前です：コネクタに別の名前を付けてください"
 }

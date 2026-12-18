@@ -59,6 +59,10 @@ pub const TYPED_KEY: &str = "partes_digitadas";
 /// On the note of a task stopped for what it read (an order hidden in a file, a page, a note): what it read came from
 /// outside, and the note may name it (kept with the conversation, so a process that picks it up still knows).
 pub const STOPPED_KEY: &str = "parada_pelo_que_leu";
+/// On the request whose prompt had a connector's tools (their descriptions and schemas, a third party's text): the
+/// conversation read from outside from then on, kept with it (under the engine's proof) so a process that picks it
+/// up without the connector still knows (`taint::Taint::connector_offered`). The model never sees it (`clean`).
+pub const CONNECTOR_KEY: &str = "conector_no_prompt";
 /// On a tool's result the model got that the engine counts as read from outside (`taint::Taint::remember_external`),
 /// success or failure (a connector's error is a third party's text): kept with the conversation, so a process that
 /// picks it up still counts it as read.
@@ -221,6 +225,7 @@ fn clean(m: &Value) -> Value {
         o.remove(OPTIONS_KEY);
         o.remove(TYPED_KEY);
         o.remove(STOPPED_KEY);
+        o.remove(CONNECTOR_KEY);
         o.remove(READ_KEY);
     }
     m
@@ -908,6 +913,14 @@ fn tools() -> Vec<crate::kalangod::Tool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The engine's marks on a message (a connector in its prompt, a paste, a stop, a read) are kept with the
+    /// conversation, never sent to the model.
+    #[test]
+    fn the_model_never_sees_the_engines_marks() {
+        let m = json!({"role": "user", "content": "x", CONNECTOR_KEY: true, PASTED_KEY: true, STOPPED_KEY: true, READ_KEY: true});
+        assert_eq!(clean(&m), json!({"role": "user", "content": "x"}));
+    }
 
     fn user(t: &str) -> Value {
         json!({"role": "user", "content": t})

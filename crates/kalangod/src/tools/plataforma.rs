@@ -572,12 +572,23 @@ fn listar_modelos(c: &Ctx, _: &Value) -> Result<Out, String> {
     Ok(Out { value: json!({"locais": local, "provedores": providers}), summary: tr("listed the models").into(), inverse: None })
 }
 
+/// Whether a connector may not take this name: a family of the system's tools (kalangod's catalog, the engine's own),
+/// without case.
+fn reserved_connector_name(nome: &str) -> bool {
+    let n = nome.to_lowercase();
+    kalango_d1::is_system_family(&n) || super::all().iter().any(|t| t.name.split('.').next() == Some(n.as_str()))
+}
+
 /// The connector manifest in the person's connectors folder (~/.config/kalango/conectores/NAME.toml), the one Settings
 /// › Connectors and the agent engine read. Remote ones have network; local commands none until the person opens it.
 fn registrar_mcp(c: &Ctx, a: &Value) -> Result<Out, String> {
     let nome = s(a, "nome")?;
     if nome.is_empty() || !nome.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_".contains(ch)) {
         return Err(tr("the connector's name has letters, digits, '-' and '_'").into());
+    }
+    // (a system family's name: its tools would be read as the system's, `kalango_d1::SYSTEM_FAMILIES`)
+    if reserved_connector_name(nome) {
+        return Err(trf("“{name}” is the name of the system's own tools: give the connector another name", &[("name", nome.to_string())]));
     }
     let mut toml = format!("nome = {}\n", toml_str(nome));
     match (a.get("url").and_then(Value::as_str), a.get("comando").and_then(Value::as_str)) {
@@ -617,6 +628,18 @@ fn toml_str(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A connector cannot be named as a family of the system's tools (its results would be read as the system's, and
+    /// its tools would stand for the system's): the engine's and every family of kalangod's catalog, in any case.
+    #[test]
+    fn a_connector_cannot_take_a_system_name() {
+        for n in ["relogio", "arquivos", "Agente", "conhecimento", "web", "tarefas", "tela", "remoto", "firewall", "gatilho_internet"] {
+            assert!(reserved_connector_name(n), "{n}");
+        }
+        for n in ["github", "notion", "relogio2", "meu-arquivos"] {
+            assert!(!reserved_connector_name(n), "{n}");
+        }
+    }
 
     #[test]
     fn previews_say_what_will_exist() {

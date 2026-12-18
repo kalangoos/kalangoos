@@ -47,34 +47,52 @@ use kalango_i18n::{tr, trf};
 use motor::{Agent, Event};
 use std::io::{BufRead, IsTerminal, Write};
 
+/// Whether the last question carried a warning (a read may have chosen the action): its prompt offers no "always".
+static ASKED_WITH_WARNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn print_event(e: &Event) {
+    if let Event::Ask { warning, .. } = e {
+        ASKED_WITH_WARNING.store(warning.is_some(), std::sync::atomic::Ordering::SeqCst);
+    }
+    if let Some((err, line)) = event_line(e) {
+        if err {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    }
+}
+
+/// What the command line prints for an event (on stderr when `true`). Everything in it that came from elsewhere (a
+/// tool's result, an address, an excerpt, the model's answer, a question) is written safe (`motor::printable`): an
+/// ESC, a CR, an OSC sequence or a bidi mark in it cannot steer the terminal nor reorder what the person reads.
+fn event_line(e: &Event) -> Option<(bool, String)> {
+    use motor::{printable as p, printable_lines as pl};
     let dim = "\x1b[2m";
     let reset = "\x1b[0m";
-    match e {
-        Event::Status(s) => eprintln!("{dim}· {s}{reset}"),
-        Event::ToolStart { tool, args, level, .. } => eprintln!("{dim}→ {tool} {args} [{level}]{reset}"),
+    Some(match e {
+        Event::Status(s) => (true, format!("{dim}· {}{reset}", p(s))),
+        Event::ToolStart { tool, args, level, .. } => (true, format!("{dim}→ {} {} [{}]{reset}", p(tool), p(&args.to_string()), p(level))),
         Event::ToolDone { tool, ok, text, .. } => {
             let short: String = text.chars().take(160).collect();
             let mark = if *ok { "✓" } else { "✗" };
-            eprintln!("{dim}{mark} {tool}: {}{}{reset}", short.replace('\n', " "), if text.chars().count() > 160 { "…" } else { "" });
+            (true, format!("{dim}{mark} {}: {}{}{reset}", p(tool), p(&short.replace('\n', " ")), if text.chars().count() > 160 { "…" } else { "" }))
         }
-        Event::Answer(s) => println!("{s}"),
-        Event::Usage { .. } | Event::Memory { .. } | Event::Context { .. } => {}
-        Event::Compacted { exchanges, .. } => eprintln!("{dim}· {}{reset}", trf("conversation compacted: {n} older exchanges summarized", &[("n", exchanges.to_string())])),
-        Event::Plan { steps, done, .. } => {
-            for (i, p) in steps.iter().enumerate() {
-                eprintln!("\x1b[2m{} {p}\x1b[0m", if i < *done { "[x]" } else { "[ ]" });
-            }
-        }
-        Event::Ask { tool, args, warning, .. } => eprintln!("\x1b[33m? {}\x1b[0m", ask_line(tool, args, warning.as_deref())),
-        Event::Blocked { tool, target, .. } => eprintln!("\x1b[31m{}\x1b[0m", trf("blocked: {tool} {target}", &[("tool", tool.clone()), ("target", target.clone())])),
-        Event::NoNetwork { url } => eprintln!("\x1b[33m{}\x1b[0m", trf("no network to reach {url}", &[("url", url.clone())])),
-        Event::Question { question, options } => println!("{question}\n  · {}", options.join("\n  · ")),
-        Event::Stopped { reason, excerpt, .. } => {
-            println!("\x1b[31m{}\x1b[0m", trf("Task stopped: {reason}.", &[("reason", reason.clone())]));
-            println!("{dim}{}{reset}", trf("excerpt: “{excerpt}”", &[("excerpt", excerpt.clone())]));
-        }
-    }
+        Event::Answer(s) => (false, pl(s)),
+        Event::Usage { .. } | Event::Memory { .. } | Event::Context { .. } => return None,
+        Event::Compacted { exchanges, .. } => (true, format!("{dim}· {}{reset}", trf("conversation compacted: {n} older exchanges summarized", &[("n", exchanges.to_string())]))),
+        Event::Plan { steps, done, .. } => (true, steps.iter().enumerate().map(|(i, s)| format!("\x1b[2m{} {}\x1b[0m", if i < *done { "[x]" } else { "[ ]" }, p(s))).collect::<Vec<_>>().join("\n")),
+        Event::Ask { tool, args, warning, .. } => (true, format!("\x1b[33m? {}\x1b[0m", ask_line(tool, args, warning.as_deref()))),
+        Event::Blocked { tool, target, .. } => (true, format!("\x1b[31m{}\x1b[0m", trf("blocked: {tool} {target}", &[("tool", p(tool)), ("target", p(target))]))),
+        Event::NoNetwork { url } => (true, format!("\x1b[33m{}\x1b[0m", trf("no network to reach {url}", &[("url", p(url))]))),
+        Event::Question { question, options } => (false, format!("{}\n  · {}", pl(question), options.iter().map(|o| p(o)).collect::<Vec<_>>().join("\n  · "))),
+        Event::Stopped { reason, excerpt, .. } => (false, format!("\x1b[31m{}\x1b[0m\n{dim}{}{reset}", trf("Task stopped: {reason}.", &[("reason", p(reason))]), trf("excerpt: “{excerpt}”", &[("excerpt", p(excerpt))]))),
+    })
+}
+
+/// The command line's approval prompt: no "always" when the question carried a warning (the engine takes it as once).
+fn allow_prompt(warned: bool) -> &'static str {
+    if warned { tr("Allow? [s] once, [n] no:") } else { tr("Allow? [s] once, [S] always, [n] no:") }
 }
 
 /// What the command line says when the agent asks: the tool and its arguments, and why it asks even if the tool is
@@ -1462,7 +1480,7 @@ fn main() {
         if !stdin.is_terminal() {
             return permissoes::Answer::Deny;
         }
-        eprint!("{} ", tr("Allow? [s] once, [S] always, [n] no:"));
+        eprint!("{} ", allow_prompt(ASKED_WITH_WARNING.load(std::sync::atomic::Ordering::SeqCst)));
         let _ = std::io::stderr().flush();
         let mut line = String::new();
         let _ = stdin.lock().read_line(&mut line);
@@ -1639,6 +1657,39 @@ mod spec_tests {
         let line = super::ask_line("arquivos.lixeira", &serde_json::json!({"caminho": bad}), Some(bad));
         assert!(!line.chars().any(|c| c.is_control() || c == '\u{202e}'), "{line:?}");
         assert!(line.contains("arquivos.lixeira") && line.contains("relogio.agora"), "{line}");
+    }
+
+    /// Everything the command line prints is written safe, whatever came in it: a tool's result (its 160-character
+    /// snippet), an address, a blocked target, an excerpt, the model's answer and question, a plan step. An OSC
+    /// sequence (palette `4`, foreground `10`), the wrap switch `ESC[?7l`, a CR, the Arabic letter mark U+061C, a
+    /// line separator and the bidi overrides never reach the terminal; only the line's own colours do.
+    #[test]
+    fn nothing_the_command_line_prints_can_steer_the_terminal() {
+        use crate::motor::Event;
+        let bad = "\u{1b}]4;3;#000000\u{7}\u{1b}]10;#ffffff\u{1b}\\\u{1b}[?7l\r\u{61c}\u{2028}\u{202e}\u{2066}ok";
+        let v = serde_json::json!({"x": bad});
+        let events = vec![
+            Event::Status(bad.into()),
+            Event::ToolStart { tool: bad.into(), args: v.clone(), level: bad.into(), description: bad.into() },
+            Event::ToolDone { tool: "web.ler".into(), ok: true, text: bad.repeat(3), summary: String::new() },
+            Event::ToolDone { tool: "web.ler".into(), ok: false, text: format!("{}{bad}", "a".repeat(150)), summary: String::new() },
+            Event::Answer(format!("{bad}\n{bad}")),
+            Event::Plan { steps: vec![bad.into(), "b".into()], done: 1, ended: false },
+            Event::Ask { id: 1, tool: bad.into(), description: bad.into(), args: v.clone(), level: "usuario".into(), warning: Some(bad.into()) },
+            Event::Blocked { tool: bad.into(), target: bad.into(), rule: "pasta".into() },
+            Event::NoNetwork { url: bad.into() },
+            Event::Question { question: bad.into(), options: vec![bad.into(), "b".into()] },
+            Event::Stopped { reason: bad.into(), excerpt: bad.into(), source: bad.into() },
+        ];
+        for e in &events {
+            let (_, line) = super::event_line(e).unwrap();
+            let own = ["\u{1b}[2m", "\u{1b}[0m", "\u{1b}[33m", "\u{1b}[31m"].iter().fold(line.clone(), |l, c| l.replace(c, ""));
+            assert!(!own.chars().any(|c| (c.is_control() && c != '\n') || matches!(c, '\u{61c}' | '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')),
+                "{e:?}: {line:?}");
+            assert!(own.contains("ok") || own.contains("u{1b}"), "{e:?}: {line:?}");
+        }
+        // a warned question offers no "always"
+        assert!(!super::allow_prompt(true).contains("[S]") && super::allow_prompt(false).contains("[S]"));
     }
 
     #[test]

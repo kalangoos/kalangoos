@@ -65,6 +65,14 @@ impl Taint {
         }
     }
 
+    /// A connector's tools were offered: their descriptions and schemas, a third party's text, are in the prompt. The
+    /// conversation read from outside, and "Aprovar sozinho" stays off for it (their text is not kept as values read: an
+    /// ordinary word of a schema would stop a task).
+    pub fn connector_offered(&mut self) {
+        self.read_outside = true;
+        self.d1_conversation_tainted = true;
+    }
+
     /// A request of the person: a pasted text in it came from outside; only what she typed is her own words.
     pub fn request<'a>(&mut self, pasted: bool, own: impl IntoIterator<Item = &'a str>) {
         if pasted {
@@ -104,10 +112,10 @@ impl Taint {
         self.mind_read = read;
         self.mind_unknown |= unknown;
         self.own_words.push_str(&p.own_words);
-        let outside = self.mind_unknown || p.pasted || !p.mind_read.is_empty() || p.stopped || !p.proven;
+        let outside = self.mind_unknown || p.pasted || !p.mind_read.is_empty() || p.stopped || p.connector || !p.proven;
         self.read_outside |= outside;
         // (what it read and does not know now, what made it stop, what it cannot prove: "Aprovar sozinho" stays off)
-        self.d1_conversation_tainted |= self.mind_unknown || p.stopped || !p.proven;
+        self.d1_conversation_tainted |= self.mind_unknown || p.stopped || p.connector || !p.proven;
     }
 
     /// Whether the person is asked for a call, whatever its permission ("Sempre"), "Aprovar sozinho" or the agent's

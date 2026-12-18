@@ -21,7 +21,8 @@ pub struct AvisoPedido {
     titulo: gtk::Label,
     detalhe: gtk::Label,
     quando: gtk::Label,
-    atual: RefCell<Option<(Weak<Conversa>, u64)>>,
+    /// the request shown: its conversation, id, and whether it carries the engine's warning
+    atual: RefCell<Option<(Weak<Conversa>, u64, bool)>>,
     ilha: RefCell<Option<Ilha>>,
     abrir: RefCell<Option<Abrir>>,
     /// the island's "Permitir" (its place, for the session test)
@@ -79,7 +80,7 @@ impl AvisoPedido {
         let w = Rc::downgrade(&a);
         permitir.connect_clicked(move |_| {
             if let Some(a) = w.upgrade() {
-                a.permitir();
+                a.permitir(false);
             }
         });
         a
@@ -100,8 +101,15 @@ impl AvisoPedido {
         *self.abrir.borrow_mut() = Some(Box::new(f));
     }
 
-    pub fn mostrar(&self, conv: &Rc<Conversa>, id: u64, titulo: &str, detalhe: &str) {
-        *self.atual.borrow_mut() = Some((Rc::downgrade(conv), id));
+    /// Shows a request (`conversa::Request`: its texts already written safe). One with a warning has no "Permitir" on
+    /// the island's pill, which shows no warning: the person approves on this card, under the warning, or in the
+    /// conversation.
+    pub fn mostrar(&self, conv: &Rc<Conversa>, id: u64, pedido: &crate::conversa::Request) {
+        let (titulo, detalhe) = (pedido.title.as_str(), pedido.detail.as_str());
+        *self.atual.borrow_mut() = Some((Rc::downgrade(conv), id, pedido.warned));
+        if let Some(b) = self.botao_ilha.borrow().as_ref() {
+            b.set_visible(!pedido.warned);
+        }
         self.titulo.set_text(&format!("{}?", titulo.trim_end_matches(['.', '?'])));
         self.detalhe.set_text(detalhe);
         self.detalhe.set_visible(!detalhe.is_empty());
@@ -126,7 +134,7 @@ impl AvisoPedido {
 
     /// The request was answered (here or in the conversation): the notice goes.
     pub fn respondido(&self, id: u64) {
-        let atual = self.atual.borrow().as_ref().map(|(_, i)| *i);
+        let atual = self.atual.borrow().as_ref().map(|(_, i, _)| *i);
         if atual == Some(id) {
             self.esconder();
         }
@@ -142,7 +150,7 @@ impl AvisoPedido {
 
     /// "Ver": the conversation with the request (the request stays there, waiting).
     pub fn ver(&self) {
-        let conv = self.atual.borrow().as_ref().and_then(|(c, _)| c.upgrade());
+        let conv = self.atual.borrow().as_ref().and_then(|(c, _, _)| c.upgrade());
         self.janela.set_visible(false);
         if let Some(f) = self.ilha.borrow().as_ref() {
             f(None);
@@ -152,9 +160,14 @@ impl AvisoPedido {
         }
     }
 
-    /// "Permitir (uma vez)": answers it as the conversation's own button.
-    pub fn permitir(&self) {
-        let atual = self.atual.borrow().as_ref().and_then(|(c, i)| c.upgrade().map(|c| (c, *i)));
+    /// "Permitir (uma vez)": answers it as the conversation's own button. From the island's pill (`from_pill`), a
+    /// request with a warning is not answered: the conversation opens, where the warning is.
+    pub fn permitir(&self, from_pill: bool) {
+        if from_pill && self.atual.borrow().as_ref().is_some_and(|(_, _, warned)| *warned) {
+            self.ver();
+            return;
+        }
+        let atual = self.atual.borrow().as_ref().and_then(|(c, i, _)| c.upgrade().map(|c| (c, *i)));
         if let Some((c, id)) = atual {
             if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
                 eprintln!("debug aviso pedido: permitido {id}");
@@ -189,7 +202,7 @@ pub fn pilula_da_ilha(aviso: &Rc<AvisoPedido>) -> (gtk::Box, gtk::Label) {
     let w = Rc::downgrade(aviso);
     permitir.connect_clicked(move |_| {
         if let Some(a) = w.upgrade() {
-            a.permitir();
+            a.permitir(true);
         }
     });
     *aviso.botao_ilha.borrow_mut() = Some(permitir);

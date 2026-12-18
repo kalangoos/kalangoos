@@ -835,7 +835,17 @@ type Ouvinte = Box<dyn Fn(&Value)>;
 type Visivel = Box<dyn Fn() -> bool>;
 
 /// A request appeared (Some(what, where)) while the conversation is not on screen, or it was answered (None).
-type AoPedir = Box<dyn Fn(u64, Option<(String, String)>)>;
+type AoPedir = Box<dyn Fn(u64, Option<Request>)>;
+
+/// A question of the agent for the island and its notice, when the conversation is not on screen: what it wants
+/// (`title`), where (`detail`), and whether it carries a warning (`warned`: then the island's pill has no "Permitir":
+/// the person approves where the warning is).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub title: String,
+    pub detail: String,
+    pub warned: bool,
+}
 
 /// Where the conversations are kept (one folder each: meta.json, eventos.jsonl, and the engine's mensagens.json).
 pub(crate) fn conversas_dir() -> PathBuf {
@@ -2418,7 +2428,8 @@ impl Conversa {
         h.append(&t);
         h.append(&rotulo(if high_risk { tr("High risk") } else { tr(approval_badge(&tool)) }, if high_risk { "selo-risco" } else { "selo-aviso" }));
         c.append(&h);
-        let desc = v["descricao"].as_str().unwrap_or(&tool);
+        let ap = approval(v);
+        let desc = ap.description.as_str();
         let d = rotulo(&match v["agente"].as_str() {
             // (one of the person's agents: kalango-fluxos writes the whole sentence)
             Some(_) => first_upper(desc),
@@ -2428,19 +2439,15 @@ impl Conversa {
         d.set_xalign(0.0);
         c.append(&d);
         // the exact arguments, as in the design's command box
-        let lines: Vec<String> = v["argumentos"].as_object().map(|o| o.iter().map(|(k, x)| {
-            let val = x.as_str().map(short_path).unwrap_or_else(|| short_path(&x.to_string()));
-            format!("{k}: {val}")
-        }).collect()).unwrap_or_default();
-        if !lines.is_empty() {
-            let code = rotulo(&lines.join("\n"), "cartao-codigo");
+        if !ap.lines.is_empty() {
+            let code = rotulo(&ap.lines.join("\n"), "cartao-codigo");
             code.set_wrap(true);
             code.set_wrap_mode(gtk::pango::WrapMode::Char);
             code.set_xalign(0.0);
             code.set_selectable(true);
             c.append(&code);
         }
-        let scope = main_argument(&v["argumentos"]);
+        let scope = ap.scope.clone();
         let s = rotulo(&if scope.is_empty() { tr("Only this time").to_string() } else { trf("Scope: {scope} · only this time", &[("scope", scope)]) }, "cartao-rodape");
         s.set_xalign(0.0);
         s.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
@@ -2450,7 +2457,7 @@ impl Conversa {
         let result = rotulo("", "cartao-rodape");
         result.set_xalign(0.0);
         result.set_visible(false);
-        for (label, kind, class) in [(tr("Deny"), "negar", "botao-negar"), (tr("Allow once"), "uma-vez", "botao-permitir"), (tr("Always"), "sempre", "botao-sempre")] {
+        for (label, kind, class) in ap.buttons() {
             let b = gtk::Button::with_label(label);
             b.add_css_class(class);
             let w = Rc::downgrade(self);
@@ -2482,7 +2489,7 @@ impl Conversa {
         // nobody sees this conversation now: the island and a notice ask for it
         if !self.na_tela() {
             if let Some(f) = self.ao_pedir.borrow().as_ref() {
-                f(id, Some((desc.to_string(), main_argument(&v["argumentos"]))));
+                f(id, Some(ap.request()));
             }
         }
     }
@@ -2506,7 +2513,8 @@ impl Conversa {
             Err(_) => String::new(),
         };
         let w = Rc::downgrade(self);
-        let (card, aceitar) = crate::diff_card::card(&short_path(f), &antigo, novo, ask_warning(v), move |sim| {
+        let ap = approval(v);
+        let (card, aceitar) = crate::diff_card::card(&ap, &antigo, novo, move |sim| {
             let Some(c) = w.upgrade() else { return };
             c.answer(id, if sim { "uma-vez" } else { "negar" });
             c.pedidos.borrow_mut().remove(&id);
@@ -2525,8 +2533,7 @@ impl Conversa {
         self.put(&card);
         if !self.na_tela() {
             if let Some(f) = self.ao_pedir.borrow().as_ref() {
-                let desc = v["descricao"].as_str().unwrap_or("arquivos.escrever");
-                f(id, Some((desc.to_string(), main_argument(&v["argumentos"]))));
+                f(id, Some(ap.request()));
             }
         }
         true
@@ -2564,7 +2571,7 @@ impl Conversa {
         *self.visivel.borrow_mut() = Some(Box::new(f));
     }
 
-    pub fn ao_pedir(&self, f: impl Fn(u64, Option<(String, String)>) + 'static) {
+    pub fn ao_pedir(&self, f: impl Fn(u64, Option<Request>) + 'static) {
         *self.ao_pedir.borrow_mut() = Some(Box::new(f));
     }
 
@@ -3636,6 +3643,59 @@ fn ask_warning(v: &Value) -> Option<&str> {
     v["aviso"].as_str().filter(|w| !w.trim().is_empty())
 }
 
+/// A text from the engine as a card shows it: a control character (ESC, CR, a line break inside a value) or a mark
+/// that reorders text (the bidi overrides and isolates, U+200E/F, U+061C, the line separators) is written out
+/// (`\u{202e}`), so what the person reads is what she approves. GTK obeys the bidi marks: a path with U+202E shows
+/// reversed. As the engine's `motor::printable`.
+pub(crate) fn shown(text: &str) -> String {
+    text.chars().map(|c| {
+        if c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { c.escape_unicode().to_string() } else { c.to_string() }
+    }).collect()
+}
+
+/// What an approval card shows of a question of the agent, every part written safe (`shown`): the action (with the
+/// engine's warning in it), the arguments, the scope, the path of a file write, the warning on its own, and whether
+/// "Sempre" is offered (never with a warning: a read may have chosen the action, and the engine takes it as once).
+pub(crate) struct Approval {
+    pub description: String,
+    pub lines: Vec<String>,
+    pub scope: String,
+    pub path: String,
+    pub warning: Option<String>,
+    pub always: bool,
+}
+
+pub(crate) fn approval(v: &Value) -> Approval {
+    let tool = v["nome"].as_str().unwrap_or("");
+    let warning = ask_warning(v).map(shown);
+    let lines = v["argumentos"].as_object().map(|o| o.iter().map(|(k, x)| {
+        let val = x.as_str().map(short_path).unwrap_or_else(|| short_path(&x.to_string()));
+        format!("{}: {}", shown(k), shown(&val))
+    }).collect()).unwrap_or_default();
+    Approval {
+        description: shown(v["descricao"].as_str().unwrap_or(tool)),
+        lines,
+        scope: shown(&main_argument(&v["argumentos"])),
+        path: shown(&short_path(v["argumentos"]["caminho"].as_str().unwrap_or(""))),
+        always: warning.is_none(),
+        warning,
+    }
+}
+
+impl Approval {
+    /// The card's buttons (label, answer, style): Deny, Allow once and Always — no "Sempre" on a question with a warning
+    /// (a read may have chosen the action, `always`).
+    pub(crate) fn buttons(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+        let all = [(tr("Deny"), "negar", "botao-negar"), (tr("Allow once"), "uma-vez", "botao-permitir"), (tr("Always"), "sempre", "botao-sempre")];
+        all.into_iter().filter(|(_, kind, _)| self.always || *kind != "sempre").collect()
+    }
+
+    /// The island's request for it.
+    pub(crate) fn request(&self) -> Request {
+        Request { title: self.description.clone(), detail: self.scope.clone(), warned: self.warning.is_some() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// The engine's warning reaches the diff card of a file write (it used to show only the path and the diff).
@@ -3645,6 +3705,32 @@ mod tests {
             "argumentos": {"caminho": "~/x.txt", "conteudo": "a"}, "aviso": "esta conversa leu conteúdo de fora"});
         assert_eq!(super::ask_warning(&asked), Some("esta conversa leu conteúdo de fora"));
         assert_eq!(super::ask_warning(&serde_json::json!({"aviso": null})), None);
+        let ap = super::approval(&asked);
+        assert_eq!(ap.warning.as_deref(), Some("esta conversa leu conteúdo de fora"));
+        assert!(!ap.always && ap.request().warned);
+    }
+
+    /// R3-3/R3-4 of the taint review: every approval screen of the shell (the permission card, the diff card, the island
+    /// and its notice) shows the engine's text written safe — a bidi mark cannot reverse a path, an ESC or a CR cannot
+    /// hide a part — and a question with a warning offers no "Sempre", nor the island's "Permitir".
+    #[test]
+    fn what_a_card_shows_is_written_safe() {
+        let bad = "~/Documentos/\u{202e}txt.exe\u{1b}]4;3;#000\u{7}\r\u{61c}\u{2066}x\u{2028}y";
+        let asked = serde_json::json!({"tipo": "pedido", "nome": "arquivos.escrever", "descricao": format!("Cria {bad}"),
+            "argumentos": {"caminho": bad, "conteudo": bad, bad: 1}, "aviso": format!("“{bad}” não é algo que você escreveu")});
+        let ap = super::approval(&asked);
+        let bidi = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        let r = ap.request();
+        for t in [ap.description.as_str(), &ap.lines.join(" "), &ap.scope, &ap.path, ap.warning.as_deref().unwrap(), &r.title, &r.detail] {
+            assert!(!t.chars().any(|c| c.is_control() || bidi(c)), "{t:?}");
+            assert!(t.contains("txt.exe"), "{t:?}");
+        }
+        assert!(!ap.always && r.warned);
+        assert_eq!(ap.buttons().iter().map(|b| b.1).collect::<Vec<_>>(), ["negar", "uma-vez"]);
+        // control: no warning — "Sempre" is offered, the island may allow
+        let plain = super::approval(&serde_json::json!({"nome": "arquivos.lixeira", "descricao": "Lixeira", "argumentos": {"caminho": "~/a"}}));
+        assert!(plain.always && !plain.request().warned && plain.warning.is_none());
+        assert_eq!(plain.buttons().iter().map(|b| b.1).collect::<Vec<_>>(), ["negar", "uma-vez", "sempre"]);
     }
 
     #[test]

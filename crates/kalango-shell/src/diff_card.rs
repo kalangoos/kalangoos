@@ -141,7 +141,9 @@ fn body(lines: &[Line], file: &str) -> gtk::ScrolledWindow {
         linha.append(&num);
         linha.append(&rotulo(sinal, "diff-sinal"));
         let txt = rotulo("", "diff-texto");
-        txt.set_markup(&crate::code_block::markup(&lang, &l.text));
+        // (the new content is the agent's, maybe from what it read: written safe, `conversa::shown`, its tabs kept)
+        let safe = l.text.split('\t').map(crate::conversa::shown).collect::<Vec<_>>().join("\t");
+        txt.set_markup(&crate::code_block::markup(&lang, &safe));
         txt.set_xalign(0.0);
         txt.set_selectable(true);
         linha.append(&txt);
@@ -193,10 +195,13 @@ pub fn view(file: &str, old: &str, new: &str) -> gtk::Widget {
     bloco.upcast()
 }
 
-/// The card. `answer(true)` accepts, `answer(false)` rejects; returns the card and its "Aceitar" button (an
-/// approval from the island clicks it). `warning`: why the agent's engine asks even if writing is allowed (a value not
-/// the person's, or the conversation read from outside), shown under the header as on the permission card.
-pub fn card(file: &str, old: &str, new: &str, warning: Option<&str>, answer: impl Fn(bool) + 'static) -> (gtk::Widget, gtk::Button) {
+/// The card for the question `ap` (`conversa::approval`: the path and the warning, written safe). `answer(true)`
+/// accepts, `answer(false)` rejects; returns the card and its "Aceitar" button (an approval from the island clicks
+/// it). The warning — why the agent's engine asks even if writing is allowed (a value not the person's, or the
+/// conversation read from outside) — shows under the header as on the permission card.
+pub fn card(ap: &crate::conversa::Approval, old: &str, new: &str, answer: impl Fn(bool) + 'static) -> (gtk::Widget, gtk::Button) {
+    let file = ap.path.as_str();
+    let warning = ap.warning.as_deref();
     let lines = diff(old, new);
     let (mais, menos) = counts(&lines);
     let bloco = caixa(Orientation::Vertical, 0, "md-bloco");
@@ -267,6 +272,43 @@ pub fn card(file: &str, old: &str, new: &str, warning: Option<&str>, answer: imp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The labels of a widget tree, in order.
+    fn texts(w: &gtk::Widget, out: &mut Vec<String>) {
+        if let Some(l) = w.downcast_ref::<gtk::Label>() {
+            out.push(l.text().to_string());
+        }
+        let mut c = w.first_child();
+        while let Some(x) = c {
+            texts(&x, out);
+            c = x.next_sibling();
+        }
+    }
+
+    /// The diff card of a file write shows the engine's warning and the path written safe (N3, R3-3 of the taint
+    /// review; the call site passes the whole question, `conversa::approval`). Needs a display of its own:
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- --test-threads=1 diff_card_gtk`
+    #[test]
+    fn diff_card_gtk_shows_the_warning_and_a_safe_path() {
+        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
+            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+            return;
+        }
+        let asked = serde_json::json!({"nome": "arquivos.escrever", "descricao": "Cria ou substitui",
+            "argumentos": {"caminho": "~/Documentos/\u{202e}txt.exe", "conteudo": "a\u{1b}[2K\u{202e}b"}, "aviso": "esta conversa leu conteúdo de fora"});
+        let ap = crate::conversa::approval(&asked);
+        let (shown, _) = card(&ap, "", "a\u{1b}[2K\u{202e}b", |_| {});
+        let mut all = Vec::new();
+        texts(&shown, &mut all);
+        assert!(all.iter().any(|t| t.contains("onversa leu conteúdo de fora")), "{all:?}");
+        assert!(all.iter().any(|t| t.contains("txt.exe")) && !all.iter().any(|t| t.contains('\u{202e}') || t.contains('\u{1b}')), "{all:?}");
+        // control: no warning, no warning label
+        let plain = crate::conversa::approval(&serde_json::json!({"nome": "arquivos.escrever", "argumentos": {"caminho": "~/a.txt", "conteudo": "a"}}));
+        let (shown, _) = card(&plain, "", "a", |_| {});
+        let mut all = Vec::new();
+        texts(&shown, &mut all);
+        assert!(!all.iter().any(|t| t.contains("onversa leu")), "{all:?}");
+    }
 
     #[test]
     fn one_line_changed() {

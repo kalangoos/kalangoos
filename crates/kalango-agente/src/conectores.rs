@@ -107,6 +107,23 @@ impl Conector {
         Ok(c)
     }
 
+    /// A connector for the tests, with these tools: a process that only echoes what it is sent (no MCP server).
+    #[cfg(test)]
+    pub fn for_tests(nome: &str, tools: Vec<Tool>) -> Conector {
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("cat");
+        let w = child.stdin.take().expect("stdin");
+        let out = child.stdout.take().expect("stdout");
+        let (tx, r) = channel();
+        std::thread::spawn(move || {
+            for l in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(l).is_err() {
+                    break;
+                }
+            }
+        });
+        Conector { nome: nome.to_string(), child, w, r, n: 0, tools }
+    }
+
     /// Calls one of its tools (`tool` without the connector's prefix). Ok(text) or Err(text).
     pub fn chamar(&mut self, tool: &str, args: &Value) -> Result<String, String> {
         let r = self.rpc("tools/call", json!({"name": tool, "arguments": args}), Duration::from_secs(120))?;
@@ -136,7 +153,8 @@ pub fn conhecidos() -> Vec<(String, PathBuf, bool)> {
     caminhos.sort();
     caminhos.into_iter().filter_map(|p| {
         let nome = p.file_stem()?.to_string_lossy().into_owned();
-        if !ligado(&nome) {
+        // (a name of the system's own tools is never a connector's: `kalango_d1::SYSTEM_FAMILIES`)
+        if !ligado(&nome) || kalango_d1::is_system_family(&nome) {
             return None;
         }
         let sob_demanda = std::fs::read_to_string(&p).ok().and_then(|t| t.parse::<toml::Table>().ok())

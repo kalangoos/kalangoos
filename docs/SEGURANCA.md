@@ -410,10 +410,19 @@ que muda algo roda sem a pessoa.
   - as notas que o Mind pôs no prompt e o que `conhecimento.buscar`/`.ver` mostraram;
   - um pedido com texto colado;
   - o resumo da parte antiga da conversa;
-  - a memória antiga (`memoria.json`).
+  - a memória antiga (`memoria.json`);
+  - as ferramentas de um conector MCP oferecidas no pedido: o nome, a descrição e o esquema delas são texto de
+    terceiro (um servidor remoto, um pacote npm ou pip) e vão para o prompt. Oferecê-las marca a conversa
+    (`Taint::connector_offered`) e desliga o "Aprovar sozinho". É conservador: basta o pedido citar o conector. O texto
+    delas não vira valor lido (uma palavra comum de um esquema pararia tarefas à toa), e a marca fica guardada no pedido
+    (`conector_no_prompt`, sob a prova HMAC), então a conversa retomada sem o conector continua lida.
 
   Só o sucesso de uma mudança de arquivo do próprio agente (`arquivos.mover`, `.escrever` e `.lixeira`) não conta:
-  é o relato do `kalangod` sobre o que ele fez. A falha delas conta (um erro pode repetir um nome que um terceiro
+  é o relato do `kalangod` sobre o que ele fez. Essas exceções valem pela origem, não pelo nome: o resultado de um
+  conector é guardado como de conector (`conector:` e `lido_de_fora: "conector"`) e sempre conta. Um conector não pode
+  ter o nome de uma família do sistema (`kalango_d1::SYSTEM_FAMILIES` e toda família do catálogo do `kalangod`): o
+  `mcp.registrar` recusa, o motor não abre nem oferece um assim, e uma chamada a uma ferramenta do sistema nunca vai para
+  um conector. A falha delas conta (um erro pode repetir um nome que um terceiro
   escolheu, como o de um arquivo dentro de um zip baixado). O que o desfazer relata (`arquivos.restaurar` e
   `.apagar_criado`) também conta.
 - **Depois de qualquer leitura, toda ação que escreve, apaga, move, executa ou envia é perguntada à pessoa**
@@ -429,17 +438,35 @@ que muda algo roda sem a pessoa.
     mostram o motivo:
     - o cartão de permissão da conversa;
     - o cartão de diff de `arquivos.escrever` (o campo `aviso` do pedido);
+    - o aviso da ilha, quando a conversa não está na tela. A pílula da ilha não mostra o aviso, então numa pergunta com
+      aviso ela não tem "Permitir": a pessoa aprova no cartão do aviso ou na conversa;
     - a linha de comando;
     - a tela do `kalangod` para `tarefas.pedir_pasta`.
 
-    O valor citado e tudo o que a linha de comando imprime saem escritos com segurança (`motor::printable`). ESC, CR e
-    os outros caracteres de controle, e as marcas que reordenam texto (bidi), viram escapes. Assim um valor não
-    redesenha a pergunta nem muda o que a pessoa vê que aprova. Os cartões do shell usam texto simples, e o código
-    marcado passa por `markup_escape_text`.
+    Uma pergunta com aviso não oferece "Sempre" (o cartão de permissão, a linha de comando e a tela do `kalangod`), e o
+    motor toma um "sempre" que chegue mesmo assim como "uma vez": uma ação que uma leitura pode ter escolhido nunca vira
+    livre para as conversas seguintes.
+
+    Tudo o que a linha de comando imprime de um evento (o trecho do resultado de uma ferramenta, os argumentos, o
+    endereço sem rede, o alvo bloqueado, o trecho e o motivo de uma parada, a resposta, a pergunta e as opções, os passos
+    do plano) sai escrito com segurança (`motor::printable`; na resposta e na pergunta, as quebras de linha ficam). Os
+    cartões do shell fazem o mesmo com tudo o que mostram do pedido (`conversa::shown`: ação, argumentos, escopo, caminho,
+    aviso, as linhas do diff e o aviso da ilha). ESC, CR e os outros caracteres de controle, as sequências OSC, a marca
+    árabe U+061C, os separadores U+2028/2029 e as marcas que reordenam texto (bidi) viram escapes. Assim um valor não
+    redesenha a pergunta, não muda o terminal e não muda o que a pessoa vê que aprova. O código marcado ainda passa por
+    `markup_escape_text`.
 - **Chamar a rede é enviar.**
-  - Toda chamada com um endereço (`://`) nos argumentos conta como ação que sai, em qualquer nível, e o endereço é
-    conferido: um dado lido neste computador não sai nele, nem colado, nem partido. As ferramentas de arquivo do
-    próprio agente são a exceção: nelas um endereço é texto num arquivo dela, e nada é buscado.
+  - Toda chamada com um endereço nos argumentos conta como ação que sai, em qualquer nível, e o endereço é conferido:
+    um dado lido neste computador que o detector acha (`defesa::tainted_web_call`: colado, partido por separadores,
+    codificado) para a tarefa. "Endereço" é o que `motor::addresses_in` acha, com o mesmo parser dos sites: um pedaço
+    com `://`, e o valor inteiro ou qualquer pedaço separado por espaço ou aspas que o parser lê como endereço
+    (`https:mal.example/?d=…`, sem `//`). O detector confere o endereço como o parser o deixa também: um tab ou uma quebra
+    de linha dentro dele somem, então um segredo partido por um tab é achado. As ferramentas de arquivo do próprio agente
+    são a exceção: nelas um endereço é texto num arquivo dela, e nada é buscado.
+  - `url_in_args` supõe que nenhuma ferramenta `Leitura` busca um endereço ou resolve um nome: hoje nenhuma das do
+    catálogo faz isso (as `web.*` e `importar_openapi` são rede pelo nome). Uma ferramenta de leitura nova que faça
+    (ping, DNS) precisa ser tratada como rede, ou vira um canal de saída por formas que o parser não vê como endereço
+    (`mal.example/?d=…`, `//mal.example`, `SEGREDO.mal.example`).
   - `ferramentas.importar_openapi` busca o endereço que recebe (o `kalango-fluxosd` faz o GET, seguindo
     redirecionamentos). Por isso não é mais `Leitura` no `kalangod`, e o motor a trata como as ferramentas `web.*`:
     - desligar a rede desliga também essa ferramenta;
@@ -468,6 +495,8 @@ que muda algo roda sem a pessoa.
   - o que leu no Mind é relido pelos ids;
   - o que não dá para reler (Mind fora do ar, nota esquecida, nota sem id) deixa a conversa lida e desliga o "Aprovar
     sozinho";
+  - um pedido que teve as ferramentas de um conector no prompt deixa a conversa lida e o "Aprovar sozinho" desligado,
+    mesmo sem o conector na retomada;
   - uma conversa que o motor não prova ter escrito (HMAC sobre as mensagens **e** `notas-lidas.json`) é lida de fora
     por inteiro, mesmo sem nenhum pedido dela.
 - **Detectores que param a tarefa** (`tainted_argument`, `from_notes`) continuam valendo: um valor achado no que foi
@@ -482,29 +511,38 @@ que muda algo roda sem a pessoa.
   regras dele: o que os passos dele leem não passa por este motor. Trazê-los para dentro da barreira é trabalho da
   plataforma de fluxos e não foi feito aqui.
 
-**Como é provado, sem modelo.** O `Agent::ask` decide o que para, o que recusa, o que pergunta e com que aviso só por
-`call_taint` e `CallTaint::asking`, que os testes chamam. Os passos do agente que marcam a conversa são métodos dele,
-os mesmos que o `ask`, o `continuar` e a compactação chamam: `take_request`, `tool_result`, `continue_from`,
-`apply_summary`, `prompt_notes`. Os testes rodam esses métodos num `Agent` sem `kalangod` e sem modelo
-(`Agent::for_tests`).
-- `motor::taint_tests`:
-  - cada caminho de leitura do agente faz as ações serem perguntadas, com "Sempre", com o autônomo e com a tela do
-    `kalangod`, e com o aviso; o "Aprovar sozinho" não decide; o prompt diz que a conversa leu de fora;
-  - a falha das ferramentas de arquivo e o desfazer marcam a conversa, também na retomada;
-  - a retomada pelo agente;
-  - a nota sem id;
-  - o endereço como chamada de rede;
-  - um só leitor de endereços, com cada forma que enganava o anterior;
-  - um valor que não redesenha a pergunta;
-  - a pasta dos comandos.
-- `taint::tests`: as regras do estado.
+**Como é provado, sem modelo.** O laço do `Agent::ask` só conversa com o modelo e entrega cada chamada dele ao
+`Agent::act`. É no `act` que o motor decide o que para, o que recusa, o que pergunta, com que aviso e o que chega ao
+sistema. O lado do sistema (o `kalangod`, a marca do "Aprovar sozinho" e o julgamento do d1) é um `Gate`: o real é a
+conexão com o `kalangod`, e os testes usam um roteirizado, que guarda cada chamada que rodaria. As permissões do teste
+ficam só na thread dele (`permissoes::for_tests`), nunca no arquivo da pessoa. Os outros passos que marcam a conversa
+também são métodos do agente, os mesmos que o `ask`, o `continuar` e a compactação chamam: `take_request`,
+`tool_result`, `continue_from`, `apply_summary`, `set_prompt` e `offer_connectors`.
+- `motor::taint_tests`, pelo `act`:
+  - um valor lido para a tarefa antes de qualquer coisa rodar, também em `https:host/?d=…` e partido por um tab;
+  - depois de uma leitura a ação é perguntada mesmo com "Sempre", o evento leva o aviso, e o "Sempre" dado a ela não
+    libera nada;
+  - o "Aprovar sozinho" decide numa conversa limpa e nunca depois de uma leitura (um texto colado);
+  - o `kalangod` recebe o `de_fora` do motor, por cima do valor do modelo;
+  - um endereço recusado (site bloqueado, nome antes do site, barra invertida, outro esquema) não chega ao sistema;
+  - todo resultado marca a conversa, o de um conector pela origem, e um conector com nome do sistema não recebe a
+    chamada;
+  - o prompt diz que a conversa leu de fora;
+  - as ferramentas de um conector oferecidas marcam a conversa, e a marca sobrevive à retomada sem o conector.
+- `motor::taint_tests`, pelos outros passos: cada caminho de leitura, a falha das ferramentas de arquivo e o desfazer,
+  a retomada, a nota sem id, o endereço como chamada de rede, um só leitor de endereços, a pasta dos comandos.
+- `taint::tests`: as regras do estado. `context::tests`: o modelo não vê as marcas do motor.
 - `motor::tests`: a prova da conversa guardada.
-- `kalangod`: o `de_fora` na tela de aprovação, sem "sempre" (`tests/mcp.rs`); as duas ferramentas não são `Leitura`.
-- `kalango-shell`: o aviso chega ao cartão de diff.
-- A linha de comando mostra o aviso.
+- `kalangod`: o `de_fora` na tela de aprovação, sem "sempre" (`tests/mcp.rs`); as duas ferramentas não são `Leitura`;
+  um conector não pode ter nome do sistema.
+- `kalango-shell`: o que os cartões mostram sai escrito com segurança, sem "Sempre" e sem "Permitir" na ilha quando há
+  aviso (`conversa::tests`); o cartão de diff mostra o aviso e o caminho seguro (`diff_card_gtk_*`, que precisa de uma
+  tela: `KALANGO_TESTE_GTK=1`).
+- A linha de comando: nada do que ela imprime mexe no terminal, e a pergunta com aviso não oferece "sempre".
 
-O que esses testes não pegam: uma mudança no próprio `ask` que deixe de chamar esses métodos ou de usar o que eles
-decidem. Isso só os testes com o modelo real (`tests/mind.rs`) e a revisão pegam.
+O que esses testes não pegam: o laço do modelo no `ask` (que ele entregue as chamadas ao `act`, e o resto do que ele
+faz com a resposta) e o que só aparece com o modelo real escolhendo as ferramentas. Isso fica com os testes com o LFM3
+(`tests/mind.rs`) e com a revisão.
 
 ## Processo
 

@@ -700,6 +700,23 @@ pub fn may_try_auto(setting: &Setting, denials_in_a_row: u32, tainted: bool, aut
 /// matches: percent-encoded, homoglyphs, a paraphrase). Only the agent's own file changes, a listing, the clock and
 /// the calculator leave it as it was. The rule is deliberately the simple one: once set, it holds until the
 /// conversation ends (a new conversation starts clean).
+/// The tool families of the system itself: kalangod's and the agent engine's own. A connector may not be named as one
+/// (kalangod's `mcp.registrar` refuses it, the engine starts none and never sends a call to one): the exceptions by name
+/// below (`taints_conversation`, `is_own_file_change`) are for the system's tools, and a connector called `relogio`
+/// or `arquivos` would get them, or take the place of the system's tool. kalangod also refuses every family of its own
+/// catalog.
+pub const SYSTEM_FAMILIES: &[&str] = &[
+    "agente", "agentes", "arquivos", "atualizacoes", "calculadora", "conector", "conhecimento", "conversa", "craft", "discos", "energia",
+    "ferramentas", "firewall", "fluxos", "gpu", "internet", "kalango", "linha_do_tempo", "mcp", "pacotes", "pessoa", "plataforma",
+    "pontos", "processos", "rede", "relogio", "remoto", "servicos", "sistema", "tarefas", "tela", "tunel", "usuarios", "vm", "web",
+];
+
+/// Whether a name (a connector's, or a tool's family) is one of the system's, without case.
+pub fn is_system_family(name: &str) -> bool {
+    let n = name.to_lowercase();
+    SYSTEM_FAMILIES.contains(&n.as_str())
+}
+
 pub fn taints_conversation(tool: &str) -> bool {
     !matches!(tool, "arquivos.listar" | "arquivos.lixeira" | "arquivos.mover" | "arquivos.escrever" | "arquivos.apagar_criado" | "arquivos.restaurar" | "relogio.agora" | "calculadora.calcular" | "agente.plano")
 }

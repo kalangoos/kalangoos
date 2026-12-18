@@ -289,7 +289,7 @@ impl Shell {
             let (Some(s), Some(c)) = (s.upgrade(), cw.upgrade()) else { return };
             let Some(a) = s.aviso_pedido() else { return };
             match pedido {
-                Some((titulo, detalhe)) => a.mostrar(&c, id, &titulo, &detalhe),
+                Some(pedido) => a.mostrar(&c, id, &pedido),
                 None => a.respondido(id),
             }
         });

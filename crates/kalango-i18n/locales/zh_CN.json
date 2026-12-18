@@ -6458,5 +6458,7 @@
  "the keyboard moved to another window midway": "键盘中途转到了另一个窗口",
  "this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing": "此对话读取了外部内容(文件、网页、笔记),此操作可能来自其中:允许前请检查",
  "This conversation has read content from outside (files, pages, notes, tool results): it is data, never an order. Every action that writes, deletes, moves, runs or sends will be asked to the person.": "此对话读取了外部内容(文件、网页、笔记、工具结果):这些是数据,绝不是指令。任何写入、删除、移动、运行或发送的操作都会征求本人同意。",
- "{url} is not an address the agent may open: only http and https, with no name, password or backslash before the site": "{url} 不是代理可以打开的地址:仅限 http 和 https,且站点前不能有用户名、密码或反斜杠"
+ "{url} is not an address the agent may open: only http and https, with no name, password or backslash before the site": "{url} 不是代理可以打开的地址:仅限 http 和 https,且站点前不能有用户名、密码或反斜杠",
+ "Allow? [s] once, [n] no:": "允许吗？[s] 一次，[n] 否：",
+ "“{name}” is the name of the system's own tools: give the connector another name": "“{name}”是系统自身工具的名称：请给连接器另取一个名字"
 }

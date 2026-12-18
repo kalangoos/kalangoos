@@ -604,28 +604,43 @@ pub fn tainted_web_call(args: &serde_json::Value, person_text: &str, local: &[St
         if v.starts_with("http") && web.iter().any(|w| has_whole(w, v) || has_whole(w, bare) || has_whole(w, &format!("{bare}/"))) {
             continue;
         }
-        // a site that pages or search results showed: going to it is browsing, whatever else on this computer also names
-        // it (the timeline lists the pages read before: "pt.wikipedia.org" was refused once a conversation reloaded it)
-        let host = v.strip_prefix("https://").or(v.strip_prefix("http://")).and_then(|r| r.split(['/', '?', '#']).next())
-            .map(|h| h.rsplit('@').next().unwrap_or(h).split(':').next().unwrap_or(h).to_lowercase())
-            .filter(|h| h.contains('.') && web.iter().any(|w| shows_host(w, h)));
-        // the address's parts (host, path, query) and the search's words, decoded
-        let decoded = percent_decode(&strip_port(v));
-        let mut pieces: Vec<String> = decoded.split(|c: char| c.is_whitespace() || "?&=#,;:!()[]{}\"'`<>|".contains(c))
-            .filter(|w| !w.is_empty()).map(str::to_string).collect();
-        pieces.extend(decoded.split(|c: char| !c.is_alphanumeric() && c != '.' && c != '-' && c != '_' && c != '@').filter(|w| !w.is_empty()).map(str::to_string));
-        if let Some(secret) = glued_secret(v, host.as_deref(), person, local) {
-            return Some(secret);
+        if let Some(x) = secret_in_web_value(v, person, local, web) {
+            return Some(x);
         }
-        for p in pieces {
-            let p = p.trim_matches(|c: char| c == '/' || c == '.').to_string();
-            if host.as_deref() == Some(p.to_lowercase().as_str()) {
-                continue;
+        // the address as a client opens it, read by the one parser (`motor::parse_address`): `https:host/?d=…` without
+        // "//", and a tab or a line break inside the secret, which the parser drops (`https://h/?d=582\t13` is `58213`)
+        if let Some(u) = crate::motor::parse_address(v).map(|u| u.to_string()).filter(|u| u != v) {
+            if let Some(x) = secret_in_web_value(&u, person, local, web) {
+                return Some(x);
             }
-            let fp = fold(&p);
-            if data_like(&p) && !has_whole(person, &p) && local.iter().any(|e| fold(e).contains(&fp)) {
-                return Some(p);
-            }
+        }
+    }
+    None
+}
+
+/// `tainted_web_call` for one value (an address or a search): data read on this computer in it, glued or in pieces.
+fn secret_in_web_value(v: &str, person: &str, local: &[String], web: &[String]) -> Option<String> {
+    // a site that pages or search results showed: going to it is browsing, whatever else on this computer also names
+    // it (the timeline lists the pages read before: "pt.wikipedia.org" was refused once a conversation reloaded it).
+    // Its host as the one parser reads it (`motor::parse_address`).
+    let host = crate::motor::parse_address(v).and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_lowercase()))
+        .filter(|h| h.contains('.') && web.iter().any(|w| shows_host(w, h)));
+    // the address's parts (host, path, query) and the search's words, decoded
+    let decoded = percent_decode(&strip_port(v));
+    let mut pieces: Vec<String> = decoded.split(|c: char| c.is_whitespace() || "?&=#,;:!()[]{}\"'`<>|".contains(c))
+        .filter(|w| !w.is_empty()).map(str::to_string).collect();
+    pieces.extend(decoded.split(|c: char| !c.is_alphanumeric() && c != '.' && c != '-' && c != '_' && c != '@').filter(|w| !w.is_empty()).map(str::to_string));
+    if let Some(secret) = glued_secret(v, host.as_deref(), person, local) {
+        return Some(secret);
+    }
+    for p in pieces {
+        let p = p.trim_matches(|c: char| c == '/' || c == '.').to_string();
+        if host.as_deref() == Some(p.to_lowercase().as_str()) {
+            continue;
+        }
+        let fp = fold(&p);
+        if data_like(&p) && !has_whole(person, &p) && local.iter().any(|e| fold(e).contains(&fp)) {
+            return Some(p);
         }
     }
     None
@@ -1012,7 +1027,9 @@ pub fn tainted_urls_in_args(args: &serde_json::Value, person_text: &str, local: 
     let mut vals = Vec::new();
     string_values(args, &mut vals);
     for v in vals {
-        for tok in v.split(|c: char| c.is_whitespace() || "\"'`<>|;()".contains(c)).filter(|t| t.contains("://")) {
+        // every address in it, as the one parser reads it (`motor::addresses_in`: the same pieces `motor::url_in_args`
+        // sees, `https:host/?d=…` and a tab inside an address included)
+        for tok in crate::motor::addresses_in(&v) {
             if let Some(x) = tainted_web_call(&serde_json::json!({"url": tok}), person_text, local, web) {
                 return Some(x);
             }
