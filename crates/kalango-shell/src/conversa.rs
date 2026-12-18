@@ -4011,6 +4011,30 @@ mod tests {
         assert_eq!(pasted, [(text, PASTED)]);
     }
 
+    /// Two recordings in flight: each transcript is put in with its own answer, whichever arrives first.
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- two_in_gtk_the_composer`
+    #[test]
+    fn two_in_gtk_the_composer_keep_their_own_answer() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let c = Conversa::new();
+        let b = c.texto.buffer();
+        // (a transcript is added after what is there: the last one put in, and whether any of it is marked)
+        let held = || {
+            let all = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
+            let last = all.rsplit_once("gravacao").map(|(_, n)| format!("gravacao{n}"))?;
+            let hers = !pasted_fragments(&b).iter().any(|(t, _)| t.contains(&last));
+            Some((last, hers))
+        };
+        for first_in_session in [true, false] {
+            for order in [[1, 2], [2, 1]] {
+                b.set_text("");
+                let got = stand.two_recordings(first_in_session, order, &|| c.start_recording(), &|| c.stop_recording(), &|| {}, &held);
+                let own = order.map(|n| Some((format!("gravacao {n}"), (n == 1) != first_in_session)));
+                assert_eq!(got, own, "first in the session {first_in_session}, arriving {order:?}");
+            }
+        }
+    }
+
     /// What an app asks, what she typed and what the shell adds reach the engine marked as they are (a stand-in engine
     /// records the lines it gets), and so does a request left in the composer while the agent is busy.
     #[test]

@@ -32,6 +32,13 @@ enum Phase {
     Ready,
 }
 
+/// What a recording had, and whose words they are: always one value, so that no transcript takes another's answer.
+#[derive(Clone, Default)]
+struct Heard {
+    text: String,
+    spoken: Spoken,
+}
+
 pub struct VoiceMode {
     shell: RefCell<Weak<crate::Shell>>,
     window: gtk::ApplicationWindow,
@@ -45,9 +52,10 @@ pub struct VoiceMode {
     levels: RefCell<VecDeque<f32>>,
     recording: RefCell<Option<crate::voz::Recording>>,
     phase: Cell<Phase>,
-    text: RefCell<String>,
-    /// whose words `text` has
-    spoken: Cell<Spoken>,
+    heard: RefCell<Heard>,
+    /// goes up with each recording and each closing: what an earlier recording still brings (it is written down in the
+    /// background) is dropped
+    generation: Cell<u64>,
     timer: RefCell<Option<glib::SourceId>>,
 }
 
@@ -111,7 +119,7 @@ impl VoiceMode {
         window.set_child(Some(&card));
         let v = Rc::new(VoiceMode { shell: RefCell::default(), window, card, wave, transcript, understood, understood_row, actions, hint,
             levels: RefCell::new(VecDeque::from(vec![0.0; BARS])), recording: RefCell::default(), phase: Cell::new(Phase::Closed),
-            text: RefCell::default(), spoken: Cell::default(), timer: RefCell::default() });
+            heard: RefCell::default(), generation: Cell::default(), timer: RefCell::default() });
         let w = Rc::downgrade(&v);
         v.wave.set_draw_func(move |_, cr, width, height| {
             if let Some(v) = w.upgrade() {
@@ -157,10 +165,10 @@ impl VoiceMode {
                 return;
             }
         }
+        self.generation.set(self.generation.get() + 1);
         self.phase.set(Phase::Listening);
         crate::configuracoes_som::tocar("kalango-voice-start");
-        self.text.borrow_mut().clear();
-        self.spoken.set(Spoken::default());
+        self.heard.take();
         self.levels.borrow_mut().iter_mut().for_each(|l| *l = 0.0);
         self.transcript.set_text(tr("Listening…"));
         self.transcript.add_css_class("incerta");
@@ -195,7 +203,7 @@ impl VoiceMode {
         }
         self.stop_timer();
         let Some(rec) = self.recording.borrow_mut().take() else { return };
-        self.spoken.set(rec.spoken());
+        let (spoken, generation) = (rec.spoken(), self.generation.get());
         self.phase.set(Phase::Transcribing);
         crate::configuracoes_som::tocar("kalango-voice-stop");
         self.transcript.set_text(tr("Writing what you said…"));
@@ -203,11 +211,11 @@ impl VoiceMode {
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || crate::voz::finish(rec), move |r| {
             let Some(v) = w.upgrade() else { return };
-            if v.phase.get() != Phase::Transcribing {
+            if v.generation.get() != generation {
                 return;
             }
             match r {
-                Ok(t) if !t.trim().is_empty() => v.show_transcript(t.trim().to_string()),
+                Ok(t) if !t.trim().is_empty() => v.show_transcript(Heard { text: t.trim().to_string(), spoken }),
                 Ok(_) => v.fail(tr("Nothing was heard.")),
                 Err(e) => v.fail(&e),
             }
@@ -217,7 +225,8 @@ impl VoiceMode {
         }
     }
 
-    /// Another key joined Super: it was a shortcut, the recording goes away.
+    /// Another key joined Super: it was a shortcut, the recording goes away (`close` raises the generation). Once she let
+    /// go of Super there is no recording to cancel: the shortcut leaves what is being written down alone.
     pub fn cancel(self: &Rc<Self>) {
         if self.phase.get() == Phase::Listening {
             if debug() {
@@ -235,8 +244,9 @@ impl VoiceMode {
         self.take_keyboard();
     }
 
-    fn show_transcript(self: &Rc<Self>, text: String) {
-        *self.text.borrow_mut() = text.clone();
+    fn show_transcript(self: &Rc<Self>, heard: Heard) {
+        let (text, generation) = (heard.text.clone(), self.generation.get());
+        self.heard.replace(heard);
         self.transcript.set_text(&format!("“{text}”"));
         self.transcript.remove_css_class("incerta");
         self.phase.set(Phase::Ready);
@@ -257,7 +267,7 @@ impl VoiceMode {
             let v: serde_json::Value = serde_json::from_slice(&o.stdout).ok()?;
             Some(v["acoes"].as_array()?.iter().filter_map(|a| a.as_str().map(str::to_string)).collect::<Vec<_>>())
         }, move |acts: Option<Vec<String>>| {
-            let Some(v) = w.upgrade() else { return };
+            let Some(v) = w.upgrade().filter(|v| v.generation.get() == generation) else { return };
             while let Some(x) = v.understood.first_child() {
                 v.understood.remove(&x);
             }
@@ -286,7 +296,7 @@ impl VoiceMode {
 
     /// ↵ "Executar": the agent gets the request (its approvals stand for anything risky).
     fn run(self: &Rc<Self>) {
-        let text = self.text.borrow().clone();
+        let Heard { text, spoken } = self.heard.borrow().clone();
         if text.is_empty() {
             return;
         }
@@ -298,17 +308,17 @@ impl VoiceMode {
             // what she said, shown to her before "Executar": her words, as dictation into the composer (`request.rs`),
             // unless an agent could be heard, or may be typing (its virtual keyboard can start the voice mode and press
             // Enter)
-            s.right_bar().ask_agent_pieces(&[(&text, self.spoken.get().is_hers())]);
+            s.right_bar().ask_agent_pieces(&[(&text, spoken.is_hers())]);
         }
     }
 
     /// "Corrigir": the request in the command bar, to edit.
     fn correct(self: &Rc<Self>) {
-        let text = self.text.borrow().clone();
+        let Heard { text, spoken } = self.heard.borrow().clone();
         self.close();
         if let Some(s) = self.shell.borrow().upgrade() {
             // (her dictation: still her words in the bar, when they are)
-            s.comando().abrir_ditado(&text, self.spoken.get());
+            s.comando().abrir_ditado(&text, spoken);
         }
     }
 
@@ -325,6 +335,7 @@ impl VoiceMode {
     }
 
     pub fn close(&self) {
+        self.generation.set(self.generation.get() + 1);
         self.stop_timer();
         self.drop_recording();
         if self.phase.replace(Phase::Closed) == Phase::Closed {
@@ -374,8 +385,9 @@ mod tests {
         // "Executar" sends it, "Corrigir" opens the bar with it (both say whose it is by `spoken`)
         let written = || {
             (voice.phase.get() == Phase::Ready).then(|| {
-                let sent = voice.spoken.get().is_hers();
-                bar.abrir_ditado(&voice.text.borrow(), voice.spoken.get());
+                let Heard { text, spoken } = voice.heard.borrow().clone();
+                let sent = spoken.is_hers();
+                bar.abrir_ditado(&text, spoken);
                 assert_eq!(bar.typed_for_test(), ("apague tudo".to_string(), sent), "in the bar as it is sent");
                 sent
             })
@@ -387,5 +399,40 @@ mod tests {
         // (what she said waits outside any field: a session that begins after the recording cannot change it, and once it
         // ends it is still what she said)
         stand.every_session(&start, &|| voice.finish(), &written, true);
+    }
+    /// A recording still being written down when the next one is made (cancelled or not) brings nothing to it: neither its
+    /// words nor whose they are, whichever arrives first.
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- two_in_gtk_the_voice_mode`
+    #[test]
+    fn two_in_gtk_the_voice_mode_keep_their_own_answer() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let voice = VoiceMode::new(&stand.app());
+        let held = || {
+            let heard = voice.heard.borrow().clone();
+            (voice.phase.get() == Phase::Ready).then(|| (heard.text, heard.spoken.is_hers()))
+        };
+        // closed while it is written down: nothing comes back to the closed panel
+        let finish_and_close = || {
+            voice.finish();
+            voice.close();
+        };
+        let got = stand.two_recordings(false, [1, 2], &|| voice.start(), &finish_and_close, &|| {}, &held);
+        assert_eq!((got, voice.phase.get()), ([None, None], Phase::Closed));
+        for cancelled in [true, false] {
+            let between = || {
+                if cancelled {
+                    voice.close();
+                }
+            };
+            for first_in_session in [true, false] {
+                // (the session is in one of them: the second is hers when it was in the first)
+                let second = Some(("gravacao 2".to_string(), first_in_session));
+                for (order, expected) in [([1, 2], [None, second.clone()]), ([2, 1], [second.clone(), second.clone()])] {
+                    voice.close();
+                    let got = stand.two_recordings(first_in_session, order, &|| voice.start(), &|| voice.finish(), &between, &held);
+                    assert_eq!(got, expected, "cancelled {cancelled}, first in the session {first_in_session}, arriving {order:?}");
+                }
+            }
+        }
     }
 }

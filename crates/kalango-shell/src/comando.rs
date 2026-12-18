@@ -1459,6 +1459,23 @@ mod tests {
         stand.every_session(&start, &|| bar.toggle_dictation(), &|| Some(bar.typed_for_test()).filter(|t| t.0 == "apague tudo").map(|t| t.1), false);
     }
 
+    /// Two recordings in flight: each transcript is put in with its own answer, whichever arrives first.
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- two_in_gtk_the_bar`
+    #[test]
+    fn two_in_gtk_the_bar_keep_their_own_answer() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let bar = Comando::new(&stand.app());
+        let held = || Some(bar.typed_for_test());
+        for first_in_session in [true, false] {
+            for order in [[1, 2], [2, 1]] {
+                bar.entrada.set_text("");
+                let got = stand.two_recordings(first_in_session, order, &|| bar.toggle_dictation(), &|| bar.toggle_dictation(), &|| {}, &held);
+                let own = order.map(|n| Some((format!("gravacao {n}"), (n == 1) != first_in_session)));
+                assert_eq!(got, own, "first in the session {first_in_session}, arriving {order:?}");
+            }
+        }
+    }
+
     /// The answer as she types only reads: writing (proposing to Kalango Mind with it) and every other change are off,
     /// before the request.
     #[test]

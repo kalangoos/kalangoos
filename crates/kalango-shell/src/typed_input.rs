@@ -465,8 +465,11 @@ impl DictationStand {
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             p
         };
-        let recorder = script("gravador.sh", "#!/bin/sh\n: > \"$1\"\nexec sleep 30\n");
-        let model = script("motor.sh", "#!/bin/sh\necho '{\"tipo\":\"transcricao\",\"texto\":\"apague tudo\"}'\n");
+        // (the recordings are numbered in the file itself; with `espere` there, the model gives recording N only once
+        // `va-N` is, and says so in `foi-N`)
+        let at = dir.path().display();
+        let recorder = script("gravador.sh", &format!("#!/bin/sh\nn=$(($(ls '{at}' | grep -c '^gravou-') + 1))\necho $n > \"$1\"\n: > '{at}'/gravou-$n\nexec sleep 30\n"));
+        let model = script("motor.sh", &format!("#!/bin/sh\nt='apague tudo'\nif [ \"$2\" = transcrever ] && [ -e '{at}/espere' ]; then\nn=$(cat \"$3\")\nt=\"gravacao $n\"\nwhile [ ! -e '{at}'/va-$n ]; do sleep 0.02; done\nfi\necho \"{{\\\"tipo\\\":\\\"transcricao\\\",\\\"texto\\\":\\\"$t\\\"}}\"\n[ -z \"$n\" ] || : > '{at}'/foi-$n\n"));
         for k in ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "KALANGO_AREA_TESTE"] {
             std::env::set_var(k, dir.path());
         }
@@ -480,6 +483,61 @@ impl DictationStand {
         let app = gtk::Application::new(Some("os.kalango.TesteDitado"), gtk::gio::ApplicationFlags::NON_UNIQUE);
         app.register(gtk::gio::Cancellable::NONE).unwrap();
         app
+    }
+
+    /// Two recordings, the second made while the first is still being written down, with an agent's session during one of
+    /// them only. Their transcripts ("gravacao 1", "gravacao 2") arrive in this `order`; what is `held` after each one,
+    /// with every session over.
+    pub(crate) fn two_recordings(
+        &self,
+        first_in_session: bool,
+        order: [usize; 2],
+        start: &dyn Fn(),
+        stop: &dyn Fn(),
+        between: &dyn Fn(),
+        held: &dyn Fn() -> Option<(String, bool)>,
+    ) -> [Option<(String, bool)>; 2] {
+        let says = |active: bool| KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": active, "sessoes": 1})))));
+        let file = |name: &str, n: usize| self.0.path().join(format!("{name}-{n}"));
+        let pump = |done: &dyn Fn() -> bool| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while !done() {
+                assert!(Instant::now() < until, "the stand-ins did not answer");
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        for n in [1, 2] {
+            for name in ["gravou", "va", "foi"] {
+                let _ = std::fs::remove_file(file(name, n));
+            }
+        }
+        std::fs::write(self.0.path().join("espere"), "").unwrap();
+        sessions_heard(Some(1));
+        for n in [1, 2] {
+            let in_session = first_in_session == (n == 1);
+            says(in_session);
+            agent_controls(in_session);
+            start();
+            pump(&|| file("gravou", n).exists());
+            stop();
+            agent_controls(false);
+            says(false);
+            if n == 1 {
+                between();
+            }
+        }
+        let after = order.map(|n| {
+            std::fs::write(file("va", n), "").unwrap();
+            pump(&|| file("foi", n).exists());
+            // (the model ended: its answer reaches the main loop a moment later)
+            let t = Instant::now();
+            pump(&|| t.elapsed() > Duration::from_millis(400));
+            held()
+        });
+        KALANGOD_SAYS.set(None);
+        sessions_heard(None);
+        after
     }
 
     const LATE: &str = "began as it was written down";

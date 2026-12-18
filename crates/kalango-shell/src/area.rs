@@ -748,4 +748,22 @@ mod tests {
         };
         stand.every_session(&start, &|| mic.emit_clicked(), &|| (entry.text() == "apague tudo").then(|| typed.all_typed()), false);
     }
+    /// Two recordings in flight: each transcript is put in with its own answer, whichever arrives first.
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- two_in_gtk_the_area`
+    #[test]
+    fn two_in_gtk_the_area_keep_their_own_answer() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let (mic, entry) = (gtk::Button::new(), gtk::Entry::new());
+        let typed = crate::typed_input::TypedEntry::watch(&entry);
+        connect_dictation(&mic, &entry);
+        let held = || Some((entry.text().to_string(), typed.all_typed()));
+        for first_in_session in [true, false] {
+            for order in [[1, 2], [2, 1]] {
+                entry.set_text("");
+                let got = stand.two_recordings(first_in_session, order, &|| mic.emit_clicked(), &|| mic.emit_clicked(), &|| {}, &held);
+                let own = order.map(|n| Some((format!("gravacao {n}"), (n == 1) != first_in_session)));
+                assert_eq!(got, own, "first in the session {first_in_session}, arriving {order:?}");
+            }
+        }
+    }
 }
