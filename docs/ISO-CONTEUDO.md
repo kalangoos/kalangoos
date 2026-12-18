@@ -393,7 +393,9 @@ O Kalango Mind (`kalangoos/kalango-mind`, GPL-3.0-or-later) entra como o Remote 
 - a pasta do banco, `~/.local/share/kalango/mind` (0700), nasce com a conta (`/etc/skel`): a guarda do kernel do
   `kalangod` a conhece desde o começo da sessão, em vez de aprendê-la até 15 s depois de o serviço criá-la;
 - o atalho `os.kalango.Mind.desktop` (nove idiomas) com o ícone do app (`hicolor/128x128`, também como `kalango-mind`, o
-  nome que a janela pede) e a entrada na prateleira da Central de Apps (aparece quando o app está instalado);
+  nome que a janela pede) e a entrada na prateleira da Central de Apps: com o app instalado, o cartão dele com "Abrir"; sem ele (o Mind não está em
+  nenhum catálogo do Flatpak), a busca ainda acha o cartão, sem botão, com "Não instalado · vem com o KalangoOS" — é o
+  que o "Abrir a Central de Apps" do cartão da Memória busca;
 - em `/usr/share/doc/kalango/mind/`, pelo mesmo `inventario` do VirtualDesk e dos Fluxos: a licença, o `NOTICE`, as crates
   com a licença de cada uma (`DEPENDENCIAS.txt`, de `imagem/lista-crates.sh`, que o job do Mind roda onde elas estão
   baixadas) e o commit, com os avisos de árvore suja ou de binário mais velho que o commit.
@@ -420,7 +422,11 @@ logo depois de o niri subir, antes de `graphical-session.target`: o mesmo ambien
 teste (`sessao/isolada.sh`). A tela de aprovação, que ninguém pode inspecionar (`PR_SET_DUMPABLE=0`), também não é
 identificada pelo portal, que recusava os pedidos que o GTK dela faz ao subir (os ajustes e um monitor de inibição) e
 deixava dois avisos no diário a cada login. Ela não abre arquivos nem links e lê o tema do arquivo do KalangoOS: a
-unidade dela desliga os portais do GTK (`GDK_DEBUG=no-portals`), e ela não pede mais nada ao portal.
+unidade dela desliga os portais do GTK (`GDK_DEBUG=no-portals`), e ela não pede mais nada ao portal. O Kalango Remote,
+que também ninguém pode inspecionar, faz o mesmo por conta própria desde o `kalangoos/kalango-remote#18` (o `REMOTE_REF`
+da release): o GTK dele não pede nada ao portal, o tema vem do arquivo do KalangoOS, e o "Importar chave existente" pede
+o seletor por um processo auxiliar do mesmo programa (`kalango-remote --choose-file`), que o portal identifica como o
+Remote (`os.kalango.Remote`) porque roda no escopo dele.
 
 E a imagem não tinha o índice dos apps por tipo de arquivo (`/usr/share/applications/mimeinfo.cache`, do
 `desktop-file-utils`): o GIO não achava app nenhum para um tipo, nem o Editor para um texto. O portal só abre um arquivo
@@ -510,7 +516,10 @@ esteira as guarda quando a rodada falha.
 
 - **A guarda eBPF não é uma fronteira** (como já dito na seção 3 sobre os Fluxos): ela confere a abertura de um arquivo
   pelo caminho protegido, e vale por cgroup. Quem fecha a pasta do Mind para os agentes desta imagem é o Landlock e o
-  seccomp do `kalangod`, provados acima. Falhas nessa camada se relatam pelo caminho do `SECURITY.md`.
+  seccomp do `kalangod`, provados acima. Falhas nessa camada se relatam pelo caminho do `SECURITY.md`. Dois commits
+  antigos do pull request #77 (b26263e e da66706), que seguem acessíveis pelas referências do pull request no GitHub,
+  descrevem como passar pela guarda; o mantenedor os aceitou como estão (decisão de 2026-12-16), justamente porque a
+  guarda não é uma fronteira e o que fecha a pasta do Mind é o Landlock e o seccomp.
 - O portal perguntava com o diálogo do GTK quando um tipo de arquivo tinha mais de um app (seção 6.1); desde então o
   shell tem o próprio `AppChooser` (o "Abrir com" do KalangoOS), declarado no `kalango.portal` e no `kalangoos-portals.conf`.
 - O botão "Abrir o Kalango Mind" (seção 5.4 do `TELAS.md` do Mind) está no cartão do Mind na Central › Memória,
@@ -518,7 +527,11 @@ esteira as guarda quando a rodada falha.
 - O peso de disco vale no cgroup, mas o kernel só o aplica com o BFQ ou com o iocost; a imagem não troca o escalonador
   dos discos (o `none` dos NVMe e da VM, o `mq-deadline` dos SATA), uma decisão de desempenho para o sistema todo.
 - O `systemd-oomd` foi provado com um app de teste; um trabalho do Mind encerrado por ele sob pressão de verdade não
-  foi provocado na VM (o Mind confere, nos testes dele, que um trabalho encerrado vira erro e não é refeito).
+  foi provocado na VM (o Mind confere, nos testes dele, que um trabalho encerrado vira erro e não é refeito). O
+  `imagem/testar-iso.py` já tem a conferência (`mind_oomd`, na parte `instalado`): uma importação do Mind abre o escopo
+  do trabalho, um processo que passa do `MemoryHigh` dele sem chegar ao `MemoryMax` entra nesse escopo, e o teste exige
+  que o `systemd-oomd` encerre só esse escopo, com o serviço do Mind (o mesmo processo, respondendo), o niri, o shell e a
+  tela de aprovação de pé. Ela ainda não rodou numa VM.
 - O `systemd-oomd` só encerra com pressão **e** com páginas sendo recuperadas na fatia (ele confere as duas coisas). Um
   app de teste que só segurava memória, parado no teto dele, deixou a `app.slice` com 98% de pressão por 3 minutos numa
   rodada da VM sem nada ser encerrado: sem swap, não havia o que recuperar. O app de teste agora tem um segundo processo

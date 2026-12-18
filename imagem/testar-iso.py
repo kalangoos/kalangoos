@@ -607,6 +607,68 @@ def session_limits(c, user, password):
     return good
 
 
+def mind_oomd(c, user, password):
+    """systemd-oomd under memory pressure in the Mind's own job scope (kalango-conhecimento-<pid>-<n>.scope, which the
+    service makes for an import with ManagedOOMMemoryPressure=kill): it ends that scope and nothing else — the Mind's
+    service, niri, the shell and the approval screen stay the same processes.
+    The pressure is brought in from outside: an import of invented notes starts the job, and a process that wants more
+    than the scope's MemoryHigh (512M) and less than its MemoryMax (768M: that one would be the kernel's OOM, not the
+    oomd), and that reads a file of its own over and over (the oomd acts only with pages being reclaimed: see
+    session_limits), is moved into the job's scope, as root, before it allocates. The Mind's own import of 6000 notes
+    peaks at 63 MB: no real vault of a test gets near the ceiling."""
+    uid = c.run(f"id -u {user}")[0].strip()
+    rt = f"/run/user/{uid}"
+    sysd = f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus"
+    app = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
+    as_root = f"echo {shlex.quote(password)} | sudo -S -p '' "
+    vault = f"/home/{user}/Cofre-pressao"
+    notes = (f"for i in range(20000):\n    open('{vault}/nota-%d.md' % i, 'w').write('# Nota %d\\n\\nO farol %d fica perto do porto. "
+             "Veja [[nota-%d]].\\n' % (i, i, (i + 1) % 20000))\n")
+    c.run(f"rm -rf {vault}; mkdir -p {vault}; echo {base64.b64encode(notes.encode()).decode()} | base64 -d > /tmp/cofre.py; python3 /tmp/cofre.py; rm -f /tmp/cofre.py", 180)
+    # (the process waits until it is in the Mind's scope; then a file of its own, a reader of it, and 608 MB held)
+    hog = ("import os, time\nwhile '/kalango-conhecimento-' not in open('/proc/self/cgroup').read():\n    time.sleep(0.05)\n"
+           "f = '/var/tmp/pressao-mind.bin'\nwith open(f, 'wb') as o:\n    for _ in range(16):\n        o.write(os.urandom(16 << 20))\n"
+           "    o.flush()\n    os.fsync(o.fileno())\nif os.fork() == 0:\n    while True:\n        with open(f, 'rb') as i:\n"
+           "            while i.read(1 << 20):\n                pass\nb = []\nwhile True:\n    b.append(b'\\x01' * (32 << 20))\n    b = b[-19:]\n"
+           "    time.sleep(0.05)\n")
+    c.run(f"echo {base64.b64encode(hog.encode()).decode()} | base64 -d > /tmp/pressao-mind.py")
+    # (the service up first, by a request, so that its process before and after is the same one)
+    before, _ = c.run(f"XDG_RUNTIME_DIR={rt} timeout 30 kalango-mind --json stats >/dev/null 2>&1; "
+                      f"pgrep -u {uid} -x -o niri.bin; pgrep -u {uid} -x kalango-shell.b; pgrep -u {uid} -x kalango-aprovac; "
+                      f"{sysd} systemctl --user show kalango-knowd.service -p MainPID --value")
+    since = c.run("date +%s")[0].strip()
+    start = time.time()
+    out, _ = c.run(f"rm -f /tmp/pressao-mind.pid; (python3 /tmp/pressao-mind.py & echo $! > /tmp/pressao-mind.pid; wait) >/dev/null 2>&1 & "
+                   f"(XDG_RUNTIME_DIR={rt} timeout 400 kalango-mind --json vault import {vault} --mode leitura > /tmp/importar-pressao.json 2>&1; "
+                   f"echo \"fim $?\" >> /tmp/importar-pressao.json) & "
+                   f"scope=; for i in $(seq 600); do scope=$(ls -d {app}/kalango-conhecimento-*.scope 2>/dev/null | head -1); [ -n \"$scope\" ] && break; sleep 0.05; done; "
+                   f"[ -n \"$scope\" ] || {{ echo SEM-ESCOPO; exit 0; }}; echo \"unidade $(basename $scope)\"; "
+                   f"{as_root}sh -c \"cat /tmp/pressao-mind.pid > $scope/cgroup.procs\"; sleep 1; "
+                   f"echo \"no escopo: $(cat $scope/cgroup.procs 2>/dev/null | tr '\\n' ' ')\"; "
+                   f"for i in $(seq 240); do sleep 1; test -d $scope || {{ echo \"acabou em $i s\"; break; }}; "
+                   f"[ $((i % 15)) = 0 ] && echo \"$i s: $(cat $scope/memory.current) B; $(head -1 $scope/memory.pressure)\"; done; "
+                   f"test -d $scope && echo AINDA-VIVO; "
+                   f"for i in $(seq 60); do grep -q '^fim' /tmp/importar-pressao.json 2>/dev/null && break; sleep 1; done; "
+                   f"echo \"importação: $(tail -c 300 /tmp/importar-pressao.json | tr '\\n' ' ')\"", 420)
+    killed, _ = c.run(f"{as_root}journalctl --since @{since} --no-pager -o cat -u systemd-oomd | grep -E '^Killed '", 30)
+    killed_units = [l.split()[1].rsplit("/", 1)[-1] for l in killed.splitlines() if l.startswith("Killed ") and len(l.split()) > 1]
+    after, _ = c.run(f"sleep 3; pgrep -u {uid} -x -o niri.bin; pgrep -u {uid} -x kalango-shell.b; pgrep -u {uid} -x kalango-aprovac; "
+                     f"{sysd} systemctl --user show kalango-knowd.service -p MainPID --value; "
+                     f"{sysd} systemctl --user is-active kalango-shell.service kalango-knowd.service; "
+                     f"XDG_RUNTIME_DIR={rt} timeout 30 kalango-mind --json stats >/dev/null 2>&1 && echo MIND-RESPONDE")
+    unit = re.search(r"unidade (kalango-conhecimento-\d+-\d+\.scope)", out)
+    b, a = before.split(), after.split()
+    good = check(unit is not None and "acabou em" in out and "AINDA-VIVO" not in out and killed_units == [unit.group(1)]
+                 and len(b) == 4 and a[:4] == b and a[4:6] == ["active", "active"] and "MIND-RESPONDE" in after,
+                 "Mind: sob pressão de memória no escopo do trabalho do Mind, o systemd-oomd encerra só esse escopo; o serviço do Mind "
+                 "(o mesmo processo, que segue respondendo), o niri, o shell e a tela de aprovação seguem de pé",
+                 out + "\n" + killed + "\n" + before + "\n" + after)
+    print(f"      o escopo do Mind sob pressão durou {time.time() - start:.0f} s; o oomd encerrou: {' '.join(killed_units) or 'nada'}")
+    c.run(f"pkill -u {uid} -f '^python3 /tmp/pressao-mind.py'; rm -rf {vault} /tmp/pressao-mind.py /tmp/pressao-mind.pid "
+          "/tmp/importar-pressao.json /var/tmp/pressao-mind.bin")
+    return good
+
+
 def model_server_scope(c, user, password):
     """The local model that the engine starts for the shell (kalango-agente, run by the shell's helpers in its unit, in
     session.slice) goes to a scope of its own in app.slice, kalango-modelo-<the engine's pid>-<n>.scope, which the
@@ -1216,6 +1278,8 @@ def main():
             good &= mind(c, user, os.path.dirname(os.path.abspath(sock)))
             good &= remote_and_audio(c, user, os.path.dirname(os.path.abspath(sock)), password)
         good &= session_limits(c, user, password)
+        if mind_in_image(c):
+            good &= mind_oomd(c, user, password)
         good &= model_server_scope(c, user, password)
         good &= embedded_models(c, user)
         # (after every app above opened: no warning of the portal in the whole boot, Mind in the image or not)
