@@ -759,56 +759,17 @@ impl AppStore {
         }).map(|(i, (p, m))| (i, p.clone(), m.clone())).collect()
     }
 
-    fn app_item(&self, id: &str, cat: &CatalogApp) -> AppItem {
-        let flatpak = self.flatpaks.borrow().contains(id);
-        AppItem {
-            id: id.to_string(), name: cat.name.clone(), kind: tr(data::kind_of(&cat.categories)).to_string(), icon: cat.icon.clone(),
-            category: data::category_of(&cat.categories).to_string(), desktop: data::desktop_of(id, &[]), flatpak,
-            remote: Some((cat.remote.clone(), cat.user || self.user_remotes.borrow().contains(&cat.remote))),
-        }
-    }
-
     fn app_items(&self) -> Vec<AppItem> {
-        let (q, cat) = (self.query(), self.category_id());
         let catalog = self.catalog.borrow().clone();
-        let by_id: HashMap<&str, &CatalogApp> = catalog.iter().map(|a| (a.id.as_str(), a)).collect();
-        let mut v: Vec<AppItem> = Vec::new();
-        for e in self.shelf.borrow().iter() {
-            let local = data::desktop_of(&e.id, &e.local);
-            let item = match by_id.get(e.id.as_str()) {
-                Some(c) => {
-                    let mut it = self.app_item(&e.id, c);
-                    it.desktop = local;
-                    if !e.categoria.is_empty() {
-                        it.category = e.categoria.clone();
-                    }
-                    if !e.tipo.is_empty() {
-                        it.kind = e.tipo.clone();
-                    }
-                    it
-                }
-                // not in a catalog here: shown when it is installed some other way, or when it comes with KalangoOS
-                None => {
-                    let Some((name, kind)) = data::off_catalog_card(e, local.as_ref().map(|d| d.display_name().to_string())) else { continue };
-                    AppItem { id: e.id.clone(), name, kind, icon: None, category: e.categoria.clone(), desktop: local, flatpak: false, remote: None }
-                }
-            };
-            if (cat.is_empty() || item.category == cat) && (q.is_empty() || item.name.to_lowercase().contains(&q) || item.kind.to_lowercase().contains(&q)) {
-                v.push(item);
-            }
-        }
-        // a search reaches the whole catalog (names first, then what they are and their keywords)
-        if !q.is_empty() {
-            let shelf: HashSet<String> = v.iter().map(|a| a.id.clone()).collect();
-            let mut found: Vec<(u8, &CatalogApp)> = catalog.iter().filter(|a| !shelf.contains(&a.id)).filter_map(|a| {
-                let n = a.name.to_lowercase();
-                let score = if n == q { 0 } else if n.starts_with(&q) { 1 } else if n.contains(&q) { 2 } else if a.keywords.iter().any(|k| k.contains(&q)) { 3 } else if a.summary.to_lowercase().contains(&q) { 4 } else { return None };
-                Some((score, a))
-            }).filter(|(_, a)| cat.is_empty() || data::category_of(&a.categories) == cat).collect();
-            found.sort_by(|x, y| x.0.cmp(&y.0).then_with(|| x.1.name.to_lowercase().cmp(&y.1.name.to_lowercase())));
-            v.extend(found.into_iter().take(48).map(|(_, a)| self.app_item(&a.id, a)));
-        }
-        v
+        list_apps(&AppsQuery {
+            shelf: &self.shelf.borrow(),
+            catalog: &catalog,
+            query: &self.query(),
+            category: self.category_id(),
+            flatpaks: &self.flatpaks.borrow(),
+            user_remotes: &self.user_remotes.borrow(),
+            desktop_of: &data::desktop_of,
+        })
     }
 
     fn model_items(&self) -> Vec<ModelEntry> {
@@ -1442,5 +1403,107 @@ impl AppStore {
         let b = action_button(tr("Open Settings"), false);
         b.connect_clicked(|_| crate::configuracoes::abrir_painel("sistema"));
         self.system_updates.append(&b);
+    }
+}
+
+/// What the apps' cards are made of: the shelf, the catalog, the search and the chip, what is installed, and how a
+/// desktop id is found installed (`data::desktop_of`; a test hands its own).
+struct AppsQuery<'a> {
+    shelf: &'a [ShelfEntry],
+    catalog: &'a [CatalogApp],
+    query: &'a str,
+    category: &'a str,
+    flatpaks: &'a HashSet<String>,
+    user_remotes: &'a HashSet<String>,
+    desktop_of: &'a dyn Fn(&str, &[String]) -> Option<gio::DesktopAppInfo>,
+}
+
+fn app_item(q: &AppsQuery, id: &str, cat: &CatalogApp) -> AppItem {
+    AppItem {
+        id: id.to_string(), name: cat.name.clone(), kind: tr(data::kind_of(&cat.categories)).to_string(), icon: cat.icon.clone(),
+        category: data::category_of(&cat.categories).to_string(), desktop: (q.desktop_of)(id, &[]), flatpak: q.flatpaks.contains(id),
+        remote: Some((cat.remote.clone(), cat.user || q.user_remotes.contains(&cat.remote))),
+    }
+}
+
+/// The apps' cards: the shelf first (from a catalog, installed another way, or an app that comes with KalangoOS), then,
+/// for a search, the rest of the catalog.
+fn list_apps(qr: &AppsQuery) -> Vec<AppItem> {
+    let (q, cat) = (qr.query, qr.category);
+    let by_id: HashMap<&str, &CatalogApp> = qr.catalog.iter().map(|a| (a.id.as_str(), a)).collect();
+    let mut v: Vec<AppItem> = Vec::new();
+    for e in qr.shelf {
+        let local = (qr.desktop_of)(&e.id, &e.local);
+        let item = match by_id.get(e.id.as_str()) {
+            Some(c) => {
+                let mut it = app_item(qr, &e.id, c);
+                it.desktop = local;
+                if !e.categoria.is_empty() {
+                    it.category = e.categoria.clone();
+                }
+                if let Some(k) = data::shelf_kind(e) {
+                    it.kind = k.to_string();
+                }
+                it
+            }
+            // not in a catalog here: shown when it is installed some other way, or when it comes with KalangoOS
+            None => {
+                let Some((name, kind)) = data::off_catalog_card(e, local.as_ref().map(|d| d.display_name().to_string())) else { continue };
+                AppItem { id: e.id.clone(), name, kind, icon: None, category: e.categoria.clone(), desktop: local, flatpak: false, remote: None }
+            }
+        };
+        if (cat.is_empty() || item.category == cat) && (q.is_empty() || item.name.to_lowercase().contains(q) || item.kind.to_lowercase().contains(q)) {
+            v.push(item);
+        }
+    }
+    // a search reaches the whole catalog (names first, then what they are and their keywords)
+    if !q.is_empty() {
+        let shelf: HashSet<String> = v.iter().map(|a| a.id.clone()).collect();
+        let mut found: Vec<(u8, &CatalogApp)> = qr.catalog.iter().filter(|a| !shelf.contains(&a.id)).filter_map(|a| {
+            let n = a.name.to_lowercase();
+            let score = if n == q { 0 } else if n.starts_with(q) { 1 } else if n.contains(q) { 2 } else if a.keywords.iter().any(|k| k.contains(q)) { 3 } else if a.summary.to_lowercase().contains(q) { 4 } else { return None };
+            Some((score, a))
+        }).filter(|(_, a)| cat.is_empty() || data::category_of(&a.categories) == cat).collect();
+        found.sort_by(|x, y| x.0.cmp(&y.0).then_with(|| x.1.name.to_lowercase().cmp(&y.1.name.to_lowercase())));
+        v.extend(found.into_iter().take(48).map(|(_, a)| app_item(qr, &a.id, a)));
+    }
+    v
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    fn shelf() -> Vec<ShelfEntry> {
+        serde_json::from_str(include_str!("../../../sessao/dist/share/kalango/loja/essenciais.json")).unwrap()
+    }
+
+    /// The Central de Apps' own listing (what the cards are made of), with no Flatpak catalog on this system: without
+    /// the Kalango Mind installed, the search the Memória card makes ("Kalango Mind") still lists its card, not
+    /// installed and with no way to install it; installed, the card is the app's own, which opens it.
+    #[test]
+    fn the_listing_finds_the_mind_with_or_without_the_app() {
+        let (shelf, none) = (shelf(), HashSet::new());
+        let query = |desktop_of: &dyn Fn(&str, &[String]) -> Option<gio::DesktopAppInfo>| {
+            list_apps(&AppsQuery { shelf: &shelf, catalog: &[], query: "kalango mind", category: "", flatpaks: &none, user_remotes: &none, desktop_of })
+        };
+        let absent = query(&|_, _| None);
+        assert_eq!(absent.len(), 1, "the search for the Mind without the app lists its card");
+        let card = &absent[0];
+        assert_eq!((card.id.as_str(), card.name.as_str()), ("os.kalango.Mind", "Kalango Mind"));
+        assert_eq!(card.kind, tr("Not installed · comes with KalangoOS"));
+        assert!(!card.installed() && card.remote.is_none(), "no Open and no Install");
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("os.kalango.Mind.desktop");
+        std::fs::write(&file, "[Desktop Entry]\nType=Application\nName=Kalango Mind\nExec=true\n").unwrap();
+        let installed = query(&|id, _| if id == "os.kalango.Mind" { gio::DesktopAppInfo::from_filename(&file) } else { None });
+        assert_eq!(installed.len(), 1);
+        assert!(installed[0].installed(), "installed: the card opens the app");
+        assert_eq!(installed[0].kind, tr("App"));
+
+        // (an app of the shelf that is in no catalog here and not installed stays out, as before)
+        let all = list_apps(&AppsQuery { shelf: &shelf, catalog: &[], query: "", category: "", flatpaks: &none, user_remotes: &none, desktop_of: &|_, _| None });
+        assert_eq!(all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["os.kalango.Mind"]);
     }
 }

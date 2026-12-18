@@ -1937,6 +1937,7 @@
  "Not here? Say what you want and the agent makes the shortcut.": "見つかりませんか？やりたいことを伝えれば、エージェントがショートカットを作成します。",
  "Not imported: {why}": "読み込まれませんでした：{why}",
  "Not installed": "未インストール",
+ "Not installed · comes with KalangoOS": "未インストール · KalangoOS に付属",
  "Not installed. This version does not download models from here.": "未インストール。このバージョンはここからモデルをダウンロードしません。",
  "Not kept: {why}": "保管されませんでした：{why}",
  "Not loaded": "未読み込み",

@@ -439,19 +439,21 @@ com o "Abrir com" do KalangoOS (`AppChooser` no portal do shell, `app_chooser.rs
 sistema"): o último app usado já marcado, ↑ ↓ e Enter, e "Lembrar para arquivos .md" grava o padrão do tipo no
 `mimeapps.list` e avisa o portal (tabela `desktop-used-apps`), que para de perguntar.
 
-### 6.2 O que a VM provou (2026-12-11)
+### 6.2 O que a VM provou (rodadas de 2026-12-11 a 2026-12-15)
 
 `imagem/testar-iso.sh instalar`, nas partes `ao-vivo` e `instalado` (kernel 7.3.4-kalango, eBPF LSM ativo): com uma ISO
 montada localmente, numa VM sem rede (só as conferências de DNS falham, por isso), e na esteira da release, que monta a
 ISO e roda a mesma lista numa VM com rede. As fotos da tela da VM ficam na pasta da rodada (`target/iso/teste-*/`); a
-esteira as guarda quando a rodada falha.
+esteira as guarda quando a rodada falha. A última rodada (15/12) usou a ISO do commit 3794c21 com o Mind do #5
+(37b4018) e o Remote do #17 (385da1b), antes do kalango-remote#18; o que este documento descreve depois disso, e que
+nenhuma VM rodou, está na lista do fim desta seção.
 
 - **Os arquivos**: os três programas sem biblioteca faltando, as unidades e os drop-ins, o atalho, os ícones, a pasta de
   `/etc/skel`, a licença, o `NOTICE`, as crates e o `COMMIT` igual ao `MIND_REF` do `release.yml`; a condição que deixa as
   contas de sistema, como a da tela de entrada, sem o soquete é conferida no arquivo (a sessão da tela de entrada não).
 - **O serviço sob demanda**: o soquete aberto (0600) e o serviço **parado** até o primeiro pedido; o primeiro pedido da
   linha de comando da pessoa o sobe, e é ele que responde, em `app.slice/kalango-knowd.service`, com `memory.high`,
-  `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 7,9 MB** de RAM depois de responder.
+  `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 7,9 MB** de RAM depois de responder (7,9 MB em 15/12).
 - **O portão, pelo caminho por onde os agentes desta imagem chegam ao sistema** (o `kalangod`, com a pessoa aprovando
   cada chamada). Primeiro os controles: um comando lê e escreve numa pasta de trabalho, a ferramenta de arquivos lê um
   arquivo da pessoa, as variáveis que o próprio comando põe (`env`) chegam a ele, e o mesmo `systemd-run --user` roda
@@ -484,33 +486,48 @@ esteira as guarda quando a rodada falha.
 - **O trabalho pesado do Mind num escopo próprio**: a importação de 6000 notas inventadas roda no binário do serviço
   (`/proc/<pid>/exe --background-job`), num escopo `kalango-conhecimento-<pid>-<n>.scope` da `app.slice` preso ao
   serviço (`BindsTo=`), com `memory.high` 512 MB, `memory.max` 768 MB, `cpu.weight` 20, `io.weight` 20, `nice` 10,
-  `oom_score_adj` 500 e `ManagedOOMMemoryPressure=kill`; pico de **63 MB** no escopo e **7 a 10 s** do pedido à resposta (rodadas diferentes).
+  `oom_score_adj` 500 e `ManagedOOMMemoryPressure=kill`; pico de **63 MB** no escopo e **7,0 s** do pedido à resposta em 15/12 (9,8 s numa rodada de antes).
 - **A sessão**: o gerenciador da pessoa tem o controlador `io`; o `systemd-oomd` está ligado e vigia a `app.slice`, a
   unidade do Mind e as fatias dos agentes, nunca a `session.slice` nem o gerenciador inteiro (`oomctl dump`); o niri, o
   shell e a tela de aprovação ficam na `session.slice`; o shell de uma aba do Terminal aberto pelo shell nasce num
-  escopo `kalango-aba-<token>.scope` da `app.slice` (e o VTE não pede o escopo dele). Um app de teste na `app.slice` que força
+  escopo `app-kalango-os.kalango.Terminal-<token>.scope` da `app.slice` (o nome de antes do e94fe40; o VTE não pede o
+  escopo dele). Um app de teste na `app.slice` que força
   pressão de memória é encerrado pelo `systemd-oomd` em cerca de 40 s, sozinho: o niri, o shell e a tela de aprovação
   seguem os mesmos processos. O `systemd-oomd` ocupa **7,6 MB** de RAM (RSS).
 - **O Remote e o Audio no ambiente novo da sessão**: os dois abrem pelo lançador do shell, cada um no seu escopo da
   `app.slice`, com `XDG_CURRENT_DESKTOP=KalangoOS`, `GDK_DEBUG=portals`, o soquete do niri e o `WAYLAND_DISPLAY`, sem
   variável de carregador, e as janelas ficam de pé; a captura de tela do niri segue atrás da lista do `kalangod`; o
   "Importar sessão" do Audio abre o seletor do KalangoOS pelo portal (foto `audio-seletor.png`) e o Esc o fecha com o
-  app de pé. O Audio grava o som de um app: uma sessão dele que captura o `pw-play` (um tom inventado de 440 Hz, numa
-  saída nula do PipeWire, porque a VM não tem placa de som) grava o tom num WAV, com o `pw-record` no escopo do Audio na
-  `app.slice`. O portal recusa os pedidos do próprio Remote, que ninguém pode inspecionar; por isso o GTK dele não pede
-  nada ao portal (o tema ele lê do arquivo do KalangoOS), e nenhuma linha do portal sobra no diário dele, e o "Importar
-  chave existente" pede o seletor por um processo auxiliar do mesmo programa (`kalango-remote --choose-file`). O teste
-  roda esse auxiliar como o app o roda (não clica no botão): o mesmo binário, só com o ambiente que o app lhe passa, no
-  escopo do Remote. O portal o conhece como o Remote (o id `os.kalango.Remote` chega ao backend do shell, lido no
-  barramento), ele abre o seletor do KalangoOS em nome do Remote (foto `remote-seletor.png`), o arquivo escolhido com ↓
-  e Enter, como a pessoa faria, volta como o caminho dele, e o Esc volta como cancelado.
-- **O servidor do modelo local**, numa ISO montada com o modelo de texto (a publicada não traz modelos): o motor que
-  roda na unidade do shell sobe o `llama-server` num escopo `kalango-modelo-<pid do motor>-<n>.scope` da `app.slice`, com
-  cerca de **2,3 GB** de RAM (RSS) depois de carregar o LFM3-1.7B.
+  app de pé. O Audio grava o som de um app: uma sessão dele que captura o `pw-play` (um tom inventado, numa saída nula
+  do PipeWire, porque a VM não tem placa de som) grava o tom num arquivo, com o `pw-record` no escopo do Audio na
+  `app.slice`. O "Importar chave existente" do Remote pede o seletor por um processo auxiliar do mesmo programa
+  (`kalango-remote --choose-file`); o teste roda esse auxiliar à mão, como o botão o roda (não clica no botão): ele abre
+  o seletor do KalangoOS (foto `remote-seletor.png`), o arquivo escolhido com ↓ e Enter volta como o caminho dele, e o
+  Esc volta como cancelado. O portal ainda recusava ao Remote, que ninguém pode inspecionar, as leituras do próprio GTK
+  ao subir (`Failed to read portal settings` e `Creating a portal monitor failed` no diário): só essas, nada que o app
+  use.
+- **O servidor do modelo local**, numa ISO montada com o modelo de texto (a publicada não traz modelos): o `llama-server`
+  que o motor sobe ficou num escopo `app-kalango-modelo-<token>.scope` da `app.slice`, com cerca de **2,3 GB** de RAM
+  (RSS) depois de carregar o LFM3-1.7B. A conferência **falhou**: o motor sai assim que o servidor responde, e o teste
+  não chegou a ler o cgroup em que ele rodou (a da unidade do shell).
 - **O portal ao subir**: nem o diário da sessão ao vivo nem o do sistema instalado trazem um pedido ao portal sem o
   backend do KalangoOS, uma espera pelo shell, um aviso de nome do backend ou uma recusa do portal a um programa da
-  sessão (a tela de aprovação e o Remote, que ele não pode inspecionar, deixavam duas a cada vez que subiam); a mesma
-  busca, na VM, acha cada aviso desses que as imagens de antes deixavam no diário.
+  sessão, fora as leituras do GTK do Remote ao subir, conferidas à parte (a tela de aprovação, que ele também não pode
+  inspecionar, deixava duas a cada login antes do `GDK_DEBUG=no-portals`); a mesma busca, na VM, acha cada aviso desses
+  que as imagens de antes deixavam no diário.
+
+**Ainda não rodou na VM** (está no código e no `imagem/testar-iso.py` deste ramo, mas nenhuma ISO com ele foi montada;
+a de 18/12 parou no `mmdebstrap` com o disco da máquina sem fôlego):
+
+- os escopos sem id de app: `kalango-aba-<token>.scope` para as abas, `kalango-email-`/`kalango-terminal-<token>` para
+  o `xdg-email` e o terminal de fora, e `kalango-modelo-<pid do motor>-<n>.scope` para o servidor do modelo, com o motor
+  anotando o cgroup em que vira o motor (a correção da conferência que falhou acima);
+- o Remote do kalango-remote#18 (c48d025): o GTK dele não pede nada ao portal, nenhuma linha do portal no diário dele, e
+  o auxiliar do seletor no escopo do Remote, conhecido pelo portal como `os.kalango.Remote`;
+- o Audio gravando um tom de 440 Hz conferido pelo pico do arquivo (a rodada de 15/12 conferiu só que o tom foi gravado);
+- o `mind_oomd`: o `systemd-oomd` encerrando só o escopo do trabalho do Mind sob pressão (seção 6.3);
+- o Mind de d3935ad e depois (o `MIND_REF` novo) e a Central de Apps achando o Mind quando ele não está instalado.
+
 
 ### 6.3 O que segue aberto
 
