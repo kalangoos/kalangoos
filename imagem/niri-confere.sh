@@ -1,0 +1,51 @@
+#!/bin/bash
+# KalangoOS · what the GPL source offer of the image says about niri has to be what was compiled. Two ways to be true:
+#
+#   fork      the niri binary says it was built from the commit pinned in imagem/dependencias.sh, with nothing changed
+#             (niri --version carries the commit, and "-modified" when the tree had changes); if the source folder is
+#             there, it is that commit too, with no change and no new file. The fork already carries the KalangoOS
+#             changes: sessao/niri/*.patch do not apply over it.
+#   patches   a development folder with the upstream niri and sessao/niri/*.patch applied by hand: the tree (new files
+#             included) is the folder's commit plus the patches, applied in order.
+#
+#   imagem/niri-confere.sh <niri binary> <niri source folder> [<folder of libdisplay-info.so.1>]
+#
+# Prints "fork <commit> <repository>" or "patches <commit>" and exits 0; says why and exits 1 otherwise.
+# (KALANGO_NIRI_FIXADO / KALANGO_NIRI_PATCHES: another pinned commit and another patches folder, for the tests.)
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BIN=${1:?niri binary}; SRC=${2:?niri source folder}; LIBS=${3:-}
+PIN=${KALANGO_NIRI_FIXADO:-$(sed -n 's/^NIRI_COMMIT=//p' "$ROOT/imagem/dependencias.sh")}
+REPO=$(sed -n 's/^NIRI_REPO=//p' "$ROOT/imagem/dependencias.sh")
+PATCHES=${KALANGO_NIRI_PATCHES:-$ROOT/sessao/niri}
+case "$PIN" in *[!0-9a-f]*|"") echo "niri: sem commit fixado em imagem/dependencias.sh" >&2; exit 1 ;; esac
+# the niri has images in git-lfs that the build does not use and the clone does not download: lfs stays off
+export GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=filter.lfs.smudge GIT_CONFIG_VALUE_0=cat GIT_CONFIG_KEY_1=filter.lfs.clean GIT_CONFIG_VALUE_1=cat \
+       GIT_CONFIG_KEY_2=filter.lfs.process GIT_CONFIG_VALUE_2= GIT_CONFIG_KEY_3=filter.lfs.required GIT_CONFIG_VALUE_3=false
+HEAD=
+[ -e "$SRC/.git" ] && HEAD=$(git -C "$SRC" rev-parse HEAD 2>/dev/null)
+# "niri 26.04 (cfc21a0)": what is between the parentheses is the commit, "-modified" after it when the tree had changes
+SAID=$(LD_LIBRARY_PATH="$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$BIN" --version 2>/dev/null | sed -n '1s/^.*(\(.*\))[[:space:]]*$/\1/p')
+case "$SAID" in
+  *[!0-9a-f]*|"") built= ;;
+  *) [ "${#SAID}" -ge 7 ] && [ "${PIN#"$SAID"}" != "$PIN" ] && built=1 || built= ;;
+esac
+if [ -n "$built" ]; then
+  if [ -n "$HEAD" ]; then
+    [ "$HEAD" = "$PIN" ] || { echo "niri: o binário diz o commit fixado ($SAID), mas a pasta $SRC está em $HEAD" >&2; exit 1; }
+    git -C "$SRC" diff --quiet HEAD -- . ':!.codegraph' 2>/dev/null && [ -z "$(git -C "$SRC" ls-files --others --exclude-standard -- . ':!.codegraph')" ] \
+      || { echo "niri: a pasta $SRC tem mudanças ou arquivos novos sobre o commit fixado" >&2; exit 1; }
+  fi
+  echo "fork $PIN $REPO"; exit 0
+fi
+[ -n "$HEAD" ] || { echo "niri: o binário diz \"${SAID:-nada}\", não o commit fixado ${PIN:0:7}, e não há a pasta do fonte para conferir os patches" >&2; exit 1; }
+t=$(mktemp -d) || exit 1
+trap 'rm -rf "$t"' EXIT
+git clone -q --shared "$SRC" "$t/limpo" 2>/dev/null && git -C "$t/limpo" checkout -q "$HEAD" || { echo "niri: não deu para copiar $SRC" >&2; exit 1; }
+for p in "$PATCHES"/*.patch; do
+  git -C "$t/limpo" apply "$p" 2>/dev/null || { echo "niri: o binário diz \"${SAID:-nada}\", não o commit fixado ${PIN:0:7}, e $(basename "$p") não aplica sobre $HEAD" >&2; exit 1; }
+done
+a=$(GIT_INDEX_FILE="$t/i1" git -C "$t/limpo" add -A -- . ':!.codegraph' >/dev/null 2>&1 && GIT_INDEX_FILE="$t/i1" git -C "$t/limpo" diff --cached "$HEAD" -- . ':!.codegraph' | sha256sum)
+b=$(GIT_INDEX_FILE="$t/i2" git -C "$SRC" add -A -- . ':!.codegraph' >/dev/null 2>&1 && GIT_INDEX_FILE="$t/i2" git -C "$SRC" diff --cached "$HEAD" -- . ':!.codegraph' | sha256sum)
+[ -n "$a" ] && [ "$a" = "$b" ] || { echo "niri: a pasta $SRC não é o commit $HEAD com os patches de sessao/niri" >&2; exit 1; }
+echo "patches $HEAD"

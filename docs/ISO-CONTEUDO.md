@@ -578,9 +578,17 @@ cada linha: tudo o que ela olha estava certo. A expressão foi corrigida, e a ro
   contou os buracos). O que o código mostra (`src/audio.rs` do Audio, `Stream::start_app`): o bloco é completado com
   zeros quando a fila do `pw-record` ainda não tem as amostras; que essa seja a causa não foi provado, nem medido
   fora da VM (sem placa de som, com uma saída nula do PipeWire). Segue aberto no kalango-audio.
-- O `niri_confere` do `imagem/construir.sh` avisou, na montagem local, com o niri do fork no commit fixado: ele tenta aplicar os
-  `sessao/niri/*.patch` sobre esse commit, que já os traz, e o aviso (um erro, com `KALANGO_IMAGEM_PUBLICAVEL=1`) diz
-  que o niri não bate. Visto na montagem local de 18/12; como a esteira passa por isso não foi conferido aqui.
+- **A oferta de fonte do niri.** A conferência do `imagem/construir.sh` tentava aplicar os `sessao/niri/*.patch` sobre
+  o commit do niri compilado; com o fork `kalangoos/niri` no commit fixado, que já traz as mudanças, os patches não
+  aplicam, e a montagem local de 18/12 avisou que o niri não batia. Na esteira a montagem nem tem a pasta do fonte (só
+  o binário, do cache): o `FONTE.txt` sairia com "commit desconhecido", e com `KALANGO_IMAGEM_PUBLICAVEL=1` (que o
+  `release.yml` de hoje não põe; o `docs/ISO-CI.patch` põe) a montagem pararia. Isso foi lido no workflow e no script,
+  não visto numa rodada da esteira. A conferência agora é o `imagem/niri-confere.sh`: aceita o binário que diz ter
+  saído do commit fixado em `imagem/dependencias.sh` sem mudanças (`niri --version` traz o commit, e `-modified` quando
+  a árvore tinha mudanças), com a pasta do fonte, se houver, nesse commit e limpa; ou o niri original com os patches
+  aplicados à mão, como antes. O `FONTE.txt` passa a dizer o commit e o endereço do fork. Conferido com
+  `imagem/testar-niri-confere.sh` (14 casos, com pastas e binários inventados) e com os dois niri desta máquina (o do
+  fork, aceito; o original antigo com patches a menos, recusado); a ISO não foi montada de novo com ela.
 - O `systemd-oomd` só encerra com pressão **e** com páginas sendo recuperadas na fatia (ele confere as duas coisas). Um
   app de teste que só segurava memória, parado no teto dele, deixou a `app.slice` com 98% de pressão por 3 minutos numa
   rodada da VM sem nada ser encerrado: sem swap, não havia o que recuperar. O app de teste agora tem um segundo processo
