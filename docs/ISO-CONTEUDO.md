@@ -586,9 +586,14 @@ cada linha: tudo o que ela olha estava certo. A expressão foi corrigida, e a ro
   não visto numa rodada da esteira. A conferência agora é o `imagem/niri-confere.sh`: aceita o binário que diz ter
   saído do commit fixado em `imagem/dependencias.sh` sem mudanças (`niri --version` traz o commit, e `-modified` quando
   a árvore tinha mudanças), com a pasta do fonte, se houver, nesse commit e limpa; ou o niri original com os patches
-  aplicados à mão, como antes. O `FONTE.txt` passa a dizer o commit e o endereço do fork. Conferido com
-  `imagem/testar-niri-confere.sh` (14 casos, com pastas e binários inventados) e com os dois niri desta máquina (o do
-  fork, aceito; o original antigo com patches a menos, recusado); a ISO não foi montada de novo com ela.
+  aplicados à mão, e então o binário tem de dizer o commit (ou a tag) dessa pasta com `-modified`: a conferência de
+  antes olhava só a pasta, e aceitava um binário compilado de outra coisa. Uma pasta com fonte que não é um checkout
+  do git, um arquivo que o git foi mandado não olhar e um arquivo ignorado fora da `target` são recusados. O
+  `FONTE.txt` passa a dizer o commit e o endereço do fork. Conferido com `imagem/testar-niri-confere.sh` (25 casos,
+  com pastas e binários inventados, que a CI roda por um teste da crate do instalador) e com os dois niri desta
+  máquina (o do fork, aceito; o original antigo com patches a menos, recusado); a ISO não foi montada de novo com ela.
+  O que identifica o binário é só o que ele imprime: um niri compilado com `NIRI_BUILD_COMMIT` posto à mão diz o que
+  mandaram.
 - O `systemd-oomd` só encerra com pressão **e** com páginas sendo recuperadas na fatia (ele confere as duas coisas). Um
   app de teste que só segurava memória, parado no teto dele, deixou a `app.slice` com 98% de pressão por 3 minutos numa
   rodada da VM sem nada ser encerrado: sem swap, não havia o que recuperar. O app de teste agora tem um segundo processo

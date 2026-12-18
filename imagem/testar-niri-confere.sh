@@ -34,6 +34,10 @@ PIN=$(git -C "$T/fork" rev-parse HEAD)
 export KALANGO_NIRI_FIXADO=$PIN KALANGO_NIRI_PATCHES=$T/patches
 bin "$T/niri-fork" "${PIN:0:7}"; bin "$T/niri-mexido" "${PIN:0:7}-modified"; bin "$T/niri-outro" "${UP:0:7}"
 bin "$T/niri-sem" "unknown commit"; bin "$T/niri-curto" "${PIN:0:4}"; bin "$T/niri-up-mexido" "${UP:0:7}-modified"
+git -C "$T/up" tag -a v26.04 -m v26.04 "$UP"; bin "$T/niri-up-tag" "v26.04-modified"
+git clone -q "$T/up" "$T/terceiro" && printf 'outro\n' > "$T/terceiro/z.txt" && git -C "$T/terceiro" add z.txt && git -C "$T/terceiro" commit -q -m outro
+OUTRO=$(git -C "$T/terceiro" rev-parse HEAD); bin "$T/niri-terceiro" "${OUTRO:0:7}-modified"
+printf '#!/bin/sh\n[ "$1" = --version ] && echo "niri 26.04 ()"\n' > "$T/niri-vazio"; chmod +x "$T/niri-vazio"
 
 espera ok fork "o fork no commit fixado, com a pasta do fonte" "$T/niri-fork" "$T/fork"
 espera ok fork "o fork no commit fixado, só com o binário (a montagem da CI não tem a pasta)" "$T/niri-fork" "$T/nao-existe"
@@ -54,6 +58,24 @@ espera recusa - "o binário do commit fixado com a pasta em outro commit" "$T/ni
 espera recusa - "o upstream sem os patches" "$T/niri-outro" "$T/up"
 git -C "$T/up" apply "$T/patches/0001-teste.patch"
 espera ok patches "o upstream com os patches aplicados à mão" "$T/niri-up-mexido" "$T/up"
+espera ok patches "o mesmo, com o binário dizendo a tag do commit (v26.04-modified)" "$T/niri-up-tag" "$T/up"
+# with the folder right, the binary still has to be the one built from it
+espera recusa - "a pasta certa com o binário de outro commit" "$T/niri-terceiro" "$T/up"
+espera recusa - "a pasta certa com o binário do commit fixado com mudanças" "$T/niri-mexido" "$T/up"
+espera recusa - "a pasta certa com o binário do original sem os patches compilados" "$T/niri-outro" "$T/up"
+espera recusa - "a pasta certa com um binário de versão vazia" "$T/niri-vazio" "$T/up"
+espera recusa - "a pasta certa com um binário que não existe" "$T/niri-nao-existe" "$T/up"
+git -C "$T/up" update-index --assume-unchanged a.txt
+espera recusa - "a pasta com um arquivo que o git foi mandado não olhar" "$T/niri-up-mexido" "$T/up"
+git -C "$T/up" update-index --no-assume-unchanged a.txt
+mkdir -p "$T/up/.git/info" && printf '*.ign\n' > "$T/up/.git/info/exclude" && printf 'x\n' > "$T/up/escondido.ign"
+espera recusa - "a pasta com um arquivo ignorado fora da pasta target" "$T/niri-up-mexido" "$T/up"
+rm -f "$T/up/escondido.ign"; mkdir -p "$T/up/target" && printf 'target\n' >> "$T/up/.git/info/exclude" && printf 'x\n' > "$T/up/target/niri"
+espera ok patches "a pasta target da compilação não conta" "$T/niri-up-mexido" "$T/up"
+# a folder with sources that is not a git checkout
+mkdir -p "$T/solto/src" "$T/so-binario/target/release" "$T/so-binario/resources" && printf 'x\n' > "$T/solto/Cargo.toml"
+espera recusa - "uma pasta com fonte e sem .git, com o binário do commit fixado" "$T/niri-fork" "$T/solto"
+espera ok fork "uma pasta só com o binário e os arquivos da sessão (a da CI)" "$T/niri-fork" "$T/so-binario"
 printf 'x\n' >> "$T/up/b.txt"
 espera recusa - "o upstream com os patches e mais uma mudança" "$T/niri-up-mexido" "$T/up"
 [ $falhas = 0 ] && echo "niri-confere: tudo certo" || { echo "niri-confere: $falhas falha(s)"; exit 1; }
