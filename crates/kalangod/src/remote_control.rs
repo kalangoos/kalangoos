@@ -506,7 +506,7 @@ mod tests {
 
     fn spawn_with(env: &[(&str, &str)], traced: bool) -> std::process::Child {
         use std::os::unix::process::CommandExt;
-        let mut c = std::process::Command::new("/usr/bin/sleep");
+        let mut c = kalango_proc::command("/usr/bin/sleep");
         c.arg("30").env_clear().envs(env.iter().copied());
         if traced {
             // SAFETY: only ptrace(PTRACE_TRACEME), async-signal-safe, between fork and exec.
@@ -680,7 +680,7 @@ mod tests {
         // two unreadable are not "the same": that nothing could be read says nothing
         assert!(!same_namespaces(&[None, None], &[None, None]), "kalangod's own could not be read either");
         // the kernel's own answer for a process that really is in other namespaces, when this machine lets a user make them
-        let mut child = match std::process::Command::new("unshare").args(["-rm", "/usr/bin/sleep", "30"]).stderr(std::process::Stdio::null()).spawn() {
+        let mut child = match kalango_proc::command("unshare").args(["-rm", "/usr/bin/sleep", "30"]).stderr(std::process::Stdio::null()).spawn() {
             Ok(c) => c,
             Err(_) => return,
         };
@@ -846,7 +846,7 @@ mod tests {
         // (a file just written can be "busy" to exec while another test thread still holds the descriptor of a fork: retry)
         let mut core = (0..100)
             .find_map(|_| {
-                std::process::Command::new(&core_path).arg("30").env_clear().env("LD_LIBRARY_PATH", "/usr/lib/kalango/remote").spawn().map_err(|_| std::thread::sleep(std::time::Duration::from_millis(20))).ok()
+                kalango_proc::command(&core_path).arg("30").env_clear().env("LD_LIBRARY_PATH", "/usr/lib/kalango/remote").spawn().map_err(|_| std::thread::sleep(std::time::Duration::from_millis(20))).ok()
             })
             .expect("the copy of the core starts");
         for _ in 0..200 {

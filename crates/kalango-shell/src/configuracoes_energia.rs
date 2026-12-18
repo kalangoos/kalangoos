@@ -99,9 +99,9 @@ pub fn parse_upower(text: &str) -> Option<Battery> {
 }
 
 pub(crate) fn read_battery() -> Option<Battery> {
-    let o = std::process::Command::new(upower_cmd()).arg("-e").env("LC_ALL", "C").output().ok()?;
+    let o = kalango_proc::command(upower_cmd()).arg("-e").env("LC_ALL", "C").output().ok()?;
     let path = String::from_utf8_lossy(&o.stdout).lines().find(|l| l.contains("/battery_"))?.trim().to_string();
-    let i = std::process::Command::new(upower_cmd()).args(["-i", &path]).env("LC_ALL", "C").output().ok()?;
+    let i = kalango_proc::command(upower_cmd()).args(["-i", &path]).env("LC_ALL", "C").output().ok()?;
     parse_upower(&String::from_utf8_lossy(&i.stdout))
 }
 
@@ -208,7 +208,7 @@ pub fn sample_power() {
         let now = glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0);
         let cpu_uj = crate::servicos::kalangod_rpc("kalango/energia", json!({})).ok().and_then(|v| v["cpu_uj"].as_u64())
             .or_else(|| std::fs::read_to_string("/sys/class/powercap/intel-rapl:0/energy_uj").ok().and_then(|t| t.trim().parse().ok()));
-        let gpu_w = std::process::Command::new("nvidia-smi").args(["--query-gpu=power.draw", "--format=csv,noheader,nounits"]).output().ok()
+        let gpu_w = kalango_proc::command("nvidia-smi").args(["--query-gpu=power.draw", "--format=csv,noheader,nounits"]).output().ok()
             .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next()?.trim().parse::<f64>().ok());
         let times = cpu_time_by_app();
         let mut sample = None;
@@ -357,7 +357,7 @@ pub fn watch(shell: &crate::Shell) {
                     // (the development session runs on someone's desktop: its sleep stays its own)
                     eprintln!("kalango-shell: [sessão de teste] o inibidor de suspensão não foi pedido ao logind");
                 } else {
-                    i.1 = std::process::Command::new("systemd-inhibit").args(["--what=sleep:idle", "--who=KalangoOS", &format!("--why={}", tr("An agent is working")), "--mode=block", "sleep", "infinity"])
+                    i.1 = kalango_proc::command("systemd-inhibit").args(["--what=sleep:idle", "--who=KalangoOS", &format!("--why={}", tr("An agent is working")), "--mode=block", "sleep", "infinity"])
                         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().ok();
                 }
                 if depurando() {
@@ -382,7 +382,7 @@ pub fn watch(shell: &crate::Shell) {
         let before = MODE_BEFORE.with(|m| m.borrow().clone());
         match (working, before) {
             (true, None) => {
-                let current = std::process::Command::new(powerprofilesctl()).arg("get").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+                let current = kalango_proc::command(powerprofilesctl()).arg("get").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
                 if !current.is_empty() && current != "performance" {
                     MODE_BEFORE.with(|m| *m.borrow_mut() = Some(current));
                     if on_host_power() {
@@ -812,7 +812,7 @@ impl PowerPage {
             let gpu = crate::sistema::gpu();
             let battery_card = read_battery();
             let extra = (charge_limit_now(), has_lid().then(lid_action_now));
-            let prime = std::process::Command::new("prime-select").arg("query").output().ok().filter(|o| o.status.success())
+            let prime = kalango_proc::command("prime-select").arg("query").output().ok().filter(|o| o.status.success())
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
             (s, samples, gpu, prime, battery_card, extra)
         }, move |(s, samples, gpu, prime, battery_card, (charge_limit, lid))| {

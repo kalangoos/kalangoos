@@ -262,7 +262,7 @@ pub fn run_shell_for_path(shell: &Path, flags: &[&str], peer: &Peer) -> String {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     const MARK: &str = "__KALANGO_PATH__";
-    let mut cmd = std::process::Command::new(shell);
+    let mut cmd = kalango_proc::command(shell);
     cmd.args(flags).arg(format!("printf '\\n{MARK}%s\\n' \"$PATH\""))
         .env_clear().env("HOME", &peer.passwd_home).env("USER", &peer.user).env("LOGNAME", &peer.user).env("SHELL", shell)
         .env("TERM", "dumb").env("PATH", "/usr/local/bin:/usr/bin:/bin")

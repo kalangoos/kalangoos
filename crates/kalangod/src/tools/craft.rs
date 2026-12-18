@@ -791,7 +791,7 @@ pub fn pasta_segura(cfg: &crate::policy::Config, peer: &Peer, nome: &str) -> Res
 /// O flatpak, como a pessoa (o uid e a casa dela; o barramento e a pasta de execução dela, para o Flatpak achar o
 /// portal). `KALANGO_FLATPAK` (testes) troca o programa.
 fn flatpak_como(peer: &Peer) -> Command {
-    let mut cmd = Command::new(std::env::var("KALANGO_FLATPAK").unwrap_or_else(|_| "flatpak".into()));
+    let mut cmd = kalango_proc::command(std::env::var("KALANGO_FLATPAK").unwrap_or_else(|_| "flatpak".into()));
     if nix::unistd::geteuid().is_root() && peer.uid != 0 {
         use std::os::unix::process::CommandExt;
         cmd.uid(peer.uid).gid(peer.gid);
@@ -1886,7 +1886,7 @@ done
     /// The real `flatpak` is needed by the tests that measure its effective result: without it they fail, unless
     /// KALANGO_TESTE_SEM_FLATPAK=1 says this machine has none (then they are skipped, loudly).
     fn exigir_flatpak() -> bool {
-        if Command::new("flatpak").arg("--version").output().is_ok() {
+        if kalango_proc::command("flatpak").arg("--version").output().is_ok() {
             return true;
         }
         assert!(
@@ -1912,7 +1912,7 @@ done
         std::env::remove_var("KALANGO_FLATPAK");
         std::env::set_var("KALANGO_CRAFT_FLATPAK_USER_DIR", &scratch);
         let real = |args: &[&str]| {
-            let o = Command::new("flatpak").args(args).env("FLATPAK_USER_DIR", &scratch).env("LC_ALL", "C").output().unwrap();
+            let o = kalango_proc::command("flatpak").args(args).env("FLATPAK_USER_DIR", &scratch).env("LC_ALL", "C").output().unwrap();
             assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
             String::from_utf8_lossy(&o.stdout).into_owned()
         };
@@ -2174,7 +2174,7 @@ done
         std::env::remove_var("KALANGO_FLATPAK");
         std::env::set_var("KALANGO_CRAFT_FLATPAK_USER_DIR", &scratch);
         let show = || {
-            let o = Command::new("flatpak").args(["override", "--user", "--show", "ai.storyteller.filmcraft"]).env("FLATPAK_USER_DIR", &scratch).env("LC_ALL", "C").output().unwrap();
+            let o = kalango_proc::command("flatpak").args(["override", "--user", "--show", "ai.storyteller.filmcraft"]).env("FLATPAK_USER_DIR", &scratch).env("LC_ALL", "C").output().unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             String::from_utf8_lossy(&o.stdout).into_owned()
         };

@@ -882,7 +882,7 @@ impl Panel {
         let Some(t) = self.t.upgrade() else { return };
         let old = e.local.with_extension("kalango-original");
         let _ = std::fs::write(&old, &*e.original.borrow());
-        let out = std::process::Command::new("diff").arg("-u").arg("--label").arg(format!("{}:{}", self.target.name, e.remote)).arg("--label")
+        let out = kalango_proc::command("diff").arg("-u").arg("--label").arg(format!("{}:{}", self.target.name, e.remote)).arg("--label")
             .arg(tr("edited")).arg(&old).arg(&e.local).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
         let _ = std::fs::remove_file(&old);
         let card = caixa(Orientation::Vertical, 12, "arq-dialogo");

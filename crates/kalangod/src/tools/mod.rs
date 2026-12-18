@@ -26,7 +26,6 @@ use crate::policy::{CallerRule, Config, Effect, Level};
 use crate::timeline::Timeline;
 pub use kalango_i18n::{n_, tr, trf};
 use serde_json::{json, Value};
-use std::process::Command;
 
 pub struct Ctx<'a> {
     pub cfg: &'a Config,
@@ -191,7 +190,7 @@ pub fn s<'v>(args: &'v Value, k: &str) -> Result<&'v str, String> {
 
 /// Executa um programa sem shell (argumentos nunca são interpretados).
 pub fn exec(prog: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(prog).args(args).env("LC_ALL", "C").output().map_err(|e| format!("{prog}: {e}"))?;
+    let out = kalango_proc::command(prog).args(args).env("LC_ALL", "C").output().map_err(|e| format!("{prog}: {e}"))?;
     if !out.status.success() {
         return Err(format!("{prog} terminou com {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim()));
     }

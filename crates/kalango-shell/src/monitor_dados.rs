@@ -110,7 +110,7 @@ fn cpu_temp() -> Option<f64> {
 
 /// The NVIDIA GPU (nvidia-smi): use, video memory, temperature, and the memory each process holds.
 fn nvidia() -> Option<(Gpu, HashMap<i32, f64>)> {
-    let run = |args: &[&str]| std::process::Command::new("nvidia-smi").args(args).output().ok().filter(|o| o.status.success())
+    let run = |args: &[&str]| kalango_proc::command("nvidia-smi").args(args).output().ok().filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let o = run(&["--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader,nounits"])?;
     let f: Vec<&str> = o.lines().next()?.split(',').map(str::trim).collect();

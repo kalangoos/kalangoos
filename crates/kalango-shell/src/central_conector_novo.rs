@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 
 const CATALOGO: &str = include_str!("../assets/conectores-catalogo.json");
@@ -921,7 +921,7 @@ impl NovoConector {
         let bin = crate::voz::agent_binary();
         crate::lateral::em_segundo_plano(move || -> Result<(), String> {
             for (k, v) in &segredos {
-                let mut c = Command::new(crate::central_ajustes::kalangod_bin()).args(["cofre", "guardar", k]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+                let mut c = kalango_proc::command(crate::central_ajustes::kalangod_bin()).args(["cofre", "guardar", k]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?;
                 c.stdin.take().ok_or("stdin")?.write_all(format!("{v}\n").as_bytes()).map_err(|e| e.to_string())?;
                 if !c.wait().map(|s| s.success()).unwrap_or(false) {
                     return Err(trf("the vault did not keep {name}", &[("name", k.clone())]));
@@ -932,7 +932,7 @@ impl NovoConector {
             std::fs::write(dir.join(format!("{nome}.toml")), toml::to_string(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             // destructive tools start at "never"; the rest as set here (or their defaults)
             for (t, p) in padroes.iter().chain(&perms) {
-                let _ = Command::new(&bin).args(["permissao", t, p]).status();
+                let _ = kalango_proc::command(&bin).args(["permissao", t, p]).status();
             }
             Ok(())
         }, move |r| {
@@ -962,7 +962,7 @@ fn testar_temporario(m: &toml::Table) -> Result<Value, String> {
     let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
     let p = dir.join(format!("{}.toml", m["nome"].as_str().unwrap_or("x")));
     std::fs::write(&p, toml::to_string(m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let o = Command::new(crate::central_ajustes::kalangod_bin()).args(["conector", "testar"]).arg(&p).output();
+    let o = kalango_proc::command(crate::central_ajustes::kalangod_bin()).args(["conector", "testar"]).arg(&p).output();
     let _ = std::fs::remove_file(&p);
     let o = o.map_err(|e| e.to_string())?;
     if !o.status.success() {

@@ -361,7 +361,7 @@ pub fn act(a: Act, m: &ModelEntry, from: &gtk::Widget) {
             });
         }
         Act::FreeSpace => {
-            let _ = std::env::current_exe().map(|e| std::process::Command::new(e).args(["configuracoes", "sistema"]).spawn());
+            let _ = std::env::current_exe().map(|e| kalango_proc::command(e).args(["configuracoes", "sistema"]).spawn());
         }
         Act::ChangeSource => change_source(from, |_| {}),
     }
@@ -605,7 +605,7 @@ impl Downloads {
                 let (b, a) = banner("aviso", "wifi-sem", tr("No internet connection"), tr("Downloads resume by themselves when the network returns. Nothing is lost: the part already downloaded is kept."));
                 let ver = action_button(tr("See networks"), "wifi", "");
                 ver.connect_clicked(|_| {
-                    let _ = std::env::current_exe().map(|e| std::process::Command::new(e).args(["configuracoes", "rede"]).spawn());
+                    let _ = std::env::current_exe().map(|e| kalango_proc::command(e).args(["configuracoes", "rede"]).spawn());
                 });
                 a.append(&ver);
                 Some(b)

@@ -499,7 +499,7 @@ impl InstallAgentPage {
         args.extend(simulated_request(&pedido));
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || -> Result<(Vec<String>, String), String> {
-            let o = std::process::Command::new(crate::voz::agent_binary()).args(&args).stdin(std::process::Stdio::null())
+            let o = kalango_proc::command(crate::voz::agent_binary()).args(&args).stdin(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
             let (mut passos, mut resposta) = (Vec::new(), String::new());
             // one line per step: what it was (the tool's words), whether it went, and in a few words what came of it

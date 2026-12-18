@@ -401,7 +401,7 @@ impl Galeria {
             use std::io::Write;
             let bin = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("kalango-agente"))).filter(|b| b.is_file())
                 .unwrap_or_else(|| "kalango-agente".into());
-            let mut c = std::process::Command::new(bin).arg("widgets").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(bin).arg("widgets").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null()).spawn().ok()?;
             c.stdin.take()?.write_all(entrada.as_bytes()).ok()?;
             serde_json::from_slice::<Value>(&c.wait_with_output().ok()?.stdout).ok()

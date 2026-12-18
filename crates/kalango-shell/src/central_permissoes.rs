@@ -19,7 +19,6 @@ use gtk::{glib, Align, Orientation};
 use kalango_i18n::{n_, tr, trf};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::process::Command;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -714,7 +713,7 @@ impl Permissoes {
         let w = Rc::downgrade(self);
         let bin = crate::voz::agent_binary();
         crate::lateral::em_segundo_plano(move || {
-            Command::new(&bin).arg("perfil").output().ok().filter(|o| o.status.success()).and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
+            kalango_proc::command(&bin).arg("perfil").output().ok().filter(|o| o.status.success()).and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
         }, move |v| {
             let Some(p) = w.upgrade() else { return };
             match v {
@@ -738,7 +737,7 @@ impl Permissoes {
     fn executar(self: &Rc<Self>, args: Vec<String>) {
         let w = Rc::downgrade(self);
         let bin = crate::voz::agent_binary();
-        crate::lateral::em_segundo_plano(move || Command::new(&bin).args(&args).output().map_err(|e| e.to_string()).and_then(|o| {
+        crate::lateral::em_segundo_plano(move || kalango_proc::command(&bin).args(&args).output().map_err(|e| e.to_string()).and_then(|o| {
             if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
         }), move |r| {
             if let Err(e) = r {

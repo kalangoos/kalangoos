@@ -62,7 +62,7 @@ fn flatpak() -> String {
 }
 
 fn run(prog: &str, args: &[&str]) -> Result<String, String> {
-    let o = std::process::Command::new(prog).args(args).env("LC_ALL", "C").output().map_err(|e| format!("{prog}: {e}"))?;
+    let o = kalango_proc::command(prog).args(args).env("LC_ALL", "C").output().map_err(|e| format!("{prog}: {e}"))?;
     if !o.status.success() {
         return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
     }
@@ -148,7 +148,7 @@ fn mudar_app(app: &App, col: usize) -> Result<(), String> {
 /// The agent's cells from its permissions' columns (kalango-agente perfil).
 fn ler_agente() -> Option<[Estado; 6]> {
     let bin = crate::voz::agent_binary();
-    let o = std::process::Command::new(&bin).arg("perfil").stdin(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())?;
+    let o = kalango_proc::command(&bin).arg("perfil").stdin(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())?;
     let v: Value = serde_json::from_slice(&o.stdout).ok()?;
     let col = |id: &str| -> Estado {
         let c = v["colunas"].as_array().and_then(|a| a.iter().find(|c| c["id"] == id).cloned()).unwrap_or_default();
@@ -249,7 +249,7 @@ pub fn podar_historico() -> usize {
 fn apagar_dados_ia() -> Result<(), String> {
     let _ = std::fs::remove_dir_all(glib::user_data_dir().join("kalango/conversas"));
     let bin = crate::voz::agent_binary();
-    let o = std::process::Command::new(&bin).args(["memoria", "esquecer-tudo"]).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
+    let o = kalango_proc::command(&bin).args(["memoria", "esquecer-tudo"]).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
     if !o.status.success() {
         return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
     }
@@ -703,7 +703,7 @@ impl PrivacyPage {
                             let col = agente_coluna(k).unwrap_or("");
                             let proximo = match estados[k] { Estado::Sim => "perguntar", Estado::Perguntar => "nunca", _ => "livre" };
                             let bin = crate::voz::agent_binary();
-                            std::process::Command::new(&bin).args(["coluna", col, proximo]).output().map_err(|e| e.to_string())
+                            kalango_proc::command(&bin).args(["coluna", col, proximo]).output().map_err(|e| e.to_string())
                                 .and_then(|o| if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) })
                         }
                     }, move |r| {

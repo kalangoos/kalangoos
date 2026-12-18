@@ -21,7 +21,6 @@ use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::process::Command;
 use std::rc::Rc;
 
 /// kalangod's tools for its own undo: the agent never offers them, the page does not list them.
@@ -756,7 +755,7 @@ impl Ajustes {
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || {
             for t in ferramentas {
-                let _ = Command::new(&bin).args(["permissao", &t, if on { "padrao" } else { "nunca" }]).status();
+                let _ = kalango_proc::command(&bin).args(["permissao", &t, if on { "padrao" } else { "nunca" }]).status();
             }
         }, move |_| {
             if let Some(a) = w.upgrade() {
@@ -779,7 +778,7 @@ impl Ajustes {
         crate::lateral::em_segundo_plano(move || {
             let kalangod: Vec<Value> = crate::servicos::kalangod_ferramentas().unwrap_or_default().into_iter()
                 .filter(|t| !INTERNAS.contains(&t["name"].as_str().unwrap_or(""))).collect();
-            let perms: BTreeMap<String, String> = Command::new(&bin).arg("permissoes").output().ok().and_then(|o| serde_json::from_slice::<Vec<Value>>(&o.stdout).ok())
+            let perms: BTreeMap<String, String> = kalango_proc::command(&bin).arg("permissoes").output().ok().and_then(|o| serde_json::from_slice::<Vec<Value>>(&o.stdout).ok())
                 .unwrap_or_default().iter().filter_map(|t| Some((t["nome"].as_str()?.to_string(), t["permissao"].as_str()?.to_string()))).collect();
             let mut terceiros: Vec<Terceiro> = std::fs::read_dir(pasta()).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|p| p.extension().is_some_and(|x| x == "toml")).filter_map(|p| {
@@ -990,7 +989,7 @@ impl Ajustes {
                 if a == "entrar" {
                     let p = pasta().join(format!("{nome_c}.toml"));
                     let w = Rc::downgrade(&a_);
-                    crate::lateral::em_segundo_plano(move || Command::new(kalangod_bin()).args(["conector", "entrar"]).arg(p).status().map(|s| s.success()).unwrap_or(false),
+                    crate::lateral::em_segundo_plano(move || kalango_proc::command(kalangod_bin()).args(["conector", "entrar"]).arg(p).status().map(|s| s.success()).unwrap_or(false),
                         move |_| if let Some(a) = w.upgrade() { a.recarregar() });
                 } else {
                     a_.p_registro.emit_clicked();
@@ -1131,7 +1130,7 @@ impl Ajustes {
                 let bin = crate::voz::agent_binary();
                 let w = w.clone();
                 let n3 = n2.clone();
-                crate::lateral::em_segundo_plano(move || Command::new(&bin).args(["permissao", &n3, prox]).status().map(|s| s.success()).unwrap_or(false),
+                crate::lateral::em_segundo_plano(move || kalango_proc::command(&bin).args(["permissao", &n3, prox]).status().map(|s| s.success()).unwrap_or(false),
                     move |_| if let Some(a) = w.upgrade() { a.recarregar() });
             });
             l.append(&pb);
@@ -1201,7 +1200,7 @@ impl Ajustes {
                         m.insert("rede".into(), toml::Value::Boolean(true));
                         toml::to_string(&m).map_err(|e| e.to_string()).and_then(|x| std::fs::write(&caminho, x).map_err(|e| e.to_string()))
                     }
-                    Correcao::Entrar => Command::new(kalangod_bin()).args(["conector", "entrar"]).arg(&caminho).status().map(|_| ()).map_err(|e| e.to_string()),
+                    Correcao::Entrar => kalango_proc::command(kalangod_bin()).args(["conector", "entrar"]).arg(&caminho).status().map(|_| ()).map_err(|e| e.to_string()),
                 }, move |r| {
                     if let Err(e) = r {
                         eprintln!("kalango-shell: correção do conector: {e}");
@@ -1310,7 +1309,7 @@ pub(crate) fn diagnostico(erro: &str, log: &str, comando: &str, rede: bool, remo
 
 /// The real handshake of a third-party connector (`kalangod conector testar`): Ok(its tools) or Err(why).
 fn testar(manifesto: &std::path::Path) -> Result<Vec<Value>, String> {
-    let o = Command::new(kalangod_bin()).args(["conector", "testar"]).arg(manifesto).output().map_err(|e| e.to_string())?;
+    let o = kalango_proc::command(kalangod_bin()).args(["conector", "testar"]).arg(manifesto).output().map_err(|e| e.to_string())?;
     if !o.status.success() {
         let e = String::from_utf8_lossy(&o.stderr).trim().trim_start_matches("kalangod: ").to_string();
         return Err(if e.is_empty() { tr("the connector did not answer").to_string() } else { e });

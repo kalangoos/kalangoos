@@ -677,7 +677,7 @@ impl HtmlCanvas {
         let out = crate::pastas::downloads().join(format!("{stem}.zip"));
         let _ = std::fs::create_dir_all(crate::pastas::downloads());
         let _ = std::fs::remove_file(&out);
-        let ok = std::process::Command::new("zip").arg("-q").arg(&out).args(&names).current_dir(&dir).status().is_ok_and(|s| s.success());
+        let ok = kalango_proc::command("zip").arg("-q").arg(&out).args(&names).current_dir(&dir).status().is_ok_and(|s| s.success());
         self.status.set_text(&if ok { trf("Saved in Downloads as “{file}”", &[("file", format!("{stem}.zip"))]) } else { tr("The .zip could not be made.").to_string() });
         self.status.set_visible(true);
         if debug() {
