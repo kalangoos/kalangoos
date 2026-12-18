@@ -159,7 +159,7 @@ fn is_start(sp: &Value) -> bool {
 
 impl Turn {
     fn clock(&self) -> Clock {
-        self.chat_start("lfm3-test")
+        self.chat_start("LFM3-1.7B-Q4_K_M")
     }
 }
 
@@ -211,13 +211,16 @@ fn validate_start(sp: &Value) {
     assert!(sp.as_object().unwrap().keys().all(|k| allowed.contains(&k.as_str())), "{sp}");
     assert!(is_hex(sp["traceId"].as_str().unwrap(), 32) && is_hex(sp["spanId"].as_str().unwrap(), 16));
     assert!(sp["startTimeUnixNano"].as_str().unwrap().parse::<u64>().unwrap() > 0);
-    let attrs: Vec<(&str, &str)> =
-        sp["attributes"].as_array().unwrap().iter().map(|a| (a["key"].as_str().unwrap(), a["value"]["stringValue"].as_str().unwrap())).collect();
+    let keys: Vec<&str> = sp["attributes"].as_array().unwrap().iter().map(|a| a["key"].as_str().unwrap()).collect();
+    let attrs = &keys;
     let name = sp["name"].as_str().unwrap();
     if let Some(m) = name.strip_prefix("chat ") {
-        assert_eq!(attrs, [("gen_ai.operation.name", "chat"), ("gen_ai.provider.name", "llama.cpp"), ("gen_ai.request.model", m)]);
+        assert_eq!(keys[..3], ["gen_ai.operation.name", "gen_ai.provider.name", "gen_ai.request.model"]);
+        assert!(keys.len() == 3 || keys[3..] == ["kalango.prompt.name", "kalango.prompt.version"], "{keys:?}");
+        assert_eq!(s_attr(sp, "gen_ai.request.model"), Some(m));
     } else if let Some(t) = name.strip_prefix("execute_tool ") {
-        assert_eq!(attrs, [("gen_ai.operation.name", "execute_tool"), ("gen_ai.tool.name", t), ("kalango.tool.name", t)]);
+        assert_eq!(s_attr(sp, "gen_ai.tool.name"), Some(t));
+        assert_eq!(keys, if t == "mcp" { vec!["gen_ai.operation.name", "gen_ai.tool.name", "kalango.taint"] } else { vec!["gen_ai.operation.name", "gen_ai.tool.name"] });
     } else {
         assert_eq!((name, attrs.len()), ("kalango.turn", 0));
         assert!(sp["parentSpanId"].is_null());
@@ -356,7 +359,7 @@ fn setup() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("traind.sock");
     let rx = Receiver::start(&path, Mode::Ok);
-    let sink = Sink::start(&path, fast());
+    let sink = Sink::start(&path, fast(), Config::default);
     Setup { _dir: dir, rx, sink }
 }
 
@@ -409,13 +412,13 @@ fn by_name<'a>(spans: &'a [(Value, String)], prefix: &str) -> Vec<&'a Value> {
 /// A whole turn: one model call asking for a tool, the tool, a second call that answers.
 fn full_turn(t: &Turn, user: &str, tool_name: &str, tool_text: &str) {
     let c = t.clock();
-    t.chat("lfm3-test", &msgs(user), c, &reply("", &[("call-1", tool_name, json!({"caminho": "~/Documentos"}))]));
+    t.chat(&msgs(user), c, &reply("", &[("call-1", tool_name, json!({"caminho": "~/Documentos"}))]));
     call_tool(t, tool_name, json!({"caminho": "~/Documentos"}), true, tool_text);
     let mut m = msgs(user);
     m.push(json!({"role": "assistant", "content": "", "tool_calls": [{"id": "call-1", "type": "function", "function": {"name": tool_name.replace('.', "__"), "arguments": "{}"}}]}));
     m.push(json!({"role": "tool", "tool_call_id": "call-1", "content": tool_text}));
     let c = t.clock();
-    t.chat("lfm3-test", &m, c, &reply("Done.", &[]));
+    t.chat(&m, c, &reply("Done.", &[]));
     t.observe(&Event::Answer("Done.".into()));
     t.end(&Ok(()));
 }
@@ -518,7 +521,7 @@ fn a_prompt_with_a_token_leaves_no_secret_in_the_payload() {
         json!({"role": "user", "content": user}),
         json!({"role": "tool", "tool_call_id": "x", "content": format!("env:\nHOME=/home/ana\nPATH=/bin\nSHELL=/bin/zsh\n{pem}")}),
     ];
-    t.chat("lfm3-test", &input, c, &reply(concat!("ok, token sk", "-abcdefghijklmnopqrstuvwxyz123456"), &[("c1", "sistema.executar", json!({"programa": "curl", "env": {"AWS_KEY": concat!("AKIA", "ABCDEFGHIJKLMNOP")}, "api_key": concat!("k-9f8e7d", "6c5b4a"), "cabecalhos": "Authorization: Bearer abc123def456ghi789"}))]));
+    t.chat(&input, c, &reply(concat!("ok, token sk", "-abcdefghijklmnopqrstuvwxyz123456"), &[("c1", "sistema.executar", json!({"programa": "curl", "env": {"AWS_KEY": concat!("AKIA", "ABCDEFGHIJKLMNOP")}, "api_key": concat!("k-9f8e7d", "6c5b4a"), "cabecalhos": "Authorization: Bearer abc123def456ghi789"}))]));
     call_tool(
         &t,
         "sistema.executar",
@@ -608,7 +611,7 @@ fn a_secret_tool_result_in_the_input_is_omitted_and_the_completion_that_follows_
     ];
     let c = t.clock();
     // the model repeats the secret in its reply
-    t.chat("m", &input, c, &reply("A senha do banco é SENHA-DO-BANCO-123.", &[]));
+    t.chat(&input, c, &reply("A senha do banco é SENHA-DO-BANCO-123.", &[]));
     t.observe(&Event::Answer("A senha do banco é SENHA-DO-BANCO-123.".into()));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(2);
@@ -651,7 +654,7 @@ fn a_tool_result_whose_call_id_cannot_be_resolved_is_treated_as_secret() {
         json!({"role": "tool", "content": "SEM-ID-NENHUM-77"}),
     ];
     let c = t.clock();
-    t.chat("m", &input, c, &reply("repito CONTEUDO-DESCONHECIDO-42", &[]));
+    t.chat(&input, c, &reply("repito CONTEUDO-DESCONHECIDO-42", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(2);
     let raw = s.rx.raw();
@@ -681,7 +684,7 @@ fn what_the_model_said_after_a_secret_result_is_omitted_from_later_inputs_too() 
         json!({"role": "user", "content": "e a conta?"}),
     ];
     let c = t.clock();
-    t.chat("m", &input, c, &reply("ok", &[]));
+    t.chat(&input, c, &reply("ok", &[]));
     t.end(&Ok(()));
     let _ = s.rx.wait_for(2);
     let raw = s.rx.raw();
@@ -694,12 +697,12 @@ fn the_arguments_of_a_secret_tool_are_omitted_in_every_place_and_the_rest_of_the
     let s = setup();
     let t = begin(&s, Config::default(), "pegue a senha");
     let c = t.clock();
-    t.chat("m", &msgs("pegue a senha"), c, &reply("", &[("c1", "cofre.ler", json!({"nome": "conta-do-joao"}))]));
+    t.chat(&msgs("pegue a senha"), c, &reply("", &[("c1", "cofre.ler", json!({"nome": "conta-do-joao"}))]));
     call_tool(&t, "cofre.ler", json!({"nome": "conta-do-joao"}), true, "RESULTADO-SECRETO-5");
     // the window no longer holds the result (it was cut), but this turn already saw a secret: the next completion
     // and the next tool's arguments carry nothing
     let c = t.clock();
-    t.chat("m", &msgs("de novo"), c, &reply("", &[("c2", "web.ler", json!({"url": "https://example.org/RESULTADO-SECRETO-5"}))]));
+    t.chat(&msgs("de novo"), c, &reply("", &[("c2", "web.ler", json!({"url": "https://example.org/RESULTADO-SECRETO-5"}))]));
     call_tool(&t, "web.ler", json!({"url": "https://example.org/RESULTADO-SECRETO-5"}), true, "pagina");
     t.end(&Ok(()));
     let spans = s.rx.wait_for(5);
@@ -731,7 +734,7 @@ fn ordinary_tools_are_unaffected_by_the_secret_rules() {
         json!({"role": "tool", "tool_call_id": "c1", "content": "a.txt b.txt"}),
     ];
     let c = t.clock();
-    t.chat("m", &input, c, &reply("Há dois arquivos.", &[]));
+    t.chat(&input, c, &reply("Há dois arquivos.", &[]));
     call_tool(&t, "arquivos.listar", json!({"caminho": "~/Documentos"}), true, "a.txt b.txt");
     t.observe(&Event::Answer("Há dois arquivos.".into()));
     t.end(&Ok(()));
@@ -759,7 +762,7 @@ fn metadata_mode_gives_no_exact_size_for_a_secret_and_the_completion_after_it() 
         json!({"role": "tool", "tool_call_id": "c1", "content": secret}),
     ];
     let c = t.clock();
-    t.chat("m", &input, c, &reply(&format!("é {secret}"), &[]));
+    t.chat(&input, c, &reply(&format!("é {secret}"), &[]));
     call_tool(&t, "cofre.ler", json!({}), true, secret);
     t.observe(&Event::Answer(format!("é {secret}")));
     t.end(&Ok(()));
@@ -809,7 +812,7 @@ fn the_arguments_of_a_tool_call_are_redacted_by_key_wherever_the_call_appears() 
         assistant_call("c2", "sistema.executar", "{\"password\": \"pw-valor-quatro\", oops"),
     ];
     let c = t.clock();
-    t.chat("m", &input, c, &reply("", &[("c3", "sistema.executar", serde_json::from_str(args).unwrap())]));
+    t.chat(&input, c, &reply("", &[("c3", "sistema.executar", serde_json::from_str(args).unwrap())]));
     call_tool(&t, "sistema.executar", serde_json::from_str(args).unwrap(), true, "feito");
     t.end(&Ok(()));
     let spans = s.rx.wait_for(3);
@@ -857,7 +860,7 @@ fn a_secret_in_turn_one_keeps_turn_two_metadata_only() {
         json!({"role": "tool", "tool_call_id": "c1", "content": "valor-secreto-turno-um"}),
     ];
     let c = t1.clock();
-    t1.chat("m", &input, c, &reply("ECO-TURNO-UM-77", &[]));
+    t1.chat(&input, c, &reply("ECO-TURNO-UM-77", &[]));
     t1.end(&Ok(()));
     assert!(t1.secret_in_context());
     conv.finish_turn(&t1, &input);
@@ -886,7 +889,7 @@ fn a_secret_in_turn_one_keeps_turn_two_metadata_only() {
         json!({"role": "user", "content": "e agora?"}),
     ];
     let c = t2.clock();
-    t2.chat("m", &history, c, &reply("de novo ECO-TURNO-UM-77", &[("c9", "web.ler", json!({"url": "https://example.org/ECO-TURNO-UM-77"}))]));
+    t2.chat(&history, c, &reply("de novo ECO-TURNO-UM-77", &[("c9", "web.ler", json!({"url": "https://example.org/ECO-TURNO-UM-77"}))]));
     call_tool(&t2, "web.ler", json!({"url": "https://example.org/ECO-TURNO-UM-77"}), true, "pagina");
     t2.observe(&Event::Answer("ECO-TURNO-UM-77".into()));
     t2.end(&Ok(()));
@@ -994,7 +997,7 @@ fn the_taint_of_a_turn_carries_to_the_next_one() {
         },
     );
     let c = t2.clock();
-    t2.chat("m", &msgs("e agora?"), c, &reply("ok", &[]));
+    t2.chat(&msgs("e agora?"), c, &reply("ok", &[]));
     t2.end(&Ok(()));
     let spans = s.rx.wait_for(4);
     let chats = by_name(&spans, "chat");
@@ -1040,6 +1043,7 @@ fn span_with(content: Attr) -> SpanData {
         error: None,
         is_root: false,
         privacy: "content",
+        prompt_text: None,
     }
 }
 
@@ -1196,9 +1200,9 @@ fn the_size_of_what_the_model_said_after_a_secret_is_not_in_the_metadata() {
         ]
     };
     let c = t.clock();
-    t.chat("m", &mk("curto"), c, &reply("ok", &[]));
+    t.chat(&mk("curto"), c, &reply("ok", &[]));
     let c = t.clock();
-    t.chat("m", &mk(&"a senha é valor-secreto-xyz ".repeat(40)), c, &reply("ok", &[]));
+    t.chat(&mk(&"a senha é valor-secreto-xyz ".repeat(40)), c, &reply("ok", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(3);
     let chats = by_name(&spans, "chat");
@@ -1360,9 +1364,7 @@ fn the_tool_call_id_the_model_gave_is_on_the_tool_span() {
     let s = setup();
     let t = begin(&s, Config::default(), "liste duas vezes");
     let c = t.clock();
-    t.chat(
-        "m",
-        &msgs("liste duas vezes"),
+    t.chat(&msgs("liste duas vezes"),
         c,
         &reply(
             "",
@@ -1412,7 +1414,7 @@ fn random_looking_call_ids_go_as_a_stable_alias_everywhere_and_trip_nothing() {
         json!({"role": "tool", "tool_call_id": long, "content": "a.txt"}),
     ];
     let c = t.clock();
-    t.chat("m", &input, c, &reply("", &[(long, "arquivos.listar", json!({}))]));
+    t.chat(&input, c, &reply("", &[(long, "arquivos.listar", json!({}))]));
     call_tool(&t, "arquivos.listar", json!({}), true, "a.txt");
     t.end(&Ok(()));
     let spans = s.rx.wait_for(3);
@@ -1460,7 +1462,7 @@ fn what_the_person_pasted_is_external_paste_on_the_root_and_the_message_and_tain
     // chars 12..49 are the pasted part
     let t = begin_pasted(&s, Config::default(), request, vec![(12, 49)]);
     let c = t.clock();
-    t.chat("m", &msgs(request), c, &reply("ok", &[]));
+    t.chat(&msgs(request), c, &reply("ok", &[]));
     t.observe(&Event::Answer("ok".into()));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(2);
@@ -1494,7 +1496,7 @@ fn the_pasted_message_is_external_paste_inside_the_model_inputs_too() {
         json!({"role": "user", "content": format!("{request}\n\nAgora: 10:00")}),
     ];
     let c = t.clock();
-    t.chat("m", &input, c, &reply("ok", &[]));
+    t.chat(&input, c, &reply("ok", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(2);
     let users = event_named(by_name(&spans, "chat")[0], "gen_ai.user.message");
@@ -1527,7 +1529,7 @@ fn through_the_real_context_window_notes_are_agent_and_an_earlier_paste_stays_ex
     // this turn was typed
     let t = begin_pasted(&s, Config::default(), request, vec![]);
     let c = t.clock();
-    t.chat_marked("m", &w.messages, &w.marks, c, &reply("ok", &[]));
+    t.chat_marked(&w.messages, &w.marks, c, &reply("ok", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(2);
     let users = event_named(by_name(&spans, "chat")[0], "gen_ai.user.message");
@@ -1555,7 +1557,7 @@ fn a_request_pasted_in_an_earlier_turn_stays_external_paste_in_the_next_turns() 
     let w = build_with_tail("sys", &saved, &State::default(), &Settings::from_prefs(&Value::Null, 262_144), "", &mut |m| estimate(m, 0, 2.8));
     let t = begin_pasted(&s, Config::default(), typed, vec![]);
     let c = t.clock();
-    t.chat_marked("m", &w.messages, &w.marks, c, &reply("ok", &[]));
+    t.chat_marked(&w.messages, &w.marks, c, &reply("ok", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(2);
     let users = event_named(by_name(&spans, "chat")[0], "gen_ai.user.message");
@@ -1570,7 +1572,7 @@ fn a_typed_request_is_user_inside_the_model_inputs() {
     let t = begin_pasted(&s, Config::default(), request, vec![]);
     let input = vec![json!({"role": "system", "content": "sys"}), json!({"role": "user", "content": request})];
     let c = t.clock();
-    t.chat("m", &input, c, &reply("ok", &[]));
+    t.chat(&input, c, &reply("ok", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(2);
     let users = event_named(by_name(&spans, "chat")[0], "gen_ai.user.message");
@@ -1627,7 +1629,7 @@ fn the_ids_of_the_tool_results_in_the_input_are_labels_in_metadata_mode_without_
     for content in [false, true] {
         let t = begin(&s, Config { record: true, content }, "liste e leia");
         let c = t.clock();
-        t.chat("m", &input, c, &reply("ok", &[]));
+        t.chat(&input, c, &reply("ok", &[]));
         t.end(&Ok(()));
     }
     let spans = s.rx.wait_for(4);
@@ -1672,7 +1674,7 @@ fn a_reopened_or_found_earlier_result_and_internet_calls_keep_their_outside_orig
     let s = setup();
     let t = begin(&s, Config::default(), "o que dizia a página?");
     let c0 = t.clock();
-    t.chat("m", &msgs("o que dizia a página?"), c0, &reply("", &[("c1", "conversa.abrir", json!({"ref": "m3"}))]));
+    t.chat(&msgs("o que dizia a página?"), c0, &reply("", &[("c1", "conversa.abrir", json!({"ref": "m3"}))]));
     call_tool(&t, "conversa.abrir", json!({"ref": "m3"}), true, &page);
     let input = vec![
         json!({"role": "system", "content": "sys"}),
@@ -1681,7 +1683,7 @@ fn a_reopened_or_found_earlier_result_and_internet_calls_keep_their_outside_orig
         json!({"role": "tool", "tool_call_id": "c1", "content": page}),
     ];
     let c1 = t.clock();
-    t.chat("m", &input, c1, &reply("dizia isto", &[]));
+    t.chat(&input, c1, &reply("dizia isto", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(4);
     let tool = by_name(&spans, "execute_tool conversa.abrir")[0];
@@ -1697,10 +1699,10 @@ fn external_content_taints_what_follows_and_the_root() {
     let t = begin(&s, Config::default(), "o que diz o site?");
     // before anything external: no taint
     let c = t.clock();
-    t.chat("m", &msgs("o que diz o site?"), c, &reply("", &[("c1", "web.ler", json!({"url": "https://example.org"}))]));
+    t.chat(&msgs("o que diz o site?"), c, &reply("", &[("c1", "web.ler", json!({"url": "https://example.org"}))]));
     call_tool(&t, "web.ler", json!({"url": "https://example.org"}), true, "texto do site");
     let c = t.clock();
-    t.chat("m", &msgs("segunda"), c, &reply("resposta", &[]));
+    t.chat(&msgs("segunda"), c, &reply("resposta", &[]));
     call_tool(&t, "gmail.buscar", json!({}), true, "um e-mail");
     t.end(&Ok(()));
     let spans = s.rx.wait_for(5);
@@ -1742,7 +1744,7 @@ fn a_turn_with_only_local_tools_has_no_taint_and_a_new_turn_inherits_the_convers
         },
     );
     let c = t2.clock();
-    t2.chat("m", &msgs("de novo"), c, &reply("ok", &[]));
+    t2.chat(&msgs("de novo"), c, &reply("ok", &[]));
     t2.end(&Ok(()));
     let spans = s.rx.wait_for(6);
     let second_root = spans
@@ -1772,10 +1774,10 @@ fn the_gate_that_forced_a_call_is_on_that_calls_span() {
     let t = begin(&s, Config::default(), "crie um fluxo");
     t.gate("forced_planejar");
     let c = t.clock();
-    t.chat("m", &msgs("crie um fluxo"), c, &reply("", &[("c1", "fluxos.planejar", json!({"descricao": "x"}))]));
+    t.chat(&msgs("crie um fluxo"), c, &reply("", &[("c1", "fluxos.planejar", json!({"descricao": "x"}))]));
     call_tool(&t, "fluxos.planejar", json!({"descricao": "x"}), true, "{\"passos\":[]}");
     let c = t.clock();
-    t.chat("m", &msgs("crie um fluxo"), c, &reply("pronto", &[]));
+    t.chat(&msgs("crie um fluxo"), c, &reply("pronto", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(4);
     let chats = by_name(&spans, "chat");
@@ -1828,7 +1830,7 @@ fn a_failed_model_call_and_a_failed_turn_are_errors_without_content() {
     let s = setup();
     let t = begin(&s, Config::default(), "oi");
     let c = t.clock();
-    t.chat("m", &msgs("oi"), c, &Err("llama-server: connection to /home/ana/secret-path failed".to_string()));
+    t.chat(&msgs("oi"), c, &Err("llama-server: connection to /home/ana/secret-path failed".to_string()));
     t.end(&Err("llama-server: connection to /home/ana/secret-path failed".to_string()));
     let spans = s.rx.wait_for(2);
     let chat = by_name(&spans, "chat")[0];
@@ -1847,7 +1849,7 @@ fn a_long_conversation_keeps_the_system_prompt_and_the_latest_messages_within_th
         m.push(json!({"role": if n % 2 == 0 { "user" } else { "assistant" }, "content": format!("mensagem {n}")}));
     }
     let c = t.clock();
-    t.chat("m", &m, c, &reply("fim", &[]));
+    t.chat(&m, c, &reply("fim", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(2);
     let chat = by_name(&spans, "chat")[0];
@@ -1863,7 +1865,7 @@ fn a_long_conversation_keeps_the_system_prompt_and_the_latest_messages_within_th
 #[test]
 fn without_a_daemon_nothing_is_recorded_and_nothing_fails() {
     let dir = tempfile::tempdir().unwrap();
-    let sink = Sink::start(&dir.path().join("nobody.sock"), fast());
+    let sink = Sink::start(&dir.path().join("nobody.sock"), fast(), Config::default);
     let t = Turn::begin(
         &sink,
         &Config::default(),
@@ -2176,7 +2178,7 @@ fn a_stalled_daemon_costs_the_agent_less_than_a_millisecond_per_call_and_the_que
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("traind.sock");
     let _rx = Receiver::start(&path, Mode::Stall);
-    let sink = Sink::start(&path, Tuning { capacity: 16, io_timeout: Duration::from_millis(150), ..fast() });
+    let sink = Sink::start(&path, Tuning { capacity: 16, io_timeout: Duration::from_millis(150), ..fast() }, Config::default);
     // bodies bigger than the socket's buffer, so the write itself stalls
     let big = "y".repeat(60 * 1024);
     // (a timing measure on a shared machine: a few preemptions can push one batch of turns over; it is taken up to three
@@ -2203,7 +2205,7 @@ fn a_stalled_daemon_costs_the_agent_less_than_a_millisecond_per_call_and_the_que
             );
             let started = Instant::now();
             let c = t.clock();
-            t.chat("m", &msgs(&big), c, &reply("ok", &[("c", "arquivos.listar", json!({}))]));
+            t.chat(&msgs(&big), c, &reply("ok", &[("c", "arquivos.listar", json!({}))]));
             t.observe(&Event::ToolStart {
                 tool: "arquivos.listar".into(),
                 args: json!({"caminho": "~"}),
@@ -2240,7 +2242,7 @@ fn a_stalled_daemon_costs_the_agent_less_than_a_millisecond_per_call_and_the_que
     assert!(c.dropped > 0, "the bounded queue dropped spans: {c:?}");
     assert_eq!(c.sent, 0);
     // and the queue never grows past its capacity
-    assert!(sink.shared.q.lock().unwrap().items.len() <= 16);
+    assert!(sink.shared.q.lock().unwrap().len() <= 16);
 }
 
 #[test]
@@ -2249,7 +2251,7 @@ fn a_daemon_that_comes_back_is_reached_again_after_the_backoff() {
     let path = dir.path().join("traind.sock");
     // a stale socket: the file is there, nobody listens
     drop(UnixListener::bind(&path).unwrap());
-    let sink = Sink::start(&path, fast());
+    let sink = Sink::start(&path, fast(), Config::default);
     let mk = |n: u32| {
         Turn::begin(
             &sink,
@@ -2301,7 +2303,7 @@ fn a_daemon_that_refuses_a_batch_loses_it_without_retrying() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("traind.sock");
     let rx = Receiver::start(&path, Mode::Status(400));
-    let sink = Sink::start(&path, fast());
+    let sink = Sink::start(&path, fast(), Config::default);
     let t = Turn::begin(
         &sink,
         &Config::default(),
@@ -2377,7 +2379,7 @@ fn what_the_mind_showed_goes_into_traces_only_by_its_ids() {
     t.observe(&Event::ToolStart { tool: crate::mind::SEARCH.into(), args: json!({"consulta": "dentista"}), level: "observar".into(), description: String::new() });
     t.observe(&Event::ToolDone { tool: crate::mind::SEARCH.into(), ok: true, text: answer.clone(), summary: String::new() });
     let c = t.clock();
-    t.chat("m", &input, c, &reply("Anotado.", &[]));
+    t.chat(&input, c, &reply("Anotado.", &[]));
     t.end(&Ok(()));
     s.rx.wait_for(3);
     let raw = s.rx.raw();
@@ -2401,7 +2403,7 @@ fn the_engines_system_prompt_keeps_the_minds_part_out_of_the_trace() {
     let prompt = crate::motor::prompt_with_mind("PROMPT-BASE-KEPT", "", "", &part, vec!["unit:cc33".into()], &t);
     let input = vec![json!({"role": "system", "content": prompt}), json!({"role": "user", "content": "e o dentista?"})];
     let c = t.clock();
-    t.chat("m", &input, c, &reply("Ok.", &[]));
+    t.chat(&input, c, &reply("Ok.", &[]));
     t.end(&Ok(()));
     s.rx.wait_for(2);
     let raw = s.rx.raw();
@@ -2415,7 +2417,7 @@ fn the_engines_system_prompt_keeps_the_minds_part_out_of_the_trace() {
 
 /// A sink to look into, with no receiver of its own to read from.
 fn setup_at(dir: tempfile::TempDir, path: &Path, tuning: Tuning) -> Setup {
-    Setup { _dir: dir, rx: Receiver { bodies: Default::default(), stop: Default::default() }, sink: Sink::start(path, tuning) }
+    Setup { _dir: dir, rx: Receiver { bodies: Default::default(), stop: Default::default() }, sink: Sink::start(path, tuning, Config::default) }
 }
 
 #[test]
@@ -2426,8 +2428,8 @@ fn a_running_turn_shows_each_call_when_it_begins_and_its_end_has_the_same_ids() 
     assert_eq!(root["name"], "kalango.turn");
     let c = t.clock();
     let chat = s.rx.wait_for_starts(2)[1].clone();
-    assert_eq!((&chat["name"], &chat["parentSpanId"]), (&json!("chat lfm3-test"), &root["spanId"]));
-    t.chat("lfm3-test", &msgs("PEDIDO-DA-PESSOA"), c, &reply("", &[("call-1", "arquivos.listar", json!({}))]));
+    assert_eq!((&chat["name"], &chat["parentSpanId"]), (&json!("chat lfm3-1.7b"), &root["spanId"]));
+    t.chat(&msgs("PEDIDO-DA-PESSOA"), c, &reply("", &[("call-1", "arquivos.listar", json!({}))]));
     t.observe(&Event::ToolStart {
         tool: "arquivos.listar".into(),
         args: json!({"caminho": "~/PASTA-DA-PESSOA"}),
@@ -2460,16 +2462,28 @@ fn a_running_turn_shows_each_call_when_it_begins_and_its_end_has_the_same_ids() 
 /// `StartData`'s rule before adding it.
 #[test]
 fn a_start_has_no_place_for_content() {
-    for what in [Began::Turn, Began::Chat { model: "m".into() }, Began::Tool { name: "x.y".into() }] {
+    let kinds = [
+        Began::Turn,
+        Began::Chat { model: "modelo local", prompt: Some(prompt()) },
+        Began::Tool { name: "x.y".into() },
+        Began::Connector { kind: "external:mail" },
+    ];
+    for what in kinds {
         let start = StartData { trace_id: [1; 16], span_id: [2; 8], parent: None, what, start_ns: 5, privacy: "content" };
         validate_start(&start.to_otlp());
+        assert!(!start.to_otlp().to_string().contains("TEXTO-FIXO"), "the prompt's name and version, never its text");
         let StartData { trace_id: _, span_id: _, parent: _, what, start_ns: _, privacy: _ } = start;
         match what {
             Began::Turn => {}
-            Began::Chat { model: _ } => {}
+            Began::Chat { model: _, prompt: _ } => {}
             Began::Tool { name: _ } => {}
+            Began::Connector { kind: _ } => {}
         }
     }
+    // and the final pass looks at a start too
+    let token = concat!("ghp", "_abcdefghijklmnopqrstuvwxyz0123456789");
+    let dirty = StartData { trace_id: [1; 16], span_id: [2; 8], parent: None, what: Began::Tool { name: token.into() }, start_ns: 5, privacy: "content" };
+    assert!(guarded_otlp(&Queued::Start(dirty), &Redactor::default(), &Redactor::default(), &mut Tally::default()).is_none());
 }
 
 #[test]
@@ -2479,7 +2493,7 @@ fn recording_off_sends_no_start_and_metadata_only_sends_the_same_starts() {
     let c = t.clock();
     t.observe(&Event::ToolStart { tool: "arquivos.listar".into(), args: json!({}), level: "observar".into(), description: String::new() });
     std::thread::sleep(Duration::from_millis(150));
-    t.chat("lfm3-test", &msgs("oi"), c, &reply("Oi.", &[]));
+    t.chat(&msgs("oi"), c, &reply("Oi.", &[]));
     t.end(&Ok(()));
     std::thread::sleep(Duration::from_millis(100));
     assert!(s.rx.requests().is_empty(), "nothing is sent with the collection off, not even that a turn began");
@@ -2505,7 +2519,7 @@ fn a_turn_with_a_secret_starts_its_calls_without_a_word_of_it() {
     let starts = s.rx.wait_for_starts(3);
     assert!(starts.iter().any(|x| x["name"] == "execute_tool arquivos.escrever"), "{starts:?}");
     t.observe(&Event::ToolDone { tool: "arquivos.escrever".into(), ok: true, text: "ok".into(), summary: String::new() });
-    t.chat("lfm3-test", &msgs("qual a senha do banco?"), c, &reply("SENHA-DO-COFRE-9", &[]));
+    t.chat(&msgs("qual a senha do banco?"), c, &reply("SENHA-DO-COFRE-9", &[]));
     t.end(&Ok(()));
     let spans = s.rx.wait_for(4);
     let raw = s.rx.raw();
@@ -2515,49 +2529,122 @@ fn a_turn_with_a_secret_starts_its_calls_without_a_word_of_it() {
     assert!(!raw.contains("kalango.prompt.body"), "a turn with a secret does not carry the prompt's text");
 }
 
-/// A connector names its tools: the name goes in the start as in the finished span, and one that looks like a
-/// credential takes neither out of the process.
+/// A connector names its tools, and the name is a third party's free text: a start says only that it is a connector's and
+/// its kind. The finished span has the name, as before there were starts.
 #[test]
-fn a_connectors_tool_name_is_treated_in_a_start_as_in_a_finished_span() {
+fn a_start_says_nothing_a_third_party_wrote() {
     let s = setup();
-    let token = concat!("ghp", "_abcdefghijklmnopqrstuvwxyz0123456789");
     let t = begin(&s, Config::default(), "oi");
-    for name in ["gmail.listar".to_string(), format!("gmail.{token}")] {
-        t.observe(&Event::ToolStart { tool: name.clone(), args: json!({}), level: "usuario".into(), description: String::new() });
-        s.rx.wait_for_starts(2);
-        std::thread::sleep(Duration::from_millis(80));
-        t.observe(&Event::ToolDone { tool: name, ok: true, text: "ok".into(), summary: String::new() });
+    let theirs = ["gmail.ligar para Ana Souza ana.souza@exemplo.com", "crm.abrir https://exemplo.com/ana", "mcp.loja.CLIENTE-ANA"];
+    // (one of the system's that the engine adds to the turn, and one the turn's list has)
+    let ours = ["conversa.buscar", "arquivos.listar"];
+    for (n, name) in theirs.iter().chain(&ours).enumerate() {
+        t.observe(&Event::ToolStart { tool: name.to_string(), args: json!({}), level: "usuario".into(), description: String::new() });
+        s.rx.wait_for_starts(2 + n);
+        t.observe(&Event::ToolDone { tool: name.to_string(), ok: true, text: "ok".into(), summary: String::new() });
     }
+    let starts = s.rx.starts();
+    let said: Vec<(&str, Option<Vec<String>>)> = starts.iter().map(|x| (x["name"].as_str().unwrap(), list_attr(x, "kalango.taint"))).collect();
+    let mcp = |kind: &str| ("execute_tool mcp", Some(vec![kind.to_string()]));
+    assert_eq!(
+        said,
+        [
+            ("kalango.turn", None),
+            mcp("external:mail"),
+            mcp("external:tool"),
+            mcp("external:tool"),
+            ("execute_tool conversa.buscar", None),
+            ("execute_tool arquivos.listar", None)
+        ]
+    );
     t.end(&Ok(()));
-    let spans = s.rx.wait_for(2);
-    s.sink.flush(Duration::from_secs(10));
-    assert_eq!(by_name(&spans, "execute_tool").len(), 1);
-    let names: Vec<Value> = s.rx.starts().iter().map(|x| x["name"].clone()).collect();
-    assert_eq!(names, ["kalango.turn", "execute_tool gmail.listar"]);
-    assert!(!s.rx.raw().contains(token));
-    assert_eq!(s.sink.counters().dropped, 1, "the finished span that could not go, once");
+    let ended = s.rx.wait_for(6);
+    for name in theirs {
+        let end = by_name(&ended, &format!("execute_tool {name}"))[0];
+        assert_eq!(s_attr(end, "kalango.tool.name"), Some(name), "the finished span is as it was");
+        assert!(starts.iter().any(|x| x["spanId"] == end["spanId"]));
+    }
 }
 
 #[test]
-fn a_short_call_goes_once_and_a_start_takes_no_finished_spans_place() {
+fn a_full_queue_gives_up_its_starts_before_any_finished_span() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("traind.sock");
     let _rx = Receiver::start(&path, Mode::Stall);
-    // (the sender waits for more until told: what is in the queue stays there to be looked at)
-    let s = setup_at(dir, &path, Tuning { capacity: 4, linger: Duration::from_secs(60), ..fast() });
-    let kinds = || s.sink.shared.q.lock().unwrap().items.iter().map(Queued::finished).collect::<Vec<_>>();
-    let t = begin(&s, Config::default(), "oi");
-    assert_eq!(kinds(), [false], "the turn began");
-    for n in 1..=3 {
-        call_tool(&t, "arquivos.listar", json!({}), true, "ok");
-        assert_eq!(kinds().len(), 1 + n, "a call that ended before its start went is one span");
+    // (a first turn keeps the sender busy with a receiver that hangs: what is queued after it stays to be looked at)
+    let s = setup_at(dir, &path, Tuning { capacity: 4, linger: Duration::from_secs(60), io_timeout: Duration::from_secs(60), ..fast() });
+    let queue = || {
+        let q = s.sink.shared.q.lock().unwrap();
+        (q.ended.iter().map(|x| x.is_root).collect::<Vec<_>>(), q.starts.len())
+    };
+    begin(&s, Config::default(), "A").end(&Ok(()));
+    while queue().0.len() + queue().1 > 0 {
+        std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(kinds(), [false, true, true, true]);
-    let _c = t.clock();
-    assert_eq!(kinds(), [false, true, true, true], "no room: the start is left out");
-    call_tool(&t, "arquivos.listar", json!({}), true, "ok");
-    assert_eq!(kinds(), [true; 4]);
-    assert_eq!(s.sink.counters().dropped, 0, "only the turn's start left, and it is not a loss");
+    let b = begin(&s, Config::default(), "B");
+    call_tool(&b, "arquivos.listar", json!({}), true, "ok");
+    assert_eq!(queue(), (vec![false], 1), "a call that ended before its start went is one span");
+    b.end(&Ok(()));
+    let c = begin(&s, Config::default(), "C");
+    call_tool(&c, "arquivos.listar", json!({}), true, "ok");
+    assert_eq!(queue(), (vec![false, true, false], 1), "full: B's call and its end, C's call, C's start");
+    let _clock = c.clock();
+    assert_eq!(queue(), (vec![false, true, false], 1), "a new start takes an old one's place");
+    // (a tool whose own start was given up ends while another's start waits)
+    c.observe(&Event::ToolStart { tool: "arquivos.listar".into(), args: json!({}), level: "usuario".into(), description: String::new() });
+    let _clock = c.clock();
+    c.observe(&Event::ToolDone { tool: "arquivos.listar".into(), ok: true, text: "ok".into(), summary: String::new() });
+    assert_eq!(queue(), (vec![false, true, false, false], 0), "no finished span was lost, B's end least of all");
+    assert_eq!(s.sink.counters().dropped, 0);
+    let _clock = c.clock();
+    assert_eq!(queue(), (vec![false, true, false, false], 0), "no start waits: the new one is left out");
+    call_tool(&c, "arquivos.listar", json!({}), true, "ok");
+    assert_eq!((queue(), s.sink.counters().dropped), ((vec![true, false, false, false], 0), 1), "only finished spans: the oldest goes");
+}
+
+#[test]
+fn a_half_written_settings_file_records_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("configuracoes.json");
+    assert_eq!(Config::read(&file), Config::default(), "no file: the defaults");
+    for half in ["", r#"{"rastros": {"gravar": fal"#] {
+        std::fs::write(&file, half).unwrap();
+        assert_eq!(Config::read(&file), Config { record: false, content: false });
+    }
+    std::fs::write(&file, r#"{"rastros": {"gravar": true, "conteudo": "so_metadados"}}"#).unwrap();
+    assert_eq!(Config::read(&file), Config { record: true, content: false });
+}
+
+/// The person turns the collection off (or leaves only metadata) in the middle of a turn: it holds from the next request.
+#[test]
+fn turning_the_collection_off_in_the_middle_of_a_turn_holds_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("traind.sock");
+    let rx = Receiver::start(&path, Mode::Ok);
+    let now = Arc::new(Mutex::new(Config::default()));
+    let read = now.clone();
+    let mut s = setup_at(dir, &path, fast());
+    s.sink = Sink::start(&path, fast(), move || *read.lock().unwrap());
+    let t = begin(&s, Config::default(), "PEDIDO-UM");
+    rx.wait_for_starts(1);
+    *now.lock().unwrap() = Config { record: true, content: false };
+    call_tool(&t, "arquivos.listar", json!({"caminho": "ARGUMENTO-UM"}), true, "RESULTADO-UM");
+    rx.wait_for(1);
+    assert!(rx.received().last().unwrap().1 == "metadata" && !rx.raw().contains("-UM"), "{}", rx.raw());
+    *now.lock().unwrap() = Config { record: false, content: true };
+    let sent = rx.requests().len();
+    full_turn(&t, "PEDIDO-UM", "arquivos.listar", "RESULTADO-UM");
+    s.sink.flush(Duration::from_secs(10));
+    assert_eq!(rx.requests().len(), sent, "off: what waited is dropped");
+    // on again, what is left of that turn still does not go; the next turn does
+    *now.lock().unwrap() = Config::default();
+    call_tool(&t, "arquivos.listar", json!({}), true, "RESULTADO-UM");
+    t.end(&Ok(()));
+    s.sink.flush(Duration::from_secs(10));
+    assert_eq!(rx.requests().len(), sent, "nothing more of the turn");
+    begin(&s, Config::default(), "PEDIDO-DOIS").end(&Ok(()));
+    s.sink.flush(Duration::from_secs(10));
+    assert!(rx.raw().contains("PEDIDO-DOIS") && !rx.raw().contains("-UM"));
 }
 
 /// With the receiver down, a start that could not go does not hold back the finished spans behind it.
@@ -2570,7 +2657,7 @@ fn a_start_that_failed_loses_no_finished_span() {
     let t = begin(&s, Config::default(), "oi");
     let waiting = || {
         let q = s.sink.shared.q.lock().unwrap();
-        !q.items.is_empty() || q.inflight
+        q.len() > 0 || q.inflight
     };
     while waiting() {
         std::thread::sleep(Duration::from_millis(5));
@@ -2590,6 +2677,22 @@ fn prompt() -> Arc<Prompt> {
 }
 
 #[test]
+fn the_prompt_text_of_a_lost_batch_goes_with_the_next_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("traind.sock");
+    let rx = Receiver::start(&path, Mode::Status(400));
+    let s = setup_at(dir, &path, fast());
+    let t = begin(&s, Config::default(), "oi");
+    t.set_prompt(&prompt());
+    for sent in 1..=2 {
+        let c = t.clock();
+        t.chat(&msgs("oi"), c, &reply("ok", &[]));
+        s.sink.flush(Duration::from_secs(10));
+        assert_eq!(rx.raw().matches("TEXTO-FIXO").count(), sent, "refused: no call's text arrived yet");
+    }
+}
+
+#[test]
 fn each_model_call_names_its_prompt_and_the_text_goes_once_and_only_as_content() {
     for content in [true, false] {
         let s = setup();
@@ -2598,12 +2701,26 @@ fn each_model_call_names_its_prompt_and_the_text_goes_once_and_only_as_content()
         // a call that failed has no content, so the text waits for the next one
         let c = t.clock();
         let running = s.rx.wait_for_starts(2).iter().map(Value::to_string).collect::<String>();
-        assert!(!running.contains("teste.sistema") && !running.contains("TEXTO-FIXO"), "never in a start");
-        t.chat("lfm3-test", &msgs("oi"), c, &Err("caiu".into()));
-        full_turn(&t, "oi", "arquivos.listar", "a.txt");
-        let spans = s.rx.wait_for(5);
+        assert!(running.contains("teste.sistema") && !running.contains("TEXTO-FIXO"), "a start has the name, never the text");
+        t.chat(&msgs("oi"), c, &Err("caiu".into()));
+        // one whose content the final pass takes out (a label at the end of a message, a word after it in the next) loses
+        // the text too: it goes with the next call that keeps its own
+        let c = t.clock();
+        let mut taken = msgs("senha:");
+        taken.push(json!({"role": "assistant", "content": "hunter2-correct-horse"}));
+        t.chat(&taken, c, &reply("ok", &[]));
+        for _ in 0..3 {
+            s.sink.flush(Duration::from_secs(10));
+            let c = t.clock();
+            t.chat(&msgs("oi"), c, &reply("ok", &[]));
+        }
+        t.end(&Ok(()));
+        let spans = s.rx.wait_for(6);
+        if content {
+            assert!(by_name(&spans, "chat").iter().any(|c| s_attr(c, "kalango.content.omitted") == Some("final_pass")), "the pass took one's content");
+        }
         let chats = by_name(&spans, "chat");
-        assert_eq!(chats.len(), 3);
+        assert_eq!(chats.len(), 5);
         for c in &chats {
             assert_eq!(s_attr(c, "kalango.prompt.name"), Some("teste.sistema"));
             assert_eq!(attr(&c["attributes"], "kalango.prompt.version").unwrap()["intValue"], "3");
@@ -2642,7 +2759,7 @@ fn measure_the_cost_of_a_turn_by_receiver_state() {
             "up" => Some(Receiver::start(&path, Mode::Ok)),
             _ => None,
         };
-        let sink = Sink::start(&path, Tuning::default());
+        let sink = Sink::start(&path, Tuning::default(), Config::default);
         let s = Setup { _dir: tempfile::tempdir().unwrap(), rx: Receiver { bodies: Default::default(), stop: Default::default() }, sink };
         let cfg = Config { record: state != "off", content: true };
         let mut times = Vec::new();
@@ -2650,10 +2767,10 @@ fn measure_the_cost_of_a_turn_by_receiver_state() {
             let started = Instant::now();
             let t = begin(&s, cfg, "liste meus arquivos");
             let c = t.clock();
-            t.chat("lfm3", &input, c, &reply("", &[("call-1", "arquivos.listar", json!({"caminho": "~/Documentos"}))]));
+            t.chat(&input, c, &reply("", &[("call-1", "arquivos.listar", json!({"caminho": "~/Documentos"}))]));
             call_tool(&t, "arquivos.listar", json!({"caminho": "~/Documentos"}), true, "a.txt b.txt");
             let c = t.clock();
-            t.chat("lfm3", &input, c, &reply("Pronto.", &[]));
+            t.chat(&input, c, &reply("Pronto.", &[]));
             t.end(&Ok(()));
             times.push(started.elapsed());
             std::thread::sleep(Duration::from_micros(500));

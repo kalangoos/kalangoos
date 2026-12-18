@@ -2399,7 +2399,7 @@ impl Agent {
             self.force_propose = false;
             let chat_clock = self.trace.chat_start(&self.model.name);
             let chat_result = self.model.chat(&window.messages, &turn_tools, required);
-            self.trace.chat_marked(&self.model.name, &window.messages, &window.marks, chat_clock, &chat_result);
+            self.trace.chat_marked(&window.messages, &window.marks, chat_clock, &chat_result);
             let Reply { content, tool_calls, cut, tokens, prompt_tokens, evaluated } = chat_result?;
             self.largest_prompt = self.largest_prompt.max(prompt_tokens as usize);
             if tokens > 0 {
@@ -2743,7 +2743,7 @@ fn screen_call(args: &Value, on_event: &dyn Fn(Event)) -> (bool, String) {
     let shell = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("kalango-shell"))).filter(|p| p.exists())
         .unwrap_or_else(|| std::path::PathBuf::from("kalango-shell"));
     on_event(Event::Status(tr("looking at the screen…").to_string()));
-    if let Err(e) = std::process::Command::new(&shell).arg("tela-para").arg(&png).stdin(std::process::Stdio::null()).status() {
+    if let Err(e) = kalango_proc::command(&shell).arg("tela-para").arg(&png).stdin(std::process::Stdio::null()).status() {
         return (false, trf_model("could not take a picture of the screen: {e}", &[("e", e.to_string())]));
     }
     for _ in 0..80 {
@@ -3048,7 +3048,7 @@ mod tests {
     #[test]
     fn the_text_of_a_prompt_version_never_changes() {
         for language in ["en", "pt_BR", "ja"] {
-            let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "motor::tests::the_prompt_texts_of_this_language"])
+            let out = kalango_proc::command(std::env::current_exe().unwrap()).args(["--exact", "motor::tests::the_prompt_texts_of_this_language"])
                 .env("LANGUAGE", language).env("LC_ALL", language).output().unwrap();
             let text = String::from_utf8_lossy(&out.stdout);
             assert!(out.status.success() && text.contains("1 passed"), "{language}: {text}");

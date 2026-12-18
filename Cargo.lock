@@ -1155,6 +1155,8 @@ dependencies = [
  "base64",
  "kalango-d1",
  "kalango-i18n",
+ "kalango-modelos",
+ "kalango-proc",
  "libc",
  "ring",
  "serde_json",
@@ -1254,6 +1256,13 @@ name = "kalango-movimento"
 version = "0.1.2"
 dependencies = [
  "gtk4",
+]
+
+[[package]]
+name = "kalango-proc"
+version = "0.1.2"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

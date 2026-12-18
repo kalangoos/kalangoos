@@ -306,7 +306,9 @@ fn a_tool_calling_conversation_is_captured_with_the_real_model_and_leaks_no_secr
         .filter(|e| e["name"] == "kalango.prompt.body")
         .map(|e| e["attributes"][0]["value"]["stringValue"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    // (a call that ends before the first one's text arrived carries it again)
+    assert!(!prompts.is_empty() && prompts.iter().all(|p| *p == prompts[0]), "{prompts:?}");
+    assert!(chats.iter().all(|c| c["name"] == "chat lfm3-1.7b"), "the catalogue's name, not the file's");
     assert!(["{language}", "{folders}", "{kalangod_instructions}"].iter().all(|b| prompts[0].contains(b)), "{}", prompts[0]);
     assert!(!prompts[0].contains("[REDACTED") && !prompts[0].contains("uid "), "{}", prompts[0]);
     // what showed while it ran: the turn began, with no word of it, and each start has its end

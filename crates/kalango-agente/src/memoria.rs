@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 pub const CATEGORIAS: [&str; 4] = ["preferencias", "rotinas", "projetos", "pessoas"];
@@ -191,7 +191,7 @@ fn chaveiro(args: &[&str], entrada: Option<&str>) -> Option<String> {
     if std::env::var("KALANGO_MEMORIA_CHAVEIRO").as_deref() == Ok("nao") || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
         return None;
     }
-    let mut c = Command::new("secret-tool").args(args).stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() })
+    let mut c = kalango_proc::command("secret-tool").args(args).stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     if let (Some(e), Some(mut i)) = (entrada, c.stdin.take()) {
         let _ = i.write_all(e.as_bytes());

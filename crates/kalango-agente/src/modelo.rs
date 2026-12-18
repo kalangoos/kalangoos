@@ -9,7 +9,7 @@
 use kalango_i18n::{tr, trf};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_MODEL: &str = "LFM3-1.7B-Q4_K_M.gguf";
@@ -399,6 +399,22 @@ pub fn model_path() -> Option<PathBuf> {
         .and_then(|v| v["modelo_padrao"].as_str().map(PathBuf::from))
         .filter(|p| p.is_file());
     chosen.or_else(|| find_model(DEFAULT_MODEL))
+}
+
+/// What the traces call a model: its id in the system's catalogue, by its file's name, or "modelo local" for a file the
+/// person brought (a file's name is their text).
+pub fn catalogue_name(stem: &str) -> &'static str {
+    static IDS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| {
+        kalango_modelos::catalog::parse_catalog(include_str!("../../../sessao/dist/share/kalango/loja/modelos.json"))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|m| Some((m.main_file()?.nome.strip_suffix(".gguf")?.to_string(), m.id)))
+            .collect()
+    })
+    .iter()
+    .find(|(file, _)| file == stem)
+    .map_or("modelo local", |(_, id)| id)
 }
 
 /// The llama-server binary: KALANGO_LLAMA_SERVER, the system one, PATH, or the development build.
@@ -1030,22 +1046,6 @@ fn registrar_uso(modelo: &str, v: &Value) {
     }
 }
 
-/// The child gets its standard input, outputs and nothing else of this process. What the engine opens is closed in a
-/// child already (`O_CLOEXEC`), but what the engine itself was started with is not: a lock or a file of whoever ran it
-/// stayed held by the model server, which lives on after the engine ends.
-pub fn keep_only_stdio(cmd: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    // SAFETY: between fork and exec, a single system call with constant arguments (async-signal-safe, no allocation).
-    // The descriptors are marked to close at the exec, not closed: the standard library still reports an exec that
-    // fails through one of them. (A kernel without it, before 5.11, starts the child as before.)
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC);
-            Ok(())
-        });
-    }
-}
-
 /// Starts llama-server in the background, detached from this process (it serves later requests too), on the
 /// Unix socket only. The whole context; --fit puts on the GPU as many layers and as much of the cache as the free
 /// memory allows and leaves the rest on the CPU.
@@ -1059,7 +1059,7 @@ fn start_server(bin: &Path, model: &Path, projector: Option<&Path>, sock: &Path,
     let _ = std::fs::create_dir_all(data_dir());
     let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
     let launcher = server_launcher(bin);
-    let mut cmd = Command::new(&launcher[0]);
+    let mut cmd = kalango_proc::command(&launcher[0]);
     cmd.args(&launcher[1..]);
     cmd.args(["--model"]).arg(model)
         .arg("--host").arg(sock)
@@ -1072,7 +1072,6 @@ fn start_server(bin: &Path, model: &Path, projector: Option<&Path>, sock: &Path,
         // a decision prompt is evaluated in one batch (images and audio included)
         cmd.args(["--batch-size", &ctx.to_string(), "--ubatch-size", &ctx.to_string()]);
     }
-    keep_only_stdio(&mut cmd);
     // its own session, so closing the terminal or the shell does not take the model down
     use std::os::unix::process::CommandExt;
     unsafe {
@@ -1214,7 +1213,7 @@ mod idle_tests {
         let dir = std::env::temp_dir().join(format!("kalango-ocioso-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("modelo-audio.sock");
-        let mut outro = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut outro = kalango_proc::command("sleep").arg("30").spawn().unwrap();
         std::fs::write(sock.with_extension("pid"), outro.id().to_string()).unwrap();
         super::sweep([sock.clone()].into_iter());
         assert!(outro.try_wait().unwrap().is_none(), "another process was ended");
@@ -1232,7 +1231,7 @@ mod idle_tests {
         let dir = tempfile::tempdir().unwrap();
         let start = |name: &str, age: u64| {
             let sock = dir.path().join(name);
-            let c = std::process::Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
+            let c = kalango_proc::command("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
             std::fs::write(sock.with_extension("pid"), c.id().to_string()).unwrap();
             // (the stand-in counts once its command line is there)
             let t0 = std::time::Instant::now();
@@ -1285,8 +1284,8 @@ mod start_tests {
     fn a_pid_file_is_trusted_only_for_its_server() {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("modelo-omni.sock");
-        let mut server = std::process::Command::new("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
-        let mut other = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut server = kalango_proc::command("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
+        let mut other = kalango_proc::command("sleep").arg("30").spawn().unwrap();
         std::fs::write(sock.with_extension("pid"), server.id().to_string()).unwrap();
         assert_eq!(super::server_pid(&sock), Some(server.id() as i32));
         assert!(!super::alive(other.id() as i32, &sock));
@@ -1391,11 +1390,21 @@ mod server_tests {
 }
 
 #[cfg(test)]
+mod catalogue_tests {
+    #[test]
+    fn a_model_is_called_by_its_catalogue_id_and_the_persons_file_by_no_name() {
+        for (file, id) in [(super::DEFAULT_MODEL, "lfm3-1.7b"), (super::VISION_MODEL, "lfm3-vl-2b"), (super::AUDIO_MODEL, "lfm3-audio-2b")] {
+            assert_eq!(super::catalogue_name(file.strip_suffix(".gguf").unwrap()), id);
+        }
+        for theirs in ["ajuste-da-empresa-da-ana", "lfm3-1.7b", "LFM3", ""] {
+            assert_eq!(super::catalogue_name(theirs), "modelo local");
+        }
+    }
+}
+
+#[cfg(test)]
 mod descriptor_tests {
-    use std::os::fd::AsRawFd;
     use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::process::CommandExt;
-    use std::process::Command;
 
     /// Runs alone, in the process `nothing_the_engine_was_started_with_reaches_its_long_lived_children` starts with a
     /// descriptor of its own left open: what each child of the engine has open is written in the test's folder.
@@ -1419,18 +1428,11 @@ mod descriptor_tests {
         let kalangod = dir.path().join("kalangod");
         std::fs::write(&kalangod, format!("#!/bin/sh\nls -l /proc/self/fd > {}/connector.txt\n", dir.path().display())).unwrap();
         std::fs::set_permissions(&kalangod, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let held = std::fs::File::create(dir.path().join("SOMEONES-LOCK")).unwrap();
-        let fd = held.as_raw_fd();
-        let mut engine = Command::new(std::env::current_exe().unwrap());
+        let held = std::sync::Arc::new(std::fs::File::create(dir.path().join("SOMEONES-LOCK")).unwrap().into());
+        let mut engine = kalango_proc::command(std::env::current_exe().unwrap());
         engine.args(["--ignored", "--exact", "modelo::descriptor_tests::children_say_what_they_have_open"])
             .env("XDG_DATA_HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("HOME", dir.path()).env("KALANGOD_BIN", &kalangod);
-        // SAFETY: fcntl on a descriptor this test keeps open, between fork and exec: the engine alone gets it.
-        unsafe {
-            engine.pre_exec(move || {
-                libc::fcntl(fd, libc::F_SETFD, 0);
-                Ok(())
-            });
-        }
+        kalango_proc::pass(&mut engine, held);
         let out = engine.output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
         for child in ["server.txt", "connector.txt"] {
@@ -1486,7 +1488,7 @@ mod scope_tests {
         let src = include_str!("modelo.rs");
         let start = &src[src.find("fn start_server(").unwrap()..];
         let start = &start[..start.find("\n}\n").unwrap()];
-        assert!(start.contains("let launcher = server_launcher(bin);") && start.contains("Command::new(&launcher[0])"), "{start}");
-        assert!(!start.contains("Command::new(bin)"), "{start}");
+        assert!(start.contains("let launcher = server_launcher(bin);") && start.contains("kalango_proc::command(&launcher[0])"), "{start}");
+        assert!(!start.contains("command(bin)"), "{start}");
     }
 }
