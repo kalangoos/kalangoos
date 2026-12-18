@@ -1,10 +1,10 @@
 [
-  {"id": "ai.lmstudio.LMStudio", "categoria": "desenvolvimento", "tipo": "Modelos locais", "local": ["lm-studio", "LM-Studio", "lmstudio"]},
+  {"id": "ai.lmstudio.LMStudio", "categoria": "desenvolvimento", "tipo": "Local models", "local": ["lm-studio", "LM-Studio", "lmstudio"]},
   {"id": "com.discordapp.Discord", "categoria": "produtividade", "local": ["discord_discord", "discord"]},
   {"id": "org.videolan.VLC", "categoria": "criacao", "local": ["vlc", "vlc_vlc"]},
   {"id": "com.termius.Termius", "categoria": "desenvolvimento", "local": ["termius-app_termius-app", "termius-app"]},
   {"id": "md.obsidian.Obsidian", "categoria": "produtividade", "local": ["obsidian_obsidian", "obsidian"]},
-  {"id": "os.kalango.Mind", "categoria": "produtividade", "local": ["os.kalango.Mind"]},
+  {"id": "os.kalango.Mind", "categoria": "produtividade", "local": ["os.kalango.Mind"], "nome": "Kalango Mind", "sistema": true},
   {"id": "org.libreoffice.LibreOffice", "categoria": "produtividade", "local": ["libreoffice-startcenter"]},
   {"id": "org.mozilla.thunderbird", "categoria": "produtividade", "local": ["thunderbird", "thunderbird_thunderbird"]},
   {"id": "com.visualstudio.code", "categoria": "desenvolvimento", "local": ["code", "code_code"]},

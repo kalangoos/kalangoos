@@ -1167,7 +1167,7 @@ impl Comando {
             }
             Item::File(p) | Item::OpenFolder(p) => open_uri(&p.display().to_string()),
             Item::Email(p) => {
-                let _ = Command::new("xdg-email").arg("--attach").arg(&p).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+                let _ = crate::apps::program_command("email", "xdg-email").arg("--attach").arg(&p).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
             }
             Item::Setting(panel) => {
                 crate::configuracoes::abrir_painel(panel);

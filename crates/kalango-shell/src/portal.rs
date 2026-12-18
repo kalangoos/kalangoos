@@ -534,26 +534,43 @@ fn covers(patterns: &[String], ns: &str) -> bool {
     patterns.is_empty() || patterns.iter().any(|p| p.is_empty() || p == ns || p.strip_suffix('*').is_some_and(|pre| ns.starts_with(pre)))
 }
 
-fn settings(method: &str, params: &glib::Variant, inv: gio::DBusMethodInvocation) {
+/// What a namespace holds now (or in the copy made before GTK started).
+type Namespaces<'a> = &'a dyn Fn(&str) -> Option<Vec<(&'static str, glib::Variant)>>;
+
+/// The answer to ReadAll (`(a{sa{sv}})`): the namespaces the patterns cover, as `read` gives them.
+fn read_all(patterns: &[String], read: Namespaces) -> glib::Variant {
+    let mut all: HashMap<String, HashMap<String, glib::Variant>> = HashMap::new();
+    for ns in [APPEARANCE, INTERFACE] {
+        if covers(patterns, ns) {
+            all.insert(ns.into(), read(ns).unwrap_or_default().into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+        }
+    }
+    (all,).to_variant()
+}
+
+/// The answer to Read (`(v)`), or none when there is no such setting.
+fn read_one(ns: &str, key: &str, read: Namespaces) -> Option<glib::Variant> {
+    read(ns).unwrap_or_default().into_iter().find(|(k, _)| *k == key).map(|(_, v)| (v,).to_variant())
+}
+
+fn settings_from(method: &str, params: &glib::Variant, inv: gio::DBusMethodInvocation, read: Namespaces) {
     match method {
         "ReadAll" => {
             let patterns: Vec<String> = params.child_value(0).get().unwrap_or_default();
-            let mut all: HashMap<String, HashMap<String, glib::Variant>> = HashMap::new();
-            for ns in [APPEARANCE, INTERFACE] {
-                if covers(&patterns, ns) {
-                    all.insert(ns.into(), namespace(ns).unwrap_or_default().into_iter().map(|(k, v)| (k.to_string(), v)).collect());
-                }
-            }
-            inv.return_value(Some(&(all,).to_variant()));
+            inv.return_value(Some(&read_all(&patterns, read)));
         }
         _ => {
             let (ns, key): (String, String) = params.get().unwrap_or_default();
-            match namespace(&ns).unwrap_or_default().into_iter().find(|(k, _)| *k == key) {
-                Some((_, v)) => inv.return_value(Some(&(v,).to_variant())),
+            match read_one(&ns, &key, read) {
+                Some(v) => inv.return_value(Some(&v)),
                 None => inv.return_dbus_error("org.freedesktop.portal.Error.NotFound", "no such setting"),
             }
         }
     }
+}
+
+fn settings(method: &str, params: &glib::Variant, inv: gio::DBusMethodInvocation) {
+    settings_from(method, params, inv, &namespace)
 }
 
 thread_local! {
@@ -591,20 +608,231 @@ fn appearance_changed() {
     }
 }
 
-/// Owns the backend's name and serves the FileChooser and Access.
-pub fn start() {
-    let Ok(c) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return };
+const INTERFACES: [&str; 6] = [
+    "org.freedesktop.impl.portal.FileChooser",
+    "org.freedesktop.impl.portal.Access",
+    "org.freedesktop.impl.portal.ScreenCast",
+    "org.freedesktop.impl.portal.Settings",
+    "org.freedesktop.impl.portal.Print",
+    "org.freedesktop.impl.portal.AppChooser",
+];
+
+/// The interfaces' properties (the same before and after GTK starts: xdg-desktop-portal reads them when it starts).
+fn property(iface: &str, prop: &str) -> glib::Variant {
+    match (iface, prop) {
+        // a monitor or a window (no region: niri records outputs and windows); the cursor hidden or in the picture
+        (_, "AvailableSourceTypes") => 3u32.to_variant(),
+        (_, "AvailableCursorModes") => 3u32.to_variant(),
+        ("org.freedesktop.impl.portal.ScreenCast", "version") => 5u32.to_variant(),
+        _ => 1u32.to_variant(),
+    }
+}
+
+/// The settings as the theme is at start, for the backend that answers before GTK starts.
+fn snapshot() -> Vec<(&'static str, Vec<(&'static str, glib::Variant)>)> {
+    vec![(APPEARANCE, appearance()), (INTERFACE, interface())]
+}
+
+/// Owns the backend's name before GTK starts, on a connection and a thread of its own, until [`start`] takes it over.
+///
+/// Why: the shell's own GTK asks the portal for its settings while it starts, and waits for the answer; the portal,
+/// started by that question, asks for this backend first (the D-Bus activation file points to kalango-shell.service)
+/// and waits for its name. With the name only owned after GTK started, each waited for the other until both gave up,
+/// 25 s at every login, and the apps of that moment went without KalangoOS's settings. So the name comes first, here:
+/// every interface with the same properties, the settings as the theme is now (the theme is read before this), and a
+/// call of another kind (a file chooser asked for in that second) is kept and passed on to the shell once it owns
+/// the name.
+pub fn start_early() {
+    let settings = snapshot();
+    // (known before the thread starts: a shell's backend that gives up at once still reaches it, and what it asks waits
+    // in the context until the early backend runs its loop)
+    let ctx = glib::MainContext::new();
+    if let Ok(mut e) = EARLY.lock() {
+        *e = Some(ctx.clone());
+    }
+    let _ = std::thread::Builder::new().name("portal-early".into()).spawn(move || {
+        let Ok(address) = gio::dbus_address_get_for_bus_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return };
+        let _ = ctx.with_thread_default(|| early(&ctx, settings, &address));
+    });
+}
+
+/// The early backend's thread, while it waits for [`start`] (which tells it when the shell's own backend failed).
+static EARLY: std::sync::Mutex<Option<glib::MainContext>> = std::sync::Mutex::new(None);
+
+thread_local! {
+    /// In the early backend's thread: what it does when the shell's own backend cannot start.
+    static EARLY_GIVE_UP: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+/// Tells the early backend running on `ctx` that the shell's own backend did not start: the calls it kept get an error
+/// now, and the ones after it too, instead of waiting for a hand-over that will not come (the settings stay answered).
+fn early_give_up_on(ctx: &glib::MainContext) {
+    ctx.invoke(|| EARLY_GIVE_UP.with(|g| g.borrow().as_ref().map_or((), |f| f())));
+}
+
+/// [`early_give_up_on`] the early backend of this process, when there is one.
+fn early_give_up() {
+    if let Some(ctx) = EARLY.lock().ok().and_then(|mut e| e.take()) {
+        early_give_up_on(&ctx);
+    }
+}
+
+/// A call kept until the shell owns the name: interface, method, parameters, the call.
+type Kept = (String, String, glib::Variant, gio::DBusMethodInvocation);
+
+/// The backend before GTK, on the bus at `address`, until the name is taken over (returns then, once every kept call
+/// had its answer).
+fn early(ctx: &glib::MainContext, settings: Vec<(&'static str, Vec<(&'static str, glib::Variant)>)>, address: &str) {
+    use std::rc::Rc;
+    let flags = gio::DBusConnectionFlags::AUTHENTICATION_CLIENT | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION;
+    let Ok(c) = gio::DBusConnection::for_address_sync(address, flags, None::<&gio::DBusAuthObserver>, gio::Cancellable::NONE) else { return };
+    // xdg-desktop-portal reads the desktop's name from the activation environment when it starts: before GTK starts it
     activation_environment(&c);
     let info = gio::DBusNodeInfo::for_xml(XML).expect("portal XML");
-    for nome in [
-        "org.freedesktop.impl.portal.FileChooser",
-        "org.freedesktop.impl.portal.Access",
-        "org.freedesktop.impl.portal.ScreenCast",
-        "org.freedesktop.impl.portal.Settings",
-        "org.freedesktop.impl.portal.Print",
-        "org.freedesktop.impl.portal.AppChooser",
-    ] {
-        let iface = info.lookup_interface(nome).expect("portal interface");
+    let main_loop = glib::MainLoop::new(Some(ctx), false);
+    let kept: Rc<RefCell<Vec<Kept>>> = Rc::default();
+    let handed_over: Rc<std::cell::Cell<bool>> = Rc::default();
+    let gave_up: Rc<std::cell::Cell<bool>> = Rc::default();
+    let refuse = |method: &str, inv: gio::DBusMethodInvocation| {
+        inv.return_dbus_error("org.freedesktop.DBus.Error.Failed", &format!("{method}: the KalangoOS portal backend did not start"))
+    };
+    {
+        let (kept, gave_up) = (kept.clone(), gave_up.clone());
+        EARLY_GIVE_UP.with(|g| {
+            *g.borrow_mut() = Some(Box::new(move || {
+                gave_up.set(true);
+                for (_, method, _, inv) in kept.take() {
+                    refuse(&method, inv);
+                }
+            }))
+        });
+    }
+    let pending: Rc<std::cell::Cell<usize>> = Rc::default();
+    // the hand-over's grace is over: nothing reaches this connection any more, and the loop may end
+    let grace_over: Rc<std::cell::Cell<bool>> = Rc::default();
+    let settings = Rc::new(settings);
+    // a kept call goes to the name, which is the shell's now; the loop ends when every answer came back
+    let pass_on = {
+        let (c, main_loop, pending, grace_over) = (c.clone(), main_loop.clone(), pending.clone(), grace_over.clone());
+        Rc::new(move |(iface, method, params, inv): Kept| {
+            pending.set(pending.get() + 1);
+            let (main_loop, pending, grace_over) = (main_loop.clone(), pending.clone(), grace_over.clone());
+            // with the call's file descriptors (a Print's document), which the parameters only point at
+            let fds = inv.message().unix_fd_list();
+            let (flags, wait, none) = (gio::DBusCallFlags::NONE, i32::MAX, gio::Cancellable::NONE);
+            c.call_with_unix_fd_list(Some(NAME), PATH, &iface, &method, Some(&params), None, flags, wait, fds.as_ref(), none, move |r| {
+                match r {
+                    Ok((v, fds)) => inv.return_value_with_unix_fd_list(Some(&v), fds.as_ref()),
+                    Err(e) => inv.return_gerror(e),
+                }
+                pending.set(pending.get() - 1);
+                if pending.get() == 0 && grace_over.get() {
+                    main_loop.quit();
+                }
+            });
+        })
+    };
+    let mut ids = Vec::new();
+    for name in INTERFACES {
+        let iface = info.lookup_interface(name).expect("portal interface");
+        let (settings, kept, handed_over, pass_on, gave_up) = (settings.clone(), kept.clone(), handed_over.clone(), pass_on.clone(), gave_up.clone());
+        let r = c
+            .register_object(PATH, &iface)
+            .method_call(move |_, _, _, iface, method, params, inv| match method {
+                "ReadAll" | "Read" => {
+                    let read = |ns: &str| settings.iter().find(|(n, _)| *n == ns).map(|(_, v)| v.clone());
+                    settings_from(method, &params, inv, &read)
+                }
+                _ if gave_up.get() => refuse(method, inv),
+                _ => {
+                    let call = (iface.unwrap_or_default().to_string(), method.to_string(), params, inv);
+                    if handed_over.get() {
+                        pass_on(call)
+                    } else {
+                        kept.borrow_mut().push(call)
+                    }
+                }
+            })
+            .property(|_, _, _, iface, prop| property(iface, prop))
+            .build();
+        match r {
+            Ok(id) => ids.push(id),
+            Err(e) => {
+                eprintln!("kalango-shell: portal: {e}");
+                return;
+            }
+        }
+    }
+    let ids = Rc::new(RefCell::new(ids));
+    // lost: the shell took the name over (the bus's NameLost, asked for directly: gio's name-owning helper calls back
+    // with no connection when the bus goes away, which its Rust binding cannot take; the images that released the name
+    // left GLib's "Unexpected reply ... when releasing name" in the journal at each login, which testar-iso.py looks
+    // for). The kept calls go to the shell; the objects
+    // stay up for HAND_OVER_GRACE, passing on what still comes here (xdg-desktop-portal sends to this connection's own
+    // name until it has seen the owner change), and only then go
+    let lost = {
+        let (c, ctx, main_loop, pending) = (c.clone(), ctx.clone(), main_loop.clone(), pending.clone());
+        move |_: &gio::DBusConnection, _: &str, _: &str, _: &str, _: &str, _: &glib::Variant| {
+            if handed_over.replace(true) {
+                return;
+            }
+            for call in kept.take() {
+                pass_on(call);
+            }
+            let (c, ids, main_loop, pending, grace_over) = (c.clone(), ids.clone(), main_loop.clone(), pending.clone(), grace_over.clone());
+            ctx.spawn_local(async move {
+                glib::timeout_future(HAND_OVER_GRACE).await;
+                for id in ids.take() {
+                    let _ = c.unregister_object(id);
+                }
+                grace_over.set(true);
+                if pending.get() == 0 {
+                    main_loop.quit();
+                }
+            });
+        }
+    };
+    let _lost =
+        c.signal_subscribe(Some(BUS), Some(BUS), Some("NameLost"), Some("/org/freedesktop/DBus"), Some(NAME), gio::DBusSignalFlags::NONE, lost);
+    // DBUS_NAME_FLAG_ALLOW_REPLACEMENT | DBUS_NAME_FLAG_DO_NOT_QUEUE; 1: this connection owns it now
+    let owned = c
+        .call_sync(
+            Some(BUS),
+            "/org/freedesktop/DBus",
+            BUS,
+            "RequestName",
+            Some(&(NAME, 0x1u32 | 0x4u32).to_variant()),
+            Some(glib::VariantTy::new("(u)").expect("(u)")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .ok()
+        .and_then(|v| v.child_value(0).get::<u32>());
+    if owned == Some(1) {
+        main_loop.run();
+    }
+    // closing lets go of whatever the connection still holds (the name, once the shell has not taken it)
+    let _ = c.close_sync(gio::Cancellable::NONE);
+}
+
+/// The bus itself, as a name and as an interface.
+const BUS: &str = "org.freedesktop.DBus";
+
+/// How long the early backend keeps passing on, after the hand-over, the calls that still reach it.
+const HAND_OVER_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Owns the backend's name and serves the FileChooser and Access. When it cannot, the early backend is told
+/// ([`early_give_up`]): the calls it keeps for the shell get an error instead of waiting for ever.
+pub fn start() {
+    let Ok(c) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        early_give_up();
+        return;
+    };
+    activation_environment(&c);
+    let info = gio::DBusNodeInfo::for_xml(XML).expect("portal XML");
+    for name in INTERFACES {
+        let iface = info.lookup_interface(name).expect("portal interface");
         let c2 = c.clone();
         let r = c
             .register_object(PATH, &iface)
@@ -619,16 +847,11 @@ pub fn start() {
                 "UpdateChoices" => update_choices(&params, inv),
                 _ => inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
             })
-            .property(|_, _, _, iface, prop| match (iface, prop) {
-                // a monitor or a window (no region: niri records outputs and windows); the cursor hidden or in the picture
-                (_, "AvailableSourceTypes") => 3u32.to_variant(),
-                (_, "AvailableCursorModes") => 3u32.to_variant(),
-                ("org.freedesktop.impl.portal.ScreenCast", "version") => 5u32.to_variant(),
-                _ => 1u32.to_variant(),
-            })
+            .property(|_, _, _, iface, prop| property(iface, prop))
             .build();
         if let Err(e) = r {
             eprintln!("kalango-shell: portal: {e}");
+            early_give_up();
             return;
         }
     }
@@ -639,7 +862,12 @@ pub fn start() {
                 eprintln!("debug portal: seletor de arquivos ativo");
             }
         },
-        |_, _| eprintln!("kalango-shell: portal: outro programa tem {NAME}"));
+        |_, _| {
+            eprintln!("kalango-shell: portal: outro programa tem {NAME}");
+            // (the calls the early backend kept would wait for a hand-over that will not come)
+            early_give_up();
+        },
+    );
     CONEXAO.with(|x| *x.borrow_mut() = Some(c));
     appearance_changed();
     crate::tema::ao_mudar(appearance_changed);
@@ -677,6 +905,321 @@ mod tests {
         assert_eq!(seletor::window_title(&pedido(true)), "Save the JSON export — Kalango Mind");
         assert_eq!(seletor::window_title(&pedido(false)), "Save the JSON export");
         assert_eq!(seletor::MIND_PICKER_APP_ID, "os.kalango.Seletor.Mind");
+    }
+
+    /// A dbus-daemon of the test's own, ended when the test ends, a failed assertion included.
+    struct Bus(std::process::Child);
+
+    impl Drop for Bus {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// A bus of the test's own (a dbus-daemon of its own, never the person's): the process and its address.
+    fn private_bus() -> Option<(Bus, String)> {
+        use std::io::BufRead;
+        let mut daemon = ["/usr/bin/dbus-daemon", "dbus-daemon"].into_iter().find_map(|d| {
+            std::process::Command::new(d)
+                .args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .ok()
+        })?;
+        let mut address = String::new();
+        let out = daemon.stdout.take();
+        let daemon = Bus(daemon);
+        std::io::BufReader::new(out?).read_line(&mut address).ok()?;
+        Some((daemon, address.trim().to_owned()))
+    }
+
+    /// Without a dbus-daemon the bus tests prove nothing: on the CI (`CI` set) that fails, elsewhere it is said.
+    fn no_bus(what: &str) {
+        assert!(std::env::var_os("CI").is_none(), "no dbus-daemon on the CI: {what} is not checked");
+        eprintln!("(no dbus-daemon here: {what} is not checked)");
+    }
+
+    fn connect(address: &str) -> gio::DBusConnection {
+        let flags = gio::DBusConnectionFlags::AUTHENTICATION_CLIENT | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION;
+        gio::DBusConnection::for_address_sync(address, flags, None::<&gio::DBusAuthObserver>, gio::Cancellable::NONE).unwrap()
+    }
+
+    fn name_owner(c: &gio::DBusConnection) -> Option<String> {
+        c.call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "GetNameOwner",
+            Some(&(NAME,).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            2000,
+            gio::Cancellable::NONE,
+        )
+        .ok()
+        .and_then(|v| v.child_value(0).get::<String>())
+    }
+
+    /// A file chooser asked of the backend, in a thread of its own (the answer, or the error, comes back by joining).
+    fn ask_open_file(asker: &gio::DBusConnection) -> std::thread::JoinHandle<Result<glib::Variant, glib::Error>> {
+        ask_open_file_of(asker, NAME)
+    }
+
+    /// A Print asked of the backend with its document's descriptor (a file of the test's own), in a thread of its own.
+    fn ask_print(asker: &gio::DBusConnection) -> std::thread::JoinHandle<Result<glib::Variant, glib::Error>> {
+        let print =
+            glib::Variant::parse(None, "(objectpath '/org/freedesktop/portal/desktop/request/1_9/p', 'app', '', 'Imprimir', handle 0, @a{sv} {})")
+                .unwrap();
+        let asker = asker.clone();
+        std::thread::spawn(move || {
+            let document = tempfile::tempfile().unwrap();
+            let fds = gio::UnixFDList::new();
+            fds.append(document).unwrap();
+            asker
+                .call_with_unix_fd_list_sync(
+                    Some(NAME),
+                    PATH,
+                    "org.freedesktop.impl.portal.Print",
+                    "Print",
+                    Some(&print),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    20_000,
+                    Some(&fds),
+                    gio::Cancellable::NONE,
+                )
+                .map(|(v, _)| v)
+        })
+    }
+
+    /// The same, sent to `to`: the backend's name, or a connection's own name.
+    fn ask_open_file_of(asker: &gio::DBusConnection, to: &str) -> std::thread::JoinHandle<Result<glib::Variant, glib::Error>> {
+        let open = glib::Variant::parse(None, "(objectpath '/org/freedesktop/portal/desktop/request/1_9/t', 'app', '', 'Abrir', @a{sv} {})").unwrap();
+        let (asker, to) = (asker.clone(), to.to_owned());
+        std::thread::spawn(move || {
+            asker.call_sync(
+                Some(&to),
+                PATH,
+                "org.freedesktop.impl.portal.FileChooser",
+                "OpenFile",
+                Some(&open),
+                None,
+                gio::DBusCallFlags::NONE,
+                20_000,
+                gio::Cancellable::NONE,
+            )
+        })
+    }
+
+    /// When the shell's own backend cannot start, the early one answers what it kept, and what comes after, with an
+    /// error at once (nobody waits for a hand-over that will not come), and goes on answering the settings.
+    #[test]
+    fn the_backend_before_gtk_refuses_its_kept_calls_when_the_shells_own_cannot_start() {
+        let Some((_daemon, address)) = private_bus() else {
+            return no_bus("the early backend's give-up");
+        };
+        let settings = snapshot();
+        let early_bus = address.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ctx = glib::MainContext::new();
+            let _ = tx.send(ctx.clone());
+            let _ = ctx.with_thread_default(|| early(&ctx, settings, &early_bus));
+        });
+        let ctx = rx.recv().unwrap();
+        let asker = connect(&address);
+        let started = std::time::Instant::now();
+        while name_owner(&asker).is_none() && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(name_owner(&asker).is_some(), "the early backend owns the name");
+        let kept = ask_open_file(&asker);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!kept.is_finished(), "the early backend answered a file chooser itself");
+        early_give_up_on(&ctx);
+        let err = kept.join().unwrap().expect_err("the kept call gets an error");
+        assert!(err.to_string().contains("did not start"), "{err}");
+        let after = ask_open_file(&asker).join().unwrap().expect_err("a call after it too");
+        assert!(after.to_string().contains("did not start"), "{after}");
+        let scheme = asker
+            .call_sync(
+                Some(NAME),
+                PATH,
+                "org.freedesktop.impl.portal.Settings",
+                "Read",
+                Some(&(APPEARANCE, "color-scheme").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                2000,
+                gio::Cancellable::NONE,
+            )
+            .expect("the settings, still answered");
+        assert_eq!(Some(scheme), read_one(APPEARANCE, "color-scheme", &namespace));
+    }
+
+    #[test]
+    fn the_backend_before_gtk_answers_the_settings_as_the_shell_does() {
+        type All = HashMap<String, HashMap<String, glib::Variant>>;
+        // (the theme as this thread has it, the default: the person's own is never read by a test)
+        let snap = snapshot();
+        let early = |ns: &str| snap.iter().find(|(n, _)| *n == ns).map(|(_, v)| v.clone());
+        let all = |v: glib::Variant| v.child_value(0).get::<All>().expect("a{sa{sv}}");
+        // the same namespaces and values as the shell's own answer, in the same shape
+        assert_eq!(read_all(&[], &early).type_().as_str(), "(a{sa{sv}})");
+        assert_eq!(all(read_all(&[], &early)), all(read_all(&[], &namespace)));
+        assert_eq!(all(read_all(&[], &early)).len(), 2);
+        let only = all(read_all(&["org.freedesktop.*".into()], &early));
+        assert!(only.contains_key(APPEARANCE) && !only.contains_key(INTERFACE));
+        let scheme = read_one(APPEARANCE, "color-scheme", &early).expect("color-scheme");
+        assert_eq!(scheme.type_().as_str(), "(v)");
+        assert_eq!(Some(scheme), read_one(APPEARANCE, "color-scheme", &namespace));
+        assert!(read_one(APPEARANCE, "no-such-key", &early).is_none());
+        assert!(read_one("org.example.none", "color-scheme", &early).is_none());
+        // the properties xdg-desktop-portal reads when it starts
+        assert_eq!(property("org.freedesktop.impl.portal.ScreenCast", "version").get::<u32>(), Some(5));
+        assert_eq!(property("org.freedesktop.impl.portal.ScreenCast", "AvailableSourceTypes").get::<u32>(), Some(3));
+        assert_eq!(property("org.freedesktop.impl.portal.FileChooser", "version").get::<u32>(), Some(1));
+        // every interface of the XML is served by both backends
+        let info = gio::DBusNodeInfo::for_xml(XML).expect("portal XML");
+        for i in INTERFACES {
+            assert!(info.lookup_interface(i).is_some(), "{i}");
+        }
+    }
+
+    /// On a bus of the test's own (a dbus-daemon of its own, never the person's): the backend before GTK owns the name,
+    /// answers the settings and the properties at once, keeps a file chooser asked for before the shell is up, and
+    /// when the shell takes the name over (as `start` does: REPLACE) the kept call goes to the shell, its answer comes
+    /// back to whoever asked; a call still sent to the early backend's own name right after (as xdg-desktop-portal
+    /// does until it sees the owner change) goes to the shell too; and the early backend ends after its grace.
+    #[test]
+    fn the_backend_before_gtk_hands_its_name_and_its_kept_calls_to_the_shell() {
+        let Some((_daemon, address)) = private_bus() else {
+            return no_bus("the hand-over");
+        };
+        // (taken here, as start_early takes it on the main thread)
+        let settings = snapshot();
+        let early_bus = address.clone();
+        let backend = std::thread::spawn(move || {
+            let ctx = glib::MainContext::new();
+            ctx.with_thread_default(|| early(&ctx, settings, &early_bus)).unwrap();
+        });
+        let connect = || connect(&address);
+        let asker = connect();
+        let owner = name_owner;
+        let started = std::time::Instant::now();
+        while owner(&asker).is_none() && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let first = owner(&asker).expect("the early backend owns the name");
+        // the settings and a property, answered before the shell is up
+        let scheme = asker
+            .call_sync(
+                Some(NAME),
+                PATH,
+                "org.freedesktop.impl.portal.Settings",
+                "Read",
+                Some(&(APPEARANCE, "color-scheme").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                2000,
+                gio::Cancellable::NONE,
+            )
+            .expect("Settings.Read");
+        assert_eq!(Some(scheme), read_one(APPEARANCE, "color-scheme", &namespace));
+        let version = asker
+            .call_sync(
+                Some(NAME),
+                PATH,
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                Some(&("org.freedesktop.impl.portal.ScreenCast", "version").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                2000,
+                gio::Cancellable::NONE,
+            )
+            .expect("the ScreenCast version");
+        assert_eq!(version.child_value(0).as_variant().and_then(|v| v.get::<u32>()), Some(5));
+        // a file chooser and a Print (with its document's descriptor) before the shell is up: kept, so their answers
+        // only come once the shell has the name
+        let kept = ask_open_file(&asker);
+        let printed = ask_print(&asker);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!kept.is_finished(), "the early backend answered a file chooser itself");
+        assert!(!printed.is_finished(), "the early backend answered a Print itself");
+        // the shell takes the name over, as `start` does, and answers the chooser
+        let ctx = glib::MainContext::new();
+        let answered = ctx
+            .with_thread_default(|| {
+                let shell = connect();
+                let info = gio::DBusNodeInfo::for_xml(XML).unwrap();
+                let iface = info.lookup_interface("org.freedesktop.impl.portal.FileChooser").unwrap();
+                let calls: std::rc::Rc<std::cell::Cell<u32>> = Default::default();
+                let seen = calls.clone();
+                let _id = shell
+                    .register_object(PATH, &iface)
+                    .method_call(move |_, _, _, _, method, params, inv| {
+                        assert_eq!(method, "OpenFile");
+                        assert_eq!(params.child_value(3).get::<String>().as_deref(), Some("Abrir"));
+                        seen.set(seen.get() + 1);
+                        inv.return_value(Some(&glib::Variant::parse(None, "(uint32 0, {'uris': <['file:///escolhido']>})").unwrap()));
+                    })
+                    .build()
+                    .unwrap();
+                // the Print: how many descriptors reach the shell with it
+                let print_iface = info.lookup_interface("org.freedesktop.impl.portal.Print").unwrap();
+                let fds_seen: std::rc::Rc<std::cell::Cell<Option<i32>>> = Default::default();
+                let fds_of = fds_seen.clone();
+                let _print_id = shell
+                    .register_object(PATH, &print_iface)
+                    .method_call(move |_, _, _, _, method, _, inv| {
+                        assert_eq!(method, "Print");
+                        fds_of.set(Some(inv.message().unix_fd_list().map_or(0, |l| l.length())));
+                        inv.return_value(Some(&glib::Variant::parse(None, "(uint32 0, @a{sv} {})").unwrap()));
+                    })
+                    .build()
+                    .unwrap();
+                let _name = gio::bus_own_name_on_connection(
+                    &shell,
+                    NAME,
+                    gio::BusNameOwnerFlags::REPLACE | gio::BusNameOwnerFlags::ALLOW_REPLACEMENT,
+                    |_, _| {},
+                    |_, _| {},
+                );
+                let started = std::time::Instant::now();
+                while !(kept.is_finished() && printed.is_finished()) && started.elapsed() < std::time::Duration::from_secs(15) {
+                    ctx.iteration(false);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                assert_eq!(fds_seen.get(), Some(1), "the kept Print reached the shell without its document");
+                assert_ne!(owner(&asker), Some(first.clone()), "the shell did not take the name");
+                assert_eq!(owner(&asker), shell.unique_name().map(|n| n.to_string()));
+                // a call to the early backend's own name, after the hand-over: passed on, not unknown
+                let late = ask_open_file_of(&asker, &first);
+                let started = std::time::Instant::now();
+                while !late.is_finished() && started.elapsed() < std::time::Duration::from_secs(15) {
+                    ctx.iteration(false);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let late = late.join().unwrap().expect("a call to the early backend's own name after the hand-over");
+                assert!(late.to_string().contains("file:///escolhido"), "{late}");
+                calls.get()
+            })
+            .unwrap();
+        assert_eq!(answered, 2, "the shell did not get the kept call and the late one");
+        let reply = kept.join().unwrap().expect("the kept call's answer");
+        let print_reply = printed.join().unwrap().expect("the kept Print's answer");
+        assert_eq!(print_reply.child_value(0).get::<u32>(), Some(0));
+        assert_eq!(reply.child_value(0).get::<u32>(), Some(0));
+        assert!(reply.to_string().contains("file:///escolhido"), "{reply}");
+        // and the early backend ended after its grace: its thread returns
+        let started = std::time::Instant::now();
+        while !backend.is_finished() && started.elapsed() < HAND_OVER_GRACE + std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(backend.is_finished(), "the early backend still runs after the hand-over");
     }
 
     #[test]

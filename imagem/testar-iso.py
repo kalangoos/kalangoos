@@ -15,6 +15,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import socket
 import sys
 import time
@@ -80,6 +81,47 @@ class Console:
         return body.strip(), int(code.split()[0])
 
 
+# what the portal and GTK say when a Settings request does not wait for the shell's backend, or waits for nothing; and
+# what GTK says when the portal refuses its own requests at the start (the settings, a monitor) to a process it cannot
+# inspect (the approval screen and the Remote turn GTK's portals off: their unit, the app itself)
+PORTAL_WARNINGS = ("Failed to ReadAll|impl.portal.desktop.kalango was not provided|Failed to create settings proxy|Settings portal not found|"
+                   "releasing name org.freedesktop.impl.portal|Failed to read portal settings|Creating a portal monitor failed")
+# lines those images left in the journal (one cut before its accented words: the serial console types them), which
+# the same grep must find: a pattern that no longer matches what GLib or the portal writes would pass every boot
+PORTAL_WARNINGS_SEEN = [
+    "kalango-shell.bin[569]: Settings portal not found: Erro ao chamar StartServiceByName para org.freedesktop.portal.Desktop",
+    "kalango-shell.bin[940]: Unexpected reply 3 when releasing name org.freedesktop.impl.portal.desktop.kalango",
+    "xdg-desktop-portal[576]: Failed to create settings proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.kalango: Timeout was reached",
+    "kalango-aprovacao.bin[935]: Failed to read portal settings: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: Portal operation not allowed: Unable to open /proc/935/root",
+    "kalango-aprovacao.bin[935]: Creating a portal monitor failed: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: Portal operation not allowed: Unable to open /proc/935/root",
+    "kalango-remote[2051]: Failed to read portal settings: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: Portal operation not allowed: Unable to open /proc/2051/root",
+]
+
+
+def portal_waits(c, where):
+    """The first Settings requests, made while the session starts, wait for the shell's backend: the bus starts the
+    backend's unit (sessao/dist/share/dbus-1/services) and the shell owns the name before its own GTK asks the portal
+    (portal::start_early). Without the first, the portal had no KalangoOS settings for the session; without the second,
+    the shell and the portal waited for each other for 25 s at every login. Neither leaves a warning in this boot; nor
+    do the approval screen and the Remote, which the portal cannot inspect: GTK's portals are off in them (the screen's
+    unit, the Remote itself; the Remote's chooser goes through a helper of its own)."""
+    # (the same query sees the session's own lines of this boot — the shell's unit starting —, or it proves nothing: a
+    # journal this account cannot read would pass)
+    # (and the same grep, there, finds each warning those images wrote)
+    samples = " ".join(shlex.quote(s) for s in PORTAL_WARNINGS_SEEN)
+    search = f"grep -E '{PORTAL_WARNINGS}'"
+    out, _ = c.run(f"journalctl -b -q --no-pager 2>&1 | {search} | cut -c1-200; "
+                   "echo \"linhas do shell: $(journalctl -b -q --no-pager 2>&1 | grep -c 'kalango-shell')\"; "
+                   f"echo \"avisos de exemplo achados: $(printf '%s\\n' {samples} | {search} | wc -l)\"")
+    seen = re.search(r"linhas do shell: (\d+)", out)
+    found = re.search(r"avisos de exemplo achados: (\d+)", out)
+    warned = re.sub(r"(linhas do shell|avisos de exemplo achados): \d+", "", out).strip()
+    return check(warned == "" and seen is not None and int(seen.group(1)) > 0
+                 and found is not None and int(found.group(1)) == len(PORTAL_WARNINGS_SEEN),
+                 f"{where}: nenhum pedido ao portal fica sem o backend do KalangoOS nem espera à toa "
+                 "(o Settings espera o shell, e o GTK do shell não espera o portal), e o portal não recusa nada a ninguém", out)
+
+
 def dns_works(c, where):
     """The name server is set and a real name resolves (a system with a cable network but no DNS looks connected and
     cannot reach the archive, the models or anything else by name)."""
@@ -104,13 +146,14 @@ def check(ok, what, details=""):
     print(("ok    " if ok else "FALHOU ") + what)
     if not ok and details:
         print("      " + details.replace("\n", "\n      "))
-    return ok
+    return bool(ok)
 
 
 def session_up(c, user, seconds=240):
     """Espera o niri, o shell (e, ao vivo, o instalador) da conta de pé."""
     wanted = ["niri.bin --session", "kalango-shell.bin"]
     end = time.time() + seconds
+    out = ""
     while time.time() < end:
         out, _ = c.run(f"ps -u {user} -o args=")
         if all(w in out for w in wanted):
@@ -275,6 +318,8 @@ if sys.argv[1] == "--shell":
     for k in (b"LD_PRELOAD", b"LD_AUDIT"):
         env.pop(k, None)
     os.execve(sys.executable, [sys.executable] + sys.argv[:1] + sys.argv[2:], env)
+if sys.argv[1] == "exec":
+    os.execvp(sys.argv[2], sys.argv[2:])
 if sys.argv[1] == "ambiente":
     print(" ".join(k + "=" + os.environ.get(k, "-") for k in ("XDG_CURRENT_DESKTOP", "GDK_DEBUG", "WAYLAND_DISPLAY", "LD_PRELOAD")))
     sys.exit()
@@ -362,6 +407,468 @@ def awake(c, vm_dir):
         print(f"      (sem a tecla pelo monitor do QEMU em {vm_dir}: {e})")
 
 
+def mind_background(c, user):
+    """The Mind's heavy work (here an import of invented notes) runs in a process of its own (the service's own binary),
+    in a scope the service makes for each job (kalango-conhecimento-<pid>-<n>.scope, in app.slice, with the limits of
+    the Mind's plan), and answers as before."""
+    uid = c.run(f"id -u {user}")[0].strip()
+    rt = f"/run/user/{uid}"
+    app = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
+    vault = f"/home/{user}/Cofre-de-teste"
+    notes = (f"for i in range(6000):\n    open('{vault}/nota-%d.md' % i, 'w').write('# Nota %d\\n\\nO farol %d fica perto do porto. "
+             "Veja [[nota-%d]] e [[nota-%d]].\\n' % (i, i, (i + 1) % 6000, (i * 7) % 6000))\n")
+    c.run(f"rm -rf {vault}; mkdir -p {vault}; echo {base64.b64encode(notes.encode()).decode()} | base64 -d > /tmp/cofre.py; python3 /tmp/cofre.py; rm -f /tmp/cofre.py", 120)
+    # (the import in the background; the job's scope sampled every 50 ms while it lives: limits, the process once it is
+    # the job — systemd-run execs into it — and has lowered itself, its memory; the wall time of the whole import)
+    out, _ = c.run(f"t0=$(date +%s%N); (XDG_RUNTIME_DIR={rt} timeout 180 kalango-mind --json vault import {vault} --mode leitura > /tmp/importar.json 2>&1; echo \"fim $?\" >> /tmp/importar.json) & "
+                   f"pico=0; visto=; scope=; for i in $(seq 1200); do [ -z \"$scope\" ] && scope=$(ls -d {app}/kalango-conhecimento-*.scope 2>/dev/null | head -1); "
+                   f"if [ -n \"$scope\" ] && [ -d \"$scope\" ]; then "
+                   f"  m=$(cat $scope/memory.current 2>/dev/null || echo 0); [ \"$m\" -gt \"$pico\" ] && pico=$m; "
+                   f"  if [ -z \"$visto\" ]; then p=$(head -1 $scope/cgroup.procs); "
+                   f"    if [ -n \"$p\" ] && grep -q -- --background-job /proc/$p/cmdline 2>/dev/null && [ \"$(cat /proc/$p/oom_score_adj)\" = 500 ]; then visto=1; "
+                   f"    echo \"unidade $(basename $scope)\"; "
+                   f"    echo \"escopo $(cat $scope/memory.high) $(cat $scope/memory.max) $(cat $scope/cpu.weight) $(cat $scope/io.weight | tr ' ' _)\"; "
+                   f"    echo \"processo $(cat /proc/$p/oom_score_adj) $(ps -o ni= -p $p | tr -d ' ') $(readlink /proc/$p/exe) $(tr '\\0' ' ' < /proc/$p/cmdline)\"; "
+                   f"    echo \"serviço $(XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus systemctl --user show kalango-knowd.service -p MainPID --value)\"; "
+                   f"    XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus systemctl --user show --no-pager $(basename $scope) -p Slice -p ManagedOOMMemoryPressure -p BindsTo; fi; fi; "
+                   f"elif [ -n \"$visto\" ]; then break; fi; grep -q '^fim' /tmp/importar.json 2>/dev/null && break; sleep 0.05; done; wait; "
+                   f"echo \"pico $pico\"; echo \"total $(( ($(date +%s%N) - t0) / 1000000 ))\"; tail -c 400 /tmp/importar.json; "
+                   f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus journalctl --user -b --no-pager -o cat -u kalango-knowd.service | grep -E 'trabalho de fundo|background work' | tail -2", 240)
+    peak = re.search(r"pico (\d+)", out)
+    total = re.search(r"total (\d+)", out)
+    service = re.search(r"serviço (\d+)", out)
+    unit = re.search(r"unidade (kalango-conhecimento-(\d+)-\d+\.scope)", out)
+    good = check("escopo 536870912 805306368 20 default_20" in out and service is not None and unit is not None and unit.group(2) == service.group(1)
+                 and re.search(rf"processo 500 10 /usr/bin/kalango-knowd /proc/{service.group(1) if service else 'x'}/exe --background-job", out) is not None
+                 and "Slice=app.slice" in out and "ManagedOOMMemoryPressure=kill" in out and "BindsTo=kalango-knowd.service" in out
+                 and "fim 0" in out and "kalango-conhecimento-" in out,
+                 "Mind: a importação roda num processo próprio (o binário do serviço) num escopo só dele, kalango-conhecimento-<pid>-<n>.scope "
+                 "(app.slice, preso ao serviço), com o teto de memória, os pesos de CPU e de disco, a prioridade baixa e a linha do oomd do plano "
+                 "do Mind, e responde como antes", out)
+    if peak:
+        print(f"      memória do escopo durante a importação de 6000 notas: pico de {int(peak.group(1)) / 1048576:.0f} MB (teto 512 MB, máximo 768 MB)")
+    if total:
+        print(f"      a importação de 6000 notas, do pedido à resposta: {int(total.group(1)) / 1000:.1f} s")
+    c.run(f"rm -rf {vault} /tmp/importar.json")
+    return good
+
+
+def bus_action(c, user, app_id, action, pid=None):
+    """Activates an app's action (org.gtk.Actions) on the person's session bus: by its name for a unique app, by the
+    connection of `pid` for one that is not (Kalango Audio). Returns (output, exit code)."""
+    uid = c.run(f"id -u {user}")[0].strip()
+    bus = f"XDG_RUNTIME_DIR=/run/user/{uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus busctl --user"
+    dest = app_id if pid is None else f"$({bus} list --no-legend | awk '$2 == {pid} && $1 ~ /^:/ {{print $1; exit}}')"
+    path = "/" + app_id.replace(".", "/")
+    return c.run(f"{bus} call {dest} {path} org.gtk.Actions Activate 'sava{{sv}}' {action} 0 0 2>&1")
+
+
+def mind_log_and_export(c, user, vm_dir, niri):
+    """With the app open: "Ver o registro" (the app's action show-log, as its button) shows the service's lines from the
+    person's journal — the service started by its socket logs only there — in the Editor; and "Salvar a exportação" (the
+    action export-json: "JSON", then "Exportar…") asks the system's save dialog through the portal (FileChooser.SaveFile),
+    the person presses Enter, and the service writes the JSON there."""
+    good = True
+    snap = f"/home/{user}/.local/share/kalango/mind/logs/knowd-journal.log"
+    c.run(f"rm -f {snap}")
+    out, code = bus_action(c, user, "os.kalango.Mind", "show-log")
+    out2, _ = c.run(f"sleep 8; stat -c '%a %U' {snap}; head -1 {snap}; grep -c 'kalango-knowd' {snap}; grep -c -E 'trabalho de fundo|background work' {snap}; "
+                    f"{niri} windows | grep -E 'App ID|Title'", 60)
+    lines = [l.strip() for l in out2.splitlines()]
+    good &= check(code == 0 and lines[:1] == [f"600 {user}"] and len(lines) > 4 and lines[1].startswith("# journalctl --user")
+                  and lines[2].isdigit() and int(lines[2]) > 0 and lines[3].isdigit() and int(lines[3]) > 0
+                  and "os.kalango.Editor" in out2 and "knowd-journal.log" in out2,
+                  "Mind: \"Ver o registro\" com o serviço subido pelo soquete mostra as linhas dele do diário da pessoa (e as do trabalho de fundo) no Editor",
+                  out + "\n" + out2)
+    c.run(f"for i in $({niri} --json windows | python3 -c \"import json,sys; [print(w['id']) for w in json.load(sys.stdin) if w.get('app_id') == 'os.kalango.Editor']\"); "
+          f"do {niri} action close-window --id $i; done")
+    # ---- the export, saved through the system's save dialog
+    # (the chooser starts in the person's Documents folder, arquivos_seletor.rs pasta_inicial, made here: the file must
+    # land there, nowhere else)
+    target = f"/home/{user}/Documentos/kalango-mind.json"
+    other = f"/home/{user}/kalango-mind.json"
+    c.run(f"mkdir -p /home/{user}/Documentos; rm -f {target} {other}")
+    awake(c, vm_dir)
+    out, code = bus_action(c, user, "os.kalango.Mind", "export-json")
+    seen, _ = c.run(f"sleep 6; {niri} windows | grep -E 'App ID|Title'", 30)
+    try:
+        print("      a tela da VM com o diálogo de salvar: " + screenshot(vm_dir, "mind-salvar"))
+    except OSError as e:
+        print(f"      (sem a foto do diálogo de salvar: {e})")
+    try:
+        monitor(vm_dir, "sendkey ret")
+    except OSError as e:
+        print(f"      (sem o Enter pelo monitor do QEMU: {e})")
+    saved, _ = c.run(f"for i in $(seq 30); do test -s {target} -o -s {other} && break; sleep 1; done; f={target}; "
+                     f"echo $f; test -e {other} && echo 'TAMBEM NA PASTA PESSOAL'; stat -c '%a %U %s' $f; "
+                     f"python3 -c \"import json,sys; d=json.load(open(sys.argv[1])); print('json', 'Reuniao de teste' in json.dumps(d, ensure_ascii=False))\" $f; "
+                     f"{niri} windows | grep -c 'os.kalango.Seletor'", 60)
+    good &= check(code == 0 and "os.kalango.Seletor" in seen and "xdg-desktop-portal" not in seen and "json True" in saved
+                  and saved.strip().splitlines()[-1:] == ["0"] and f" {user} " in saved and "TAMBEM" not in saved,
+                  "Mind: \"Salvar a exportação\" abre o diálogo de salvar do KalangoOS pelo portal (FileChooser.SaveFile), e o Enter grava o JSON "
+                  "com o que a pessoa confirmou na pasta em que ele abriu (Documentos)", out + "\n" + seen + "\n" + saved)
+    c.run(f"rm -f {target} {other}")
+    return good
+
+
+def session_limits(c, user, password):
+    """The memory and the disk of the person's session (imagem/construir.sh): the person's manager gets the io controller;
+    systemd-oomd runs and watches only the apps' and the agents' slices (never the whole session, as the package's
+    default for user@.service did); the shell, the approval screen and niri are in session.slice; and a test app that
+    forces memory pressure in app.slice is ended by systemd-oomd, alone, the session staying up."""
+    good = True
+    uid = c.run(f"id -u {user}")[0].strip()
+    rt = f"/run/user/{uid}"
+    sysd = f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus"
+    mgr = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"
+    out, _ = c.run(f"cat {mgr}/cgroup.controllers; systemctl show --no-pager user@{uid}.service -p ManagedOOMMemoryPressure; "
+                   "systemctl is-enabled systemd-oomd.service; systemctl is-active systemd-oomd.service systemd-oomd.socket; "
+                   f"{sysd} systemctl --user show --no-pager app.slice kalango-agentes.slice -p ManagedOOMMemoryPressure -p ManagedOOMMemoryPressureLimit; "
+                   "systemctl show --no-pager kalango-agentes.slice -p ManagedOOMMemoryPressure -p ManagedOOMMemoryPressureLimit; "
+                   "systemctl show --no-pager -p ManagedOOMSwap -- -.slice")
+    lines = [l.strip() for l in out.splitlines()]
+    good &= check(lines and "io" in lines[0].split() and "memory" in lines[0].split() and "ManagedOOMMemoryPressure=auto" in lines
+                  and lines.count("enabled") == 1 and lines.count("active") == 2 and lines.count("ManagedOOMMemoryPressure=kill") == 3
+                  # (systemctl shows the limit as a fraction of 2^32: 2147483648 is 50%)
+                  and len([l for l in lines if re.fullmatch(r"ManagedOOMMemoryPressureLimit=(50(\.0+)?%|2147483648)", l)]) == 3
+                  and "ManagedOOMSwap=auto" in lines,
+                  "sessão: o gerenciador da pessoa recebe o controlador io; o systemd-oomd está ligado e vigia a app.slice e as fatias dos agentes "
+                  "(50%), não a sessão inteira nem o swap do sistema", out)
+    # (the password goes in by a pipe: sudo may have it cached already, and a password typed on the console after a
+    # command that did not ask for it would run as a command)
+    as_root = f"echo {shlex.quote(password)} | sudo -S -p '' "
+    dump, _ = c.run(f"{as_root}oomctl --no-pager dump", 30)
+    watched = re.findall(r"Path: (\S+)", dump.split("Memory Pressure Monitored CGroups:", 1)[-1])
+    swap = re.findall(r"Path: (\S+)", dump.split("Swap Monitored CGroups:", 1)[-1].split("Memory Pressure Monitored CGroups:", 1)[0])
+    print("      o systemd-oomd vigia (pressão de memória): " + " ".join(watched))
+    print("      o systemd-oomd vigia (swap): " + (" ".join(swap) or "nada"))
+    rel = mgr.removeprefix("/sys/fs/cgroup")
+    # (every watched cgroup is the app.slice, something inside it, or an agents' slice: an ancestor of the session —
+    # the manager, the user's slice, the root — would put the shell and niri within reach)
+    good &= check("Swap Monitored CGroups:" in dump and not swap and f"{rel}/app.slice" in watched
+                  and all(w == f"{rel}/app.slice" or w.startswith(f"{rel}/app.slice/") or w.endswith("/kalango-agentes.slice")
+                          for w in watched),
+                  "sessão: o systemd-oomd vigia a app.slice (e as fatias dos agentes que existirem), e nem a session.slice, nem o gerenciador "
+                  "inteiro, nem o swap", dump[-1500:])
+    rss, _ = c.run("ps -o rss= -C systemd-oomd")
+    kb = int(rss.split()[0]) if rss.split() and rss.split()[0].isdigit() else -1
+    print(f"      RAM do systemd-oomd (RSS): {kb / 1024:.1f} MB")
+    # (the essential programs of the session in session.slice, which nobody watches; the apps elsewhere)
+    out, _ = c.run("for n in niri.bin kalango-shell.bin kalango-aprovacao; do p=$(pgrep -u " + uid + " -x -o \"$(echo $n | cut -c1-15)\"); "
+                   "echo \"$n $(grep -o '[^/]*\\.slice/[^/]*$' /proc/$p/cgroup)\"; done")
+    good &= check(all(f"{n} session.slice/" in out for n in ("niri.bin", "kalango-shell.bin", "kalango-aprovacao")),
+                  "sessão: o niri, o shell e a tela de aprovação ficam na session.slice (fora do que o systemd-oomd encerra)", out)
+    # (a Terminal tab: its shell in a scope of its own from its first instruction — systemd-run --scope makes it and
+    # becomes the shell, the unit named with a random token, not with a pid moved after the start, and with no app id
+    # for the portal, kalango-aba-<token>.scope: whatever runs in a tab is not the Terminal —, a child of the shell's own
+    # process; what is left in the shell's cgroup is printed for the log, the shell's own helpers included)
+    shell_cg = f"{mgr}/session.slice/kalango-shell.service/cgroup.procs"
+    out, _ = c.run(f"(cd / && python3 /tmp/gio-kalango.py --shell exec kalango-shell abrir-app os.kalango.Terminal >/tmp/terminal.log 2>&1); sleep 6; "
+                   f"for f in $(grep -l '/kalango-aba-[0-9a-f]*\\.scope$' /proc/[0-9]*/cgroup 2>/dev/null); do p=${{f#/proc/}}; p=${{p%/cgroup}}; "
+                   f"echo \"aba $(ps -o comm= -p $(ps -o ppid= -p $p)) $(tr '\\0' ' ' < /proc/$p/cmdline | cut -c1-60) | $(grep -o 'app\\.slice/.*' /proc/$p/cgroup)\"; done; "
+                   f"for p in $(cat {shell_cg}); do echo \"no shell: $(ps -o comm= -p $p)\"; done")
+    tabs = [l for l in out.splitlines() if l.startswith("aba ")]
+    good &= check(any(l.startswith("aba kalango-shell.b") and re.search(r"\| app\.slice/kalango-aba-[0-9a-f]{32}\.scope$", l) for l in tabs),
+                  "sessão: o shell de uma aba do Terminal nasce num escopo próprio da app.slice (systemd-run --scope), não no cgroup do shell", out)
+    c.run("for f in $(grep -l '/kalango-aba-[0-9a-f]*\\.scope$' /proc/[0-9]*/cgroup 2>/dev/null); do p=${f#/proc/}; kill -HUP ${p%/cgroup}; done; "
+          "rm -f /tmp/terminal.log")
+    before, _ = c.run(f"pgrep -u {uid} -x -o niri.bin; pgrep -u {uid} -x kalango-shell.b; pgrep -u {uid} -x kalango-aprovac")
+    # ---- the pressure: a test app in app.slice that wants far more memory than its own ceiling lets it hold (memory.high),
+    # and a second process of it that reads a file of its own over and over. The systemd-oomd acts on pressure only with
+    # reclaim going on, and without swap only file pages are reclaimed: the process that holds memory is throttled at
+    # the ceiling and reclaims nothing, the reader's pages (charged to the app's own cgroup) are reclaimed all the time.
+    # (A single process that read a system file before: the file could be in the cache already, charged to whoever read
+    # it first, and the process stuck at the ceiling stopped reading — one run saw the pressure and no reclaim in
+    # app.slice for 3 minutes, and nothing was ended.)
+    hog = ("import os, time\nf = '/var/tmp/pressao.bin'\nwith open(f, 'wb') as o:\n    for _ in range(16):\n        o.write(os.urandom(16 << 20))\n"
+           "    o.flush()\n    os.fsync(o.fileno())\nif os.fork() == 0:\n    while True:\n        with open(f, 'rb') as i:\n"
+           "            while i.read(1 << 20):\n                pass\nb = []\nwhile True:\n    b.append(b'\\x01' * (32 << 20))\n    b = b[-40:]\n"
+           "    time.sleep(0.05)\n")
+    c.run(f"echo {base64.b64encode(hog.encode()).decode()} | base64 -d > /tmp/pressao.py")
+    scope = f"{mgr}/app.slice/app-teste-pressao.scope"
+    since = c.run("date +%s")[0].strip()
+    start = time.time()
+    out, _ = c.run(f"({sysd} systemd-run --user --scope --quiet --collect --unit=app-teste-pressao.scope --slice=app.slice -p MemoryHigh=96M "
+                   f"-p MemorySwapMax=0 python3 /tmp/pressao.py > /tmp/pressao.log 2>&1 &); sleep 2; test -d {scope} && echo COMECOU; "
+                   f"for i in $(seq 180); do sleep 1; test -d {scope} || {{ echo \"acabou em $i s\"; break; }}; "
+                   f"[ $((i % 15)) = 0 ] && echo \"$i s: $(tr '\\n' ' ' < {mgr}/app.slice/memory.pressure)$(grep -E '^pgscan ' {mgr}/app.slice/memory.stat)\"; done; "
+                   f"test -d {scope} && echo AINDA-VIVO; tail -2 /tmp/pressao.log", 240)
+    # (every cgroup the oomd ended since the test began: only the test app's)
+    killed, _ = c.run(f"{as_root}journalctl --since @{since} --no-pager -o cat -u systemd-oomd | grep -E '^Killed '", 30)
+    killed_units = [l.split()[1].rsplit("/", 1)[-1] for l in killed.splitlines() if l.startswith("Killed ") and len(l.split()) > 1]
+    after, _ = c.run(f"sleep 3; pgrep -u {uid} -x -o niri.bin; pgrep -u {uid} -x kalango-shell.b; pgrep -u {uid} -x kalango-aprovac; "
+                     f"{sysd} systemctl --user is-active kalango-shell.service")
+    good &= check("COMECOU" in out and "acabou em" in out and "AINDA-VIVO" not in out and killed_units == ["app-teste-pressao.scope"]
+                  and before.split() == after.split()[:3] and len(before.split()) == 3 and after.strip().endswith("active"),
+                  "sessão: a pressão de memória forçada num app de teste na app.slice faz o systemd-oomd encerrar só ele; o niri, o shell e a "
+                  "tela de aprovação seguem os mesmos processos", out + "\n" + killed + "\n" + before + "\n" + after)
+    print(f"      o app de teste durou {time.time() - start:.0f} s")
+    c.run(f"{sysd} systemctl --user stop app-teste-pressao.scope 2>/dev/null; rm -f /tmp/pressao.py /tmp/pressao.log /var/tmp/pressao.bin")
+    return good
+
+
+def mind_oomd(c, user, password):
+    """systemd-oomd under memory pressure in the Mind's own job scope (kalango-conhecimento-<pid>-<n>.scope, which the
+    service makes for an import with ManagedOOMMemoryPressure=kill): it ends that scope and nothing else — the Mind's
+    service, niri, the shell and the approval screen stay the same processes.
+    The pressure is brought in from outside: an import of invented notes starts the job, and a process that wants more
+    than the scope's MemoryHigh (512M) and less than its MemoryMax (768M: that one would be the kernel's OOM, not the
+    oomd), and that reads a file of its own over and over (the oomd acts only with pages being reclaimed: see
+    session_limits), is moved into the job's scope, as root, before it allocates. The Mind's own import of 6000 notes
+    peaks at 63 MB: no real vault of a test gets near the ceiling."""
+    uid = c.run(f"id -u {user}")[0].strip()
+    rt = f"/run/user/{uid}"
+    sysd = f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus"
+    app = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
+    as_root = f"echo {shlex.quote(password)} | sudo -S -p '' "
+    vault = f"/home/{user}/Cofre-pressao"
+    notes = (f"for i in range(20000):\n    open('{vault}/nota-%d.md' % i, 'w').write('# Nota %d\\n\\nO farol %d fica perto do porto. "
+             "Veja [[nota-%d]].\\n' % (i, i, (i + 1) % 20000))\n")
+    c.run(f"rm -rf {vault}; mkdir -p {vault}; echo {base64.b64encode(notes.encode()).decode()} | base64 -d > /tmp/cofre.py; python3 /tmp/cofre.py; rm -f /tmp/cofre.py", 180)
+    # (the process waits until it is in the Mind's scope; then a file of its own, a reader of it, and 608 MB held)
+    hog = ("import os, time\nwhile '/kalango-conhecimento-' not in open('/proc/self/cgroup').read():\n    time.sleep(0.05)\n"
+           "f = '/var/tmp/pressao-mind.bin'\nwith open(f, 'wb') as o:\n    for _ in range(16):\n        o.write(os.urandom(16 << 20))\n"
+           "    o.flush()\n    os.fsync(o.fileno())\nif os.fork() == 0:\n    while True:\n        with open(f, 'rb') as i:\n"
+           "            while i.read(1 << 20):\n                pass\nb = []\nwhile True:\n    b.append(b'\\x01' * (32 << 20))\n    b = b[-19:]\n"
+           "    time.sleep(0.05)\n")
+    c.run(f"echo {base64.b64encode(hog.encode()).decode()} | base64 -d > /tmp/pressao-mind.py")
+    # (the service up first, by a request, so that its process before and after is the same one)
+    before, _ = c.run(f"XDG_RUNTIME_DIR={rt} timeout 30 kalango-mind --json stats >/dev/null 2>&1; "
+                      f"pgrep -u {uid} -x -o niri.bin; pgrep -u {uid} -x kalango-shell.b; pgrep -u {uid} -x kalango-aprovac; "
+                      f"{sysd} systemctl --user show kalango-knowd.service -p MainPID --value")
+    since = c.run("date +%s")[0].strip()
+    start = time.time()
+    out, _ = c.run(f"rm -f /tmp/pressao-mind.pid; (python3 /tmp/pressao-mind.py & echo $! > /tmp/pressao-mind.pid; wait) >/dev/null 2>&1 & "
+                   f"(XDG_RUNTIME_DIR={rt} timeout 400 kalango-mind --json vault import {vault} --mode leitura > /tmp/importar-pressao.json 2>&1; "
+                   f"echo \"fim $?\" >> /tmp/importar-pressao.json) & "
+                   f"scope=; for i in $(seq 600); do scope=$(ls -d {app}/kalango-conhecimento-*.scope 2>/dev/null | head -1); [ -n \"$scope\" ] && break; sleep 0.05; done; "
+                   f"[ -n \"$scope\" ] || {{ echo SEM-ESCOPO; exit 0; }}; echo \"unidade $(basename $scope)\"; "
+                   f"{as_root}sh -c \"cat /tmp/pressao-mind.pid > $scope/cgroup.procs\"; sleep 1; "
+                   f"echo \"no escopo: $(cat $scope/cgroup.procs 2>/dev/null | tr '\\n' ' ')\"; "
+                   f"for i in $(seq 240); do sleep 1; test -d $scope || {{ echo \"acabou em $i s\"; break; }}; "
+                   f"[ $((i % 15)) = 0 ] && echo \"$i s: $(cat $scope/memory.current) B; $(head -1 $scope/memory.pressure)\"; done; "
+                   f"test -d $scope && echo AINDA-VIVO; "
+                   f"for i in $(seq 60); do grep -q '^fim' /tmp/importar-pressao.json 2>/dev/null && break; sleep 1; done; "
+                   f"echo \"importação: $(tail -c 300 /tmp/importar-pressao.json | tr '\\n' ' ')\"", 420)
+    killed, _ = c.run(f"{as_root}journalctl --since @{since} --no-pager -o cat -u systemd-oomd | grep -E '^Killed '", 30)
+    killed_units = [l.split()[1].rsplit("/", 1)[-1] for l in killed.splitlines() if l.startswith("Killed ") and len(l.split()) > 1]
+    after, _ = c.run(f"sleep 3; pgrep -u {uid} -x -o niri.bin; pgrep -u {uid} -x kalango-shell.b; pgrep -u {uid} -x kalango-aprovac; "
+                     f"{sysd} systemctl --user show kalango-knowd.service -p MainPID --value; "
+                     f"{sysd} systemctl --user is-active kalango-shell.service kalango-knowd.service; "
+                     f"XDG_RUNTIME_DIR={rt} timeout 30 kalango-mind --json stats >/dev/null 2>&1 && echo MIND-RESPONDE")
+    unit = re.search(r"unidade (kalango-conhecimento-\d+-\d+\.scope)", out)
+    b, a = before.split(), after.split()
+    good = check(unit is not None and "acabou em" in out and "AINDA-VIVO" not in out and killed_units == [unit.group(1)]
+                 and len(b) == 4 and a[:4] == b and a[4:6] == ["active", "active"] and "MIND-RESPONDE" in after,
+                 "Mind: sob pressão de memória no escopo do trabalho do Mind, o systemd-oomd encerra só esse escopo; o serviço do Mind "
+                 "(o mesmo processo, que segue respondendo), o niri, o shell e a tela de aprovação seguem de pé",
+                 out + "\n" + killed + "\n" + before + "\n" + after)
+    print(f"      o escopo do Mind sob pressão durou {time.time() - start:.0f} s; o oomd encerrou: {' '.join(killed_units) or 'nada'}")
+    c.run(f"pkill -u {uid} -f '^python3 /tmp/pressao-mind.py'; rm -rf {vault} /tmp/pressao-mind.py /tmp/pressao-mind.pid "
+          "/tmp/importar-pressao.json /var/tmp/pressao-mind.bin")
+    return good
+
+
+def model_server_scope(c, user, password):
+    """The local model that the engine starts for the shell (kalango-agente, run by the shell's helpers in its unit, in
+    session.slice) goes to a scope of its own in app.slice, kalango-modelo-<the engine's pid>-<n>.scope, which the
+    systemd-oomd watches. Only with a model in the image (a local test ISO); the published one has none and says so."""
+    out, _ = c.run("ls /usr/share/kalango/modelos/*.gguf >/dev/null 2>&1 || echo SEM-MODELOS")
+    if "SEM-MODELOS" in out:
+        print("      (esta ISO não traz modelo: o escopo do servidor do modelo não foi exercitado)")
+        return True
+    uid = c.run(f"id -u {user}")[0].strip()
+    procs = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/session.slice/kalango-shell.service/cgroup.procs"
+    as_root = f"echo {shlex.quote(password)} | sudo -S -p '' "
+    # (a server already up — the shell's own engine starts one after the login — is printed and ended: the engine of
+    # this test would find it answering and start none)
+    up, _ = c.run(f"for s in $(pgrep -u {uid} -x llama-server); do echo \"servidor de antes: $(grep -o '[^/]*\\.slice/[^/]*$' /proc/$s/cgroup)\"; done; "
+                  f"pkill -u {uid} -x llama-server; for i in $(seq 50); do pgrep -u {uid} -x llama-server >/dev/null || break; sleep 0.2; done")
+    if up.strip():
+        print("      " + up.strip().replace("\n", "\n      "))
+    # (the engine where the shell runs it: a process with the shell's environment moves into the shell's unit — as
+    # root, from outside — and then becomes the engine; it writes down the cgroup it becomes the engine in, since the
+    # engine exits once the server answers, before the test could read its cgroup. The engine only gives the server a
+    # scope of its own from the shell's unit, so the server's cgroup is the proof the move came first)
+    c.run("rm -f /tmp/motor.pid /tmp/motor.cgroup /tmp/motor.log; (cd / && python3 /tmp/gio-kalango.py --shell exec sh -c "
+          "'echo $$ > /tmp/motor.pid; i=0; while [ $i -lt 100 ] && ! grep -q /kalango-shell.service /proc/$$/cgroup; "
+          "do i=$((i+1)); sleep 0.2; done; cat /proc/$$/cgroup > /tmp/motor.cgroup; exec kalango-agente modelo texto' "
+          "> /tmp/motor.log 2>&1 &)")
+    c.run(f"for i in $(seq 50); do [ -s /tmp/motor.pid ] && break; sleep 0.2; done; {as_root}sh -c 'cat /tmp/motor.pid > {procs}'")
+    out, _ = c.run("for i in $(seq 50); do [ -s /tmp/motor.cgroup ] && break; sleep 0.2; done; p=$(cat /tmp/motor.pid); "
+                   "echo \"motor $p $(grep -o '[^/]*\\.slice/[^/]*$' /tmp/motor.cgroup)\"; "
+                   "for i in $(seq 170); do kill -0 $p 2>/dev/null || break; sleep 1; done; tail -2 /tmp/motor.log; "
+                   f"s=$(pgrep -u {uid} -x llama-server | head -1); "
+                   "echo \"servidor $(grep -o '[^/]*\\.slice/[^/]*$' /proc/$s/cgroup) $(ps -o rss= -p $s) kB\"", 240)
+    engine = re.search(r"motor (\d+) session\.slice/kalango-shell\.service", out)
+    good = check(engine is not None and re.search(rf"servidor app\.slice/kalango-modelo-{engine.group(1)}-\d+\.scope \d+ kB", out) is not None,
+                 "modelo: o servidor do modelo que o motor sobe para o shell (na session.slice) vai para um escopo próprio da app.slice, "
+                 "que o systemd-oomd vigia", out)
+    rss = re.search(r"servidor \S+ (\d+) kB", out)
+    if rss:
+        print(f"      RAM do servidor do modelo (RSS), no escopo dele: {int(rss.group(1)) / 1024:.0f} MB")
+    c.run(f"pkill -u {uid} -x llama-server; rm -f /tmp/motor.pid /tmp/motor.cgroup /tmp/motor.log")
+    return good
+
+
+def remote_and_audio(c, user, vm_dir, password):
+    """Kalango Remote and Kalango Audio in the session's environment (the session's variables reach systemd, imagem/
+    construir.sh): each one opens from the shell's launcher in a scope of its own in app.slice, with the portal's
+    variables, and stays up; the Remote with what its screen capture needs (niri found, no loader variable — kalangod
+    refuses a core that has one — and kalangod's allow list in place); the Audio captures what an app plays (a tone of
+    pw-play, recorded by a session of its own through PipeWire, from its scope); the Audio's "Importar sessão" opens the system's
+    chooser through the portal (FileChooser.OpenFile); and so does the Remote's "Importar chave existente", through a
+    helper of its own: the portal refuses every request of the Remote itself, which nobody may inspect
+    (PR_SET_DUMPABLE=0, what kalangod asks of it), so the app asks the chooser from a short-lived copy of its binary that
+    does only that (kalango-remote --choose-file), and its GTK asks the portal nothing."""
+    good = True
+    uid = c.run(f"id -u {user}")[0].strip()
+    rt = f"/run/user/{uid}"
+    gui = "cd / && python3 /tmp/gio-kalango.py --shell"
+    niri = f"NIRI_SOCKET=$(ls {rt}/niri.*.sock | head -1) niri msg"
+    awake(c, vm_dir)
+    # (the Audio's capture, as a person sets it up: a session that records what an app plays and starts with the app —
+    # here the app is pw-play, with a tone —, in the Audio's own file before it opens)
+    audio_dir = f"/home/{user}/teste-audio"
+    session = [{"name": "Teste de captura", "auto_run": 1, "uid": 7, "next_id": 3, "blocks": [
+        {"id": 1, "kind": "app_source", "x": 2.0, "y": 2.0, "enabled": True, "outs": [2],
+         "p": {"n": {}, "s": {"device": "default", "app": "name:pw-play"}}},
+        {"id": 2, "kind": "recorder", "x": 10.0, "y": 2.0, "enabled": True, "outs": [],
+         "p": {"n": {"bitrate": 256.0, "depth": 16.0, "dither": 0.0, "split_on": 0.0, "split_size": 5.0, "stop_on": 0.0, "stop_size": 1.0,
+                     "silence_on": 0.0, "silence_action": 1.0, "silence_time": 10.0, "silence_db": -50.0, "pause": 0.0, "split_req": 0.0},
+               "s": {"folder": audio_dir, "file_name": "captura %counter", "format": "WAV", "split_unit": "space*1", "stop_unit": "time*3600"}}}]}]
+    tone = ("import math, struct, wave\nw = wave.open('/tmp/tom.wav', 'wb')\nw.setnchannels(2)\nw.setsampwidth(2)\nw.setframerate(48000)\n"
+            "w.writeframes(b''.join(struct.pack('<hh', v, v) for v in (int(12000 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(48000 * 30))))\n"
+            "w.close()\n")
+    c.run(f"mkdir -p /home/{user}/.config/kalango/audio {audio_dir}; "
+          f"echo {base64.b64encode(json.dumps(session).encode()).decode()} | base64 -d > /home/{user}/.config/kalango/audio/sessions.json; "
+          f"echo {base64.b64encode(tone.encode()).decode()} | base64 -d > /tmp/tom.py; python3 /tmp/tom.py", 60)
+    # (as root: the Remote's core is not dumpable, so its owner cannot read its exe link nor its environment)
+    root = f"echo {shlex.quote(password)} | sudo -S -p '' "
+    for app, proc, exe in (("os.kalango.Remote", "kalango-remote", "/usr/lib/kalango/remote/kalango-remote"), ("os.kalango.Audio", "kalango-audio", "/usr/bin/kalango-audio")):
+        out, _ = c.run(f"({gui} exec kalango-shell abrir-app {app} >/tmp/app.log 2>&1); sleep 15; p=$(pgrep -u {uid} -x {proc} | head -1); "
+                       f"test -n \"$p\" && echo \"ABERTO $({root}readlink /proc/$p/exe)\" && grep -o 'app\\.slice/.*' /proc/$p/cgroup && "
+                       f"{root}cat /proc/$p/environ | tr '\\0' '\\n' | grep -E '^(XDG_CURRENT_DESKTOP|GDK_DEBUG|GTK_USE_PORTAL|NIRI_SOCKET|WAYLAND_DISPLAY|LD_[A-Z_]*)=' | sort; "
+                       f"{niri} windows | grep -c 'App ID: \"{app}\"'; tail -2 /tmp/app.log", 60)
+        lines = [l.strip() for l in out.splitlines()]
+        loaders = [l for l in lines if l.startswith("LD_") and l != "LD_LIBRARY_PATH=/usr/lib/kalango/remote"]
+        good &= check(f"ABERTO {exe}" in out and re.search(rf"app\.slice/app-kalango-{re.escape(app)}-\d+\.scope", out) is not None
+                      and "XDG_CURRENT_DESKTOP=KalangoOS" in lines and "GDK_DEBUG=portals" in lines and any(l.startswith("NIRI_SOCKET=/run/user/") for l in lines)
+                      and any(l.startswith("WAYLAND_DISPLAY=wayland-") for l in lines) and not loaders and "1" in lines,
+                      f"{app.split('.')[-1]}: abre pelo lançador do shell num escopo próprio da app.slice, com o ambiente da sessão (portal e niri), "
+                      "sem variável de carregador, e a janela fica de pé", out)
+    # (the tone, played by pw-play in the session's environment while the Audio's session runs: into the VM's sound card,
+    # or into a null sink of PipeWire's for this boot when the VM has none; then the session stops, as its button does)
+    play = ("pw-dump | grep -q '\"media.class\": \"Audio/Sink\"' || pw-cli create-node adapter "
+            "'{ factory.name=support.null-audio-sink node.name=kalango-teste media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }' >/dev/null; "
+            "sleep 1; pw-play /tmp/tom.wav & p=$!; sleep 10; "
+            "for r in $(pgrep -x pw-record); do echo \"pw-record $(grep -o 'app\\.slice/.*' /proc/$r/cgroup)\"; done; kill $p\n")
+    c.run(f"echo {base64.b64encode(play.encode()).decode()} | base64 -d > /tmp/tocar.sh")
+    played, _ = c.run(f"({gui} exec bash /tmp/tocar.sh) 2>&1", 60)
+    pid = c.run(f"pgrep -u {uid} -x kalango-audio | head -1")[0].strip()
+    stop, stop_code = bus_action(c, user, "os.kalango.Audio", "rodar", pid or "0")
+    peak = ("import glob, struct, sys\nfor f in sorted(glob.glob(sys.argv[1] + '/*.wav')):\n    d = open(f, 'rb').read()\n"
+            "    d = d[d.find(b'data') + 8:] if b'data' in d else b''\n    n = len(d) // 2\n    s = struct.unpack('<%dh' % n, d[:2 * n])\n"
+            "    print('ARQUIVO %.1f s pico %d' % (n / 2 / 48000, max(map(abs, s), default=0)))\n")
+    c.run(f"echo {base64.b64encode(peak.encode()).decode()} | base64 -d > /tmp/pico.py")
+    rec, _ = c.run(f"sleep 3; ls -l {audio_dir}; python3 /tmp/pico.py {audio_dir}", 60)
+    files = [(float(a), int(b)) for a, b in re.findall(r"ARQUIVO ([\d.]+) s pico (\d+)", rec)]
+    good &= check(stop_code == 0 and re.search(r"pw-record app\.slice/app-kalango-os\.kalango\.Audio-\d+\.scope", played) is not None
+                  and any(secs >= 3 and top >= 3000 for secs, top in files),
+                  "Audio: a sessão que grava o som de um app (um tom do pw-play) o captura pelo PipeWire, com o pw-record no escopo do "
+                  "Audio na app.slice, e o arquivo gravado tem o tom", played + "\n" + stop + "\n" + rec)
+    for secs, top in files:
+        print(f"      o que o Audio gravou: {secs:.1f} s, pico {top} (o tom tocado tem 12000)")
+    out, _ = c.run("stat -c '%U %a' /run/kalango/controle-remoto; tr '\\0' '\\n' < /proc/$(pgrep -u " + uid + " -x -o niri.bin)/environ | grep -c '^KALANGO_NIRI_CONTROLE='")
+    good &= check(out.split()[:1] == ["root"] and out.strip().endswith("1"),
+                  "Remote: a captura de tela do niri segue fechada atrás da lista do kalangod (o arquivo é do root e o niri o consulta)", out)
+    # (the Audio's import, as its menu does: the app's action on its own connection, NON_UNIQUE)
+    pid = c.run(f"pgrep -u {uid} -x kalango-audio | head -1")[0].strip()
+    out, code = bus_action(c, user, "os.kalango.Audio", "importar", pid or "0")
+    seen, _ = c.run(f"sleep 6; {niri} windows | grep -E 'App ID|Title'", 30)
+    try:
+        print("      a tela da VM com o seletor do Audio: " + screenshot(vm_dir, "audio-seletor"))
+    except OSError as e:
+        print(f"      (sem a foto do seletor do Audio: {e})")
+    try:
+        monitor(vm_dir, "sendkey esc")
+    except OSError as e:
+        print(f"      (sem o Esc pelo monitor do QEMU: {e})")
+    gone, _ = c.run(f"sleep 3; {niri} windows | grep -c 'os.kalango.Seletor'; pgrep -u {uid} -x kalango-audio >/dev/null && echo AUDIO-VIVO")
+    good &= check(code == 0 and "os.kalango.Seletor" in seen and "xdg-desktop-portal" not in seen and gone.split()[:1] == ["0"] and "AUDIO-VIVO" in gone,
+                  "Audio: \"Importar sessão\" abre o seletor do KalangoOS pelo portal (FileChooser.OpenFile), e o Esc o fecha com o app de pé",
+                  out + "\n" + seen + "\n" + gone)
+    # (the Remote's "Importar chave existente", as the app runs it: its own program — /usr/lib/kalango/remote/
+    # kalango-remote, the app's /proc/self/exe — with only what the app hands it of its environment (the loader's path,
+    # the bus, HOME, the language: portal_chooser.rs), in the app's scope, where a child of the app is: a process moves
+    # into it, as root, and then starts the helper. The portal then knows the request as the Remote's, and the shell's
+    # chooser names the Remote — the app id the portal hands the shell's backend is read off the bus. The button
+    # itself is not clicked)
+    remote_pid = c.run(f"pgrep -u {uid} -x kalango-remote | head -1")[0].strip()
+    remote_cg = c.run(f"sed -n 's/^0:://p' /proc/{remote_pid or 0}/cgroup")[0].strip()
+    helper = ("sh -c 'echo $$ > /tmp/ajudante.pid; i=0; while [ $i -lt 100 ] && ! grep -q /app-kalango-os.kalango.Remote- /proc/$$/cgroup; "
+              "do i=$((i+1)); sleep 0.2; done; echo \"ajudante $(sed -n s/^0:://p /proc/$$/cgroup)\"; "
+              "env -i LD_LIBRARY_PATH=/usr/lib/kalango/remote DBUS_SESSION_BUS_ADDRESS=\"$DBUS_SESSION_BUS_ADDRESS\" "
+              "XDG_RUNTIME_DIR=\"$XDG_RUNTIME_DIR\" HOME=\"$HOME\" LANG=\"$LANG\" /usr/lib/kalango/remote/kalango-remote "
+              f"--choose-file \"Importar chave existente\" /home/{user}/.ssh; echo fim $?'")
+    watch = (f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus timeout 20 stdbuf -oL busctl --user monitor "
+             "--match type=method_call,interface=org.freedesktop.impl.portal.FileChooser,member=OpenFile")
+
+    def start_helper():
+        c.run(f"rm -f /tmp/ajudante.pid /tmp/remote-chave.log /tmp/portal-pedido.log; ({watch} > /tmp/portal-pedido.log 2>&1 &); "
+              f"({gui} exec {helper} > /tmp/remote-chave.log 2>&1 &)")
+        c.run(f"for i in $(seq 50); do [ -s /tmp/ajudante.pid ] && break; sleep 0.2; done; "
+              f"{root}sh -c \"cat /tmp/ajudante.pid > /sys/fs/cgroup{remote_cg}/cgroup.procs\"")
+
+    c.run(f"mkdir -p /home/{user}/.ssh; rm -f /tmp/remote-chave.log")
+    awake(c, vm_dir)
+    start_helper()
+    seen, _ = c.run(f"sleep 6; {niri} windows | grep -E 'App ID|Title'", 30)
+    try:
+        print("      a tela da VM com o seletor do Remote: " + screenshot(vm_dir, "remote-seletor"))
+    except OSError as e:
+        print(f"      (sem a foto do seletor do Remote: {e})")
+    try:
+        monitor(vm_dir, "sendkey esc")
+    except OSError as e:
+        print(f"      (sem o Esc pelo monitor do QEMU: {e})")
+    gone, _ = c.run(f"sleep 3; {niri} windows | grep -c 'os.kalango.Seletor'; cat /tmp/remote-chave.log; pgrep -u {uid} -x kalango-remote >/dev/null && echo REMOTE-VIVO; "
+                    "echo \"pedidos ao seletor em nome do Remote: $(grep -c 'STRING \"os.kalango.Remote\"' /tmp/portal-pedido.log)\"")
+    in_scope = re.search(r"^ajudante /user\.slice/.*/app\.slice/app-kalango-os\.kalango\.Remote-\d+\.scope$", gone, re.M) is not None
+    good &= check("os.kalango.Seletor" in seen and "Importar chave existente" in seen and "xdg-desktop-portal" not in seen
+                  and "pedidos ao seletor em nome do Remote: 1" in gone and in_scope and remote_cg.endswith(".scope")
+                  and gone.split()[:1] == ["0"] and "fim 1" in gone and "REMOTE-VIVO" in gone,
+                  "Remote: \"Importar chave existente\" abre o seletor do KalangoOS pelo portal (o ajudante kalango-remote --choose-file, no "
+                  "escopo do Remote e com o ambiente que o app lhe dá), o portal o conhece como o Remote (os.kalango.Remote), e o Esc o "
+                  "fecha como cancelado, com o app de pé", f"escopo do Remote: {remote_cg}\n" + seen + "\n" + gone)
+    # (and a file chosen: the only one in the folder, Down and Enter in the chooser, and its path comes back to the
+    # helper through the real portal)
+    key = f"/home/{user}/.ssh/chave-teste"
+    c.run(f"rm -rf /home/{user}/.ssh/* /tmp/remote-chave.log; printf 'chave de teste\\n' > {key}; chown -R {user}: /home/{user}/.ssh")
+    awake(c, vm_dir)
+    start_helper()
+    c.run("sleep 6")
+    try:
+        monitor(vm_dir, "sendkey down")
+        time.sleep(1)
+        monitor(vm_dir, "sendkey ret")
+    except OSError as e:
+        print(f"      (sem as teclas pelo monitor do QEMU: {e})")
+    chosen, _ = c.run(f"sleep 3; cat /tmp/remote-chave.log; {niri} windows | grep -c 'os.kalango.Seletor'")
+    said = [l.strip() for l in chosen.splitlines() if l.strip()]
+    good &= check(key in said and "fim 0" in said and said[-1:] == ["0"],
+                  "Remote: no seletor que o ajudante abre pelo portal, o arquivo escolhido volta como o caminho dele", chosen)
+    # (the Remote itself asks the portal nothing: its GTK has the portals off, kalango-remote's keep_gtk_off_the_portal,
+    # and the portal, which cannot inspect it, refused GTK's reads at its start — its settings and a monitor)
+    refused, _ = c.run(f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus journalctl --user -b -q --no-pager -o cat "
+                       "-t kalango-remote | grep -c -i 'portal'")
+    good &= check(refused.strip() == "0", "Remote: o app não pede nada ao portal pelo GTK (que o portal lhe recusaria): nenhuma linha do portal no diário dele", refused)
+    c.run(f"pkill -u {uid} -x kalango-audio; pkill -u {uid} -x kalango-remote; rm -f /tmp/app.log /tmp/remote-chave.log /tmp/ajudante.pid /tmp/portal-pedido.log /tmp/tom.py /tmp/tom.wav "
+          f"/tmp/tocar.sh /tmp/pico.py; rm -rf /home/{user}/.ssh/* {audio_dir} /home/{user}/.config/kalango/audio; "
+          f"({gui} exec pw-cli destroy kalango-teste) >/dev/null 2>&1")
+    return good
+
+
 def mind_in_image(c):
     """The Mind comes with the native apps (imagem/construir.sh): an image built with KALANGO_IMAGEM_SEM_APPS=1 has neither
     it nor the Remote, and the Mind's checks say so and move on. An image with the Remote and without the Mind fails them."""
@@ -440,12 +947,17 @@ def mind(c, user, vm_dir):
     lines = [l.strip() for l in out.splitlines()]
     good &= check(all(w in out for w in want) and "kalango-agentes" not in out and lines[-4:] == ["500", "268435456", "536870912", "20"],
                   "Mind: o serviço roda fora da fatia dos agentes, com o teto de memória, o peso de CPU e o ajuste do OOM valendo no kernel", out)
-    # (what does not reach the kernel in this image, said in the log: the I/O weight, the oomd line and the idle I/O class)
-    ctl, _ = c.run(f"cat /sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/cgroup.controllers; "
-                   "systemctl is-enabled systemd-oomd.service 2>&1 | head -1; cat /sys/block/[sv]da/queue/scheduler 2>/dev/null | head -1")
-    ctl = [l.strip() for l in ctl.splitlines()] + ["?", "?", "?"]
-    print(f"      não valem nesta imagem: IOWeight (o gerenciador da pessoa recebe só: {ctl[0]}); ManagedOOMMemoryPressure (systemd-oomd: {ctl[1]}); "
-          f"IOSchedulingClass=idle (escalonador do disco: {ctl[2]})")
+    # (the disk weight and the oomd line too: the person's manager gets the io controller and systemd-oomd runs,
+    # imagem/construir.sh. The kernel applies the weight with BFQ or iocost: the VM's disk scheduler goes to the log)
+    out, _ = c.run(f"cat /sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/cgroup.controllers; "
+                   f"cg=$({sysd} systemctl --user show kalango-knowd.service -p ControlGroup --value); cat /sys/fs/cgroup$cg/io.weight; "
+                   f"{sysd} systemctl --user show --no-pager kalango-knowd.service -p IOWeight -p ManagedOOMMemoryPressure; "
+                   "systemctl is-active systemd-oomd.service; cat /sys/block/vda/queue/scheduler 2>/dev/null | head -1")
+    lines = [l.strip() for l in out.splitlines()]
+    good &= check(len(lines) >= 5 and "io" in lines[0].split() and lines[1] == "default 20" and "IOWeight=20" in lines
+                  and "ManagedOOMMemoryPressure=kill" in lines and "active" in lines,
+                  "Mind: o peso de disco do serviço vale no cgroup dele (o gerenciador da pessoa recebe o controlador io) e o systemd-oomd o vigia", out)
+    print(f"      escalonador do disco da VM: {lines[-1] if lines else '?'} (o peso de disco vale com o BFQ ou o iocost)")
     rss, _ = c.run(f"ps -o rss= -p {pid or 0}")
     kb = int(rss.strip()) if rss.strip().isdigit() else -1
     print(f"      RAM do serviço (RSS) depois de responder: {kb / 1024:.1f} MB")
@@ -564,6 +1076,7 @@ def mind(c, user, vm_dir):
     stats, _ = c.run(f"{me} kalango-mind --json stats; ls {rt}/kalango/mind-confirm/")
     good &= check(code == 0 and '"confirmado": true' in out and '"confirmed": 1' in stats and ".token" not in stats,
                   "Mind: a pessoa confirma com o código; o item fica confirmado e o código some", out + "\n" + stats)
+    good &= mind_background(c, user)
     # ---- the app, as the launcher opens it: from its desktop entry, with the shell's environment minus what the shell
     # preloads (kalango-shell, apps.rs, launch_info). The first-use welcome window is closed first, so the photo shows the app
     c.run(f"echo {base64.b64encode(GIO_PY.encode()).decode()} | base64 -d > /tmp/gio-kalango.py")
@@ -572,16 +1085,20 @@ def mind(c, user, vm_dir):
     window_ids = lambda app: f"{niri} --json windows | python3 -c \"import json,sys; [print(w['id']) for w in json.load(sys.stdin) if w.get('app_id') == '{app}']\""
     awake(c, vm_dir)
     c.run(f"for i in $({window_ids('os.kalango.BoasVindas')}); do {niri} action close-window --id $i; done")
-    out, _ = c.run(f"({gui} ambiente); ({gui} abrir /usr/share/applications/os.kalango.Mind.desktop >/tmp/mind-app.log 2>&1); sleep 15; "
-                   f"pgrep -u {uid} -x kalango-mind-ap >/dev/null && echo ABERTO; {niri} windows | grep -i -A1 'os.kalango.Mind'; tail -3 /tmp/mind-app.log", 60)
+    out, _ = c.run(f"({gui} ambiente); ({gui} exec kalango-shell abrir-app os.kalango.Mind >/tmp/mind-app.log 2>&1); sleep 15; "
+                   f"p=$(pgrep -u {uid} -x kalango-mind-ap | head -1); test -n \"$p\" && echo ABERTO && cat /proc/$p/cgroup && "
+                   f"tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(XDG_CURRENT_DESKTOP|GDK_DEBUG|LD_PRELOAD)='; "
+                   f"{niri} windows | grep -i -A1 'os.kalango.Mind'; tail -3 /tmp/mind-app.log", 60)
     env_line = out.splitlines()[0] if out.strip() else ""
     good &= check("XDG_CURRENT_DESKTOP=KalangoOS" in env_line and "GDK_DEBUG=portals" in env_line and "WAYLAND_DISPLAY=wayland-" in env_line
-                  and "LD_PRELOAD=-" in env_line and "ABERTO" in out and "os.kalango.Mind" in out,
-                  "Mind: o app abre pelo atalho como o lançador o abre (o ambiente do shell), na sessão da pessoa, e fica de pé", out)
+                  and "LD_PRELOAD=-" in env_line and "ABERTO" in out and "os.kalango.Mind" in out and "GDK_DEBUG=portals" in out.split("ABERTO", 1)[-1]
+                  and "LD_PRELOAD=" not in out.split("ABERTO", 1)[-1] and re.search(r"/app\.slice/app-kalango-os\.kalango\.Mind-\d+\.scope", out),
+                  "Mind: o app abre pelo lançador do shell, com o ambiente da sessão, num escopo próprio da app.slice, e fica de pé", out)
     try:
         print("      a tela da VM com o app: " + screenshot(vm_dir, "mind-app"))
     except OSError as e:
         print(f"      (sem a foto da tela: o monitor do QEMU em {vm_dir} não respondeu: {e})")
+    good &= mind_log_and_export(c, user, vm_dir, niri)
     c.run(f"pkill -u {uid} -x kalango-mind-ap")
     out, _ = c.run(f"{gui} lancador os.kalango.Mind.desktop; grep -c '\"os.kalango.Mind\"' /usr/share/kalango/loja/essenciais.json")
     good &= check("lancador os.kalango.Mind.desktop mostra" in out and "central os.kalango.Mind.desktop instalado" in out
@@ -594,21 +1111,14 @@ def mind(c, user, vm_dir):
                    f"{sysd} busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep -c -E '^org.freedesktop.portal.(FileChooser|OpenURI|Settings) '; "
                    f"{sysd} journalctl --user -b --no-pager -u xdg-desktop-portal.service | grep -c -i -E 'links simb|symbolic links|requires an access impl'; "
                    f"find /usr/share/xdg-desktop-portal/portals -xtype l | wc -l; "
-                   f"{sysd} journalctl --user -b --no-pager | grep 'Portal operation not allowed' | grep -v -c 'kalango-aprovacao'; "
+                   f"{sysd} journalctl --user -b --no-pager | grep -c 'Portal operation not allowed'; "
                    "grep -c -i 'not allowed' /tmp/mind-app.log; "
                    "ls -l /usr/share/xdg-desktop-portal/portals/")
     lines = [l.strip() for l in out.splitlines()]
     good &= check(lines[:1] and "KalangoOS" in lines[0] and lines[1:6] == ["3", "0", "0", "0", "0"],
                   "Mind: o portal da sessão usa a configuração do KalangoOS (kalangoos-portals.conf), carrega os seus backends sem link quebrado, "
-                  "e nem o diário da sessão nem o do app trazem uma recusa dele (fora a da tela de aprovação)", out)
-    # (the approval screen's GTK asks the portal for its settings and an inhibit monitor, with or without GDK_DEBUG, and the
-    # portal refuses it: it cannot identify a process that nobody may inspect, PR_SET_DUMPABLE=0. Before the portal worked
-    # in the image these failed too — there was no such interface — so the screen keeps GTK's own settings, as it did)
-    refused, _ = c.run(f"{sysd} journalctl --user -b --no-pager | grep 'Portal operation not allowed' | grep -c 'kalango-aprovacao'")
-    print(f"      pedidos da tela de aprovação que o portal recusa (ninguém a inspeciona, PR_SET_DUMPABLE=0): {refused.strip()}")
-    # (said in the log: the first Settings request, made while the shell starts, comes before the shell offers its backend)
-    early, _ = c.run(f"{sysd} journalctl --user -b --no-pager -u xdg-desktop-portal.service | grep -c 'Failed to ReadAll() from Settings'")
-    print(f"      pedidos de Settings ao portal antes de o shell oferecer o backend dele: {early.strip()}")
+                  "e nem o diário da sessão nem o do app trazem uma recusa dele (a tela de aprovação, que ninguém inspeciona, não pede "
+                  "portais: GDK_DEBUG=no-portals na unidade dela)", out)
     out, _ = c.run(f"{gui} padrao text/x-log inode/directory; grep -c -E '^text/plain=.*os.kalango.Editor.desktop' /usr/share/applications/mimeinfo.cache")
     good &= check("text/x-log os.kalango.Editor.desktop" in out and "inode/directory os.kalango.Arquivos.desktop" in out
                   and out.strip().splitlines()[-1:] == ["1"],
@@ -622,6 +1132,16 @@ def mind(c, user, vm_dir):
     out, _ = c.run(f"{gui} OpenFile /home/{user}/registro-teste.log; sleep 8; {niri} windows | grep -E 'App ID'", 60)
     good &= check("os.kalango.Editor" in out and "xdg-desktop-portal" not in out,
                   "Mind: \"Ver o registro\" pelo portal (OpenURI.OpenFile) abre o registro no Editor do sistema, sem perguntar", out)
+    # (where the app the portal opened lives: the Editor is a window of the shell — the `kalango-shell editor` the portal
+    # runs hands the file to the running shell and exits —, so no process is left in the portal's cgroup, session.slice)
+    portal_cg = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/session.slice/xdg-desktop-portal.service/cgroup.procs"
+    where, _ = c.run(f"{niri} --json windows | python3 -c \"import json,sys; [print(w.get('pid')) for w in json.load(sys.stdin) "
+                     f"if w.get('app_id') == 'os.kalango.Editor']\" | head -1 | while read p; do cat /proc/$p/cgroup; "
+                     f"tr '\\0' ' ' < /proc/$p/cmdline; echo; done; echo \"no cgroup do portal: $(wc -l < {portal_cg})\"")
+    print(f"      o Editor que o portal abriu: {' | '.join(l.strip() for l in where.splitlines() if l.strip())}")
+    good &= check("/session.slice/kalango-shell.service" in where and "no cgroup do portal: 1" in where,
+                  "Mind: o Editor que o portal abre é uma janela do próprio shell (o kalango-shell editor que o portal roda "
+                  "passa o arquivo ao shell e sai), e não sobra processo no cgroup do portal", where)
     close_all()
     # (as the app's "Abrir a pasta" does, know-app explorer.rs open_data_folder: gtk::FileLauncher::open_containing_folder of
     # its data folder, ~/.local/share/kalango — the portal is given that folder and opens the one it is in)
@@ -656,6 +1176,7 @@ def main():
         good &= check("niri.bin --session" in procs and "kalango-shell.bin" in procs, "a sessão continua de pé 1 min depois", procs)
         failed, _ = c.run("systemctl --failed --no-legend --plain")
         good &= check(failed.strip() == "", "nenhum serviço falhou", failed)
+        good &= portal_waits(c, "ao vivo")
         # (a placa com fio da VM ligada pelo NetworkManager: com a regra do Ubuntu sem netplan, ela ficava sem gerência)
         net, _ = c.run("nmcli -t -f TYPE,STATE device | grep ^ethernet")
         good &= check("ethernet:connected" in net, "a rede com fio conecta sozinha", net)
@@ -755,7 +1276,14 @@ def main():
         good &= agents_guard(c, user)
         if mind_in_image(c):
             good &= mind(c, user, os.path.dirname(os.path.abspath(sock)))
+            good &= remote_and_audio(c, user, os.path.dirname(os.path.abspath(sock)), password)
+        good &= session_limits(c, user, password)
+        if mind_in_image(c):
+            good &= mind_oomd(c, user, password)
+        good &= model_server_scope(c, user, password)
         good &= embedded_models(c, user)
+        # (after every app above opened: no warning of the portal in the whole boot, Mind in the image or not)
+        good &= portal_waits(c, "instalado")
         top, _ = c.run("stat -c '%U:%G %a' /")
         good &= check(top.strip() == "root:root 755", "a raiz / é do root, com 755", top)
         root, _ = c.run("findmnt -no FSTYPE,SOURCE /")

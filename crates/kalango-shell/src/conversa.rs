@@ -886,7 +886,7 @@ fn media_attachments(files: &[PathBuf], voice: &[PathBuf]) -> Vec<Value> {
                 "flac" => "audio/flac".to_string(),
                 "m4a" => "audio/mp4".to_string(),
                 _ => {
-                    let (ct, _) = gio::content_type_guess(Some(p), &[]);
+                    let ct = crate::app_chooser::type_of_name(&p.to_string_lossy());
                     gio::content_type_get_mime_type(&ct).map(|m| m.to_string()).unwrap_or_default()
                 }
             };

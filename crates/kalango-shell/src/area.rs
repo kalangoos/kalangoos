@@ -587,7 +587,7 @@ impl Agora {
                      }))
                 }
                 None => (String::new(), tr("Open calendar").to_string(), Rc::new(|| {
-                    let _ = Command::new("gnome-calendar").spawn();
+                    let _ = crate::apps::app_command("org.gnome.Calendar", "gnome-calendar").spawn();
                 })),
             };
             out.push(Suggestion { key: format!("agenda:{}:{start}", e.title), title, detail, action, run });

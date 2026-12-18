@@ -529,6 +529,15 @@ impl Shell {
             // a request for the agent in the side bar (scripts, other apps, tests)
             // a folder (path or file:// URI, as a .desktop's %U passes it) or where it was
             Some("calculadora") => calculadora::open(self),
+            // an app by its desktop id, as the launcher opens it (scripts and the ISO test: `kalango-shell abrir-app os.kalango.Mind`)
+            Some("abrir-app") => match args.get(1).and_then(|id| apps::by_id(id)) {
+                Some(a) => {
+                    if let Err(e) = apps::abrir(&a) {
+                        eprintln!("kalango-shell: abrir-app: {e}");
+                    }
+                }
+                None => eprintln!("kalango-shell: abrir-app: nenhum app com o id {}", args.get(1).map(String::as_str).unwrap_or("")),
+            },
             // the side bar's agent stops what it is doing (scripts, tests)
             Some("agente") if args.get(1).map(String::as_str) == Some("parar") => self.right_bar().conversa.stop(true),
             Some("editor") => {
@@ -1070,6 +1079,12 @@ fn main() -> glib::ExitCode {
         latex_pdf::sandbox_main(&args[2..]);
     }
     dev_paths();
+    // the portal backend's name before GTK starts (GTK asks the portal, which asks this backend: portal::start_early);
+    // not in a command to the running shell (`kalango-shell abrir-app …`), which only passes its arguments on
+    if args.len() == 1 {
+        tema::load_early();
+        portal::start_early();
+    }
     let app = gtk::Application::builder()
         .application_id(std::env::var("KALANGO_SHELL_APP_ID").unwrap_or_else(|_| "os.kalango.Shell".into()))
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)

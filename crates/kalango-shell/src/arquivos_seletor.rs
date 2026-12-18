@@ -1068,6 +1068,28 @@ pub(crate) fn escolher(pedido: Pedido, feito: impl FnOnce(Resposta) + 'static) -
         }
     });
     s.janela.add_controller(teclas);
+    // ↓ (or ↑) with the list itself focused, as the chooser opens, goes to the first (or the last) file: GTK's list
+    // moves only from a row under its cursor, and from none it sends the focus out of the list (asked before the list)
+    let setas = gtk::EventControllerKey::new();
+    setas.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let w = Rc::downgrade(&s);
+    setas.connect_key_pressed(move |_, k, _, _| {
+        let Some(s) = w.upgrade() else { return glib::Propagation::Proceed };
+        let primeira = match k {
+            gdk::Key::Down | gdk::Key::KP_Down => true,
+            gdk::Key::Up | gdk::Key::KP_Up => false,
+            _ => return glib::Propagation::Proceed,
+        };
+        if gtk::prelude::GtkWindowExt::focus(&s.janela).as_ref() != Some(s.lista.upcast_ref()) {
+            return glib::Propagation::Proceed;
+        }
+        let linha = if primeira { s.lista.row_at_index(0) } else { s.lista.last_child().and_downcast::<gtk::ListBoxRow>() };
+        let Some(r) = linha else { return glib::Propagation::Proceed };
+        s.lista.select_row(Some(&r));
+        r.grab_focus();
+        glib::Propagation::Stop
+    });
+    s.janela.add_controller(setas);
     // its app id: a window of the system, floating in the middle (niri's rule)
     let for_mind = s.pedido.for_mind;
     let app_id = move |j: &gtk::Window| {
@@ -1193,6 +1215,63 @@ pub(crate) fn recentes_com_tipo(n: usize) -> Vec<(PathBuf, String, i64)> {
 #[cfg(test)]
 mod tests_seletor {
     use super::glob;
+
+    /// As the chooser opens (the list itself focused, no file under its cursor), ↓ goes to the first file and Enter
+    /// opens it: what a person does in the Remote's "Importar chave existente" with one key in the folder. GTK's list
+    /// alone sent the focus out of the list, and Enter did nothing. (Here the ↓ is the key controllers' own signal and
+    /// the Enter is the row's activation — no key goes through the display; the real keys are testar-iso.py's, in the
+    /// VM, through QEMU's keyboard.)
+    #[test]
+    fn down_then_enter_opens_the_first_file() {
+        use super::*;
+        use gtk::glib::translate::IntoGlib;
+        let Some(dir) = crate::gold_test::isolated("seletor-setas") else {
+            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+            return;
+        };
+        let pasta = dir.join("home/.ssh");
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join("chave-teste"), b"chave de teste\n").unwrap();
+        // (the chooser's window belongs to the shell's application: one of the test's own)
+        let app = gtk::Application::new(Some("os.kalango.TesteSeletor"), gio::ApplicationFlags::NON_UNIQUE);
+        app.register(gio::Cancellable::NONE).unwrap();
+        let resposta: Rc<RefCell<Option<Resposta>>> = Rc::default();
+        let r2 = resposta.clone();
+        let pedido = Pedido {
+            modo: Modo::Abrir { varios: false, pasta: false },
+            titulo: "Importar chave existente".into(),
+            app: "Kalango Remote".into(),
+            rotulo: None,
+            filtros: Vec::new(),
+            filtro: None,
+            pasta: Some(pasta.clone()),
+            for_mind: false,
+        };
+        let janela = escolher(pedido, move |r| *r2.borrow_mut() = Some(r)).expect("the chooser");
+        crate::gold_test::run(300);
+        // the key, as the window's controllers take it (asked before the focused widget)
+        let press = |key: gdk::Key| {
+            let ctls = janela.observe_controllers();
+            (0..ctls.n_items())
+                .filter_map(|i| ctls.item(i).and_downcast::<gtk::EventControllerKey>())
+                .filter(|c| c.propagation_phase() == gtk::PropagationPhase::Capture)
+                .any(|c| c.emit_by_name::<bool>("key-pressed", &[&key.into_glib(), &0u32, &gdk::ModifierType::empty()]))
+        };
+        let foco = gtk::prelude::GtkWindowExt::focus(&janela);
+        let lista = foco.clone().and_downcast::<gtk::ListBox>().unwrap_or_else(|| {
+            panic!("the list has the focus as the chooser opens, not {:?}", foco.map(|w| (w.type_().name(), w.widget_name(), w.css_classes())))
+        });
+        assert!(press(gdk::Key::Down), "↓ is taken on the list itself");
+        let linha = lista.selected_row().expect("↓ chose the first file");
+        assert_eq!(linha.widget_name().as_str(), pasta.join("chave-teste").to_string_lossy());
+        assert_eq!(gtk::prelude::GtkWindowExt::focus(&janela).as_ref(), Some(linha.upcast_ref::<gtk::Widget>()), "the file has the focus, for Enter");
+        // (from a file, the keys are the list's own again)
+        assert!(!press(gdk::Key::Down));
+        // and Enter on that file opens it (the row's activation)
+        linha.activate();
+        crate::gold_test::run(100);
+        assert_eq!(resposta.borrow().clone(), Some(Some((vec![pasta.join("chave-teste")], None))));
+    }
 
     #[test]
     fn globs_as_apps_send_them() {

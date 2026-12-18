@@ -872,7 +872,7 @@ impl Configuracoes {
                 }
                 outro => outro,
             };
-            let _ = std::process::Command::new("gnome-control-center").arg(painel).stdin(std::process::Stdio::null()).spawn();
+            let _ = crate::apps::app_command("org.gnome.Settings", "gnome-control-center").arg(painel).stdin(std::process::Stdio::null()).spawn();
             return;
         }
         self.paginas.set_visible_child_name(id);

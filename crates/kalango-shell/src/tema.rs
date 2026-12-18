@@ -466,6 +466,14 @@ pub(crate) fn ouvintes_contagem() -> (usize, usize) {
     (OUVINTES.with(|o| o.borrow().len()), OUVINTES_ENQUANTO.with(|o| o.borrow().len()))
 }
 
+/// Reads the theme before GTK starts (no style sheet yet): what the portal tells the apps from the first moment.
+pub fn load_early() {
+    let t = ler();
+    let c = claro(&t, hora());
+    let m = mapa(&t, c);
+    ATUAL.with(|a| *a.borrow_mut() = (t, c, m));
+}
+
 /// Loads the style sheet at start (the provider is kept for the changes).
 pub fn iniciar(display: &gdk::Display) {
     let t = ler();

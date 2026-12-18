@@ -164,6 +164,25 @@ ln -s ../kalango-aprovacao.service "$C/usr/lib/systemd/user/graphical-session.ta
 install -m 644 crates/kalangod/dist/kalango-agentes-usuario.slice "$C/usr/lib/systemd/user/kalango-agentes.slice"
 d usr/lib/systemd/user/default.target.wants
 ln -s ../kalango-agentes.slice "$C/usr/lib/systemd/user/default.target.wants/kalango-agentes.slice"
+# A memória e o disco das fatias da sessão. O systemd-oomd (pacote systemd-oomd, que o liga sozinho) encerra, sob pressão de memória, o app
+# ou o agente que a causa, antes de a sessão travar: só a fatia dos apps (app.slice, onde o shell põe cada app que abre
+# num escopo próprio, apps.rs) e a dos agentes (a da pessoa e a do kalangod) são vigiadas, com 50% de pressão por 20 s
+# (o padrão do pacote para a duração). O shell, a tela de aprovação e o niri ficam em session.slice, que ninguém vigia: o
+# oomd não os encerra. O pacote vigia o user@.service inteiro (10-oomd-user-service-defaults.conf: a sessão toda,
+# o shell e o compositor juntos), e o drop-in abaixo desliga isso; ele também dá ao gerenciador de cada pessoa o
+# controlador io, para os pesos de disco (IOWeight) da app.slice e do Kalango Mind chegarem ao kernel
+d usr/lib/systemd/system/user@.service.d
+printf '[Service]\nDelegate=pids memory cpu io\nManagedOOMMemoryPressure=auto\n' > "$C/usr/lib/systemd/system/user@.service.d/90-kalangoos.conf"
+for s in app.slice kalango-agentes.slice; do
+  d "usr/lib/systemd/user/$s.d"
+  printf '[Slice]\nManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressureLimit=50%%\n' > "$C/usr/lib/systemd/user/$s.d/90-kalangoos-oomd.conf"
+done
+d etc/systemd/system/kalango-agentes.slice.d
+printf '[Slice]\nManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressureLimit=50%%\n' > "$C/etc/systemd/system/kalango-agentes.slice.d/90-kalangoos-oomd.conf"
+# nem pelo swap: com ManagedOOMSwap=kill na raiz (o padrão do systemd-oomd em outras distribuições), quem tiver swap
+# veria o oomd encerrar o maior usuário de swap do sistema inteiro, o shell ou o niri incluídos; aqui ele não vigia o swap
+d usr/lib/systemd/system/-.slice.d
+printf '[Slice]\nManagedOOMSwap=auto\n' > "$C/usr/lib/systemd/system/-.slice.d/90-kalangoos-oomd.conf"
 cat > "$C/usr/lib/environment.d/90-kalango.conf" <<'ENV'
 KALANGO_MOD_TAP=/usr/libexec/kalango/kalango-shell super tocar
 KALANGO_MOD_HOLD=/usr/libexec/kalango/kalango-shell super segurar

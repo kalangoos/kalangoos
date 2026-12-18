@@ -1042,7 +1042,9 @@ fn start_server(bin: &Path, model: &Path, projector: Option<&Path>, sock: &Path,
     let log = data_dir().join(log_name);
     let _ = std::fs::create_dir_all(data_dir());
     let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(bin);
+    let launcher = server_launcher(bin);
+    let mut cmd = Command::new(&launcher[0]);
+    cmd.args(&launcher[1..]);
     cmd.args(["--model"]).arg(model)
         .arg("--host").arg(sock)
         .args(["--jinja", "--ctx-size", &ctx.to_string(), "--fit", "on", "--parallel", "1"])
@@ -1063,6 +1065,46 @@ fn start_server(bin: &Path, model: &Path, projector: Option<&Path>, sock: &Path,
         });
     }
     cmd.spawn().map_err(|e| e.to_string())
+}
+
+/// The command line that starts the model server, before its own arguments: the server itself, or — for an engine that
+/// the session's shell runs (it is then in kalango-shell.service, in session.slice, which the systemd-oomd does not
+/// watch) with the person's systemd answering — `systemd-run --user --scope` making a scope of its own for it in
+/// app.slice, as the shell does with every app. The model is the heaviest thing on the machine: under memory pressure
+/// the oomd may end it (the next request starts it again), and a restart of the shell no longer ends it with the
+/// shell's unit. Anywhere else (a test, a development session, kalango-fluxosd in the agents' slice) nothing changes.
+/// The scope is `kalango-modelo-<the engine's pid>-<nanoseconds>.scope`.
+fn server_launcher(bin: &Path) -> Vec<std::ffi::OsString> {
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let answers = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::metadata(Path::new(&d).join("systemd/private")).is_ok_and(|m| m.file_type().is_socket())
+    });
+    let run = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("systemd-run")).find(|f| f.is_file()));
+    let token = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0)
+    );
+    server_command(bin, &cgroup, answers, run.as_deref(), &token)
+}
+
+/// [`server_launcher`] with what it reads given: this process's `/proc/self/cgroup`, whether the person's systemd
+/// answers at `$XDG_RUNTIME_DIR/systemd/private` (where systemd-run reaches it first), systemd-run's path.
+pub fn server_command(bin: &Path, cgroup: &str, manager_answers: bool, run: Option<&Path>, token: &str) -> Vec<std::ffi::OsString> {
+    let for_the_shell = cgroup.lines().filter_map(|l| l.strip_prefix("0::")).any(|p| p.trim_end().ends_with("/kalango-shell.service"));
+    match run {
+        Some(run) if for_the_shell && manager_answers => {
+            let mut a: Vec<std::ffi::OsString> = vec![run.into()];
+            a.extend(["--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--slice=app.slice"].map(Into::into));
+            // (a name xdg-desktop-portal reads no app id from: it reads one only from app-…)
+            a.push(format!("--unit=kalango-modelo-{token}.scope").into());
+            a.push("--".into());
+            a.push(bin.into());
+            a
+        }
+        _ => vec![bin.into()],
+    }
 }
 
 /// Function names in the API cannot contain dots: `arquivos.ler` ↔ `arquivos__ler`.
@@ -1328,5 +1370,55 @@ mod server_tests {
         assert_eq!(main_checkout(dir.path()), Some(PathBuf::from("/src/kalangoos")));
         std::fs::create_dir_all(dir.path().join("plain/.git")).unwrap();
         assert_eq!(main_checkout(&dir.path().join("plain")), None, "a main checkout is no worktree");
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::server_command;
+    use std::path::Path;
+
+    #[test]
+    fn the_shells_model_server_gets_a_scope_of_its_own_in_app_slice() {
+        let bin = Path::new("/usr/lib/kalango/llama-server");
+        let run = Some(Path::new("/usr/bin/systemd-run"));
+        let shell = "0::/user.slice/user-1000.slice/user@1000.service/session.slice/kalango-shell.service\n";
+        let argv: Vec<String> = server_command(bin, shell, true, run, "42").iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            argv,
+            [
+                "/usr/bin/systemd-run",
+                "--user",
+                "--scope",
+                "--quiet",
+                "--collect",
+                "--expand-environment=no",
+                "--slice=app.slice",
+                "--unit=kalango-modelo-42.scope",
+                "--",
+                "/usr/lib/kalango/llama-server"
+            ]
+        );
+        // anywhere else the server as it is: no systemd answering, no systemd-run, the agents' slice, a development
+        // session
+        let alone = vec![std::ffi::OsString::from(bin)];
+        assert_eq!(server_command(bin, shell, false, run, "42"), alone);
+        assert_eq!(server_command(bin, shell, true, None, "42"), alone);
+        let agents = "0::/user.slice/user-1000.slice/user@1000.service/kalango-agentes.slice/kalango-fluxosd.service\n";
+        assert_eq!(server_command(bin, agents, true, run, "42"), alone);
+        let dev = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/vte-spawn-1.scope\n";
+        assert_eq!(server_command(bin, dev, true, run, "42"), alone);
+        // (and this very test, wherever it runs: never systemd-run against the real systemd)
+        let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        assert_eq!(server_command(bin, &own, true, run, "42"), alone);
+    }
+
+    #[test]
+    fn the_server_starts_through_the_launcher() {
+        let src = include_str!("modelo.rs");
+        let start = &src[src.find("fn start_server(").unwrap()..];
+        let start = &start[..start.find("\n}\n").unwrap()];
+        assert!(start.contains("let launcher = server_launcher(bin);") && start.contains("Command::new(&launcher[0])"), "{start}");
+        assert!(!start.contains("Command::new(bin)"), "{start}");
     }
 }

@@ -1958,7 +1958,7 @@ impl SystemPage {
         add.set_sensitive(tool.is_some());
         add.connect_clicked(move |_| {
             if let Some(t) = &tool {
-                let mut c = std::process::Command::new(t);
+                let mut c = crate::apps::app_command(if t == "gnome-control-center" { "org.gnome.Settings" } else { t }, t);
                 if t == "gnome-control-center" {
                     c.arg("printers");
                 }

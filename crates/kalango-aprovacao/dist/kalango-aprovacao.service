@@ -7,6 +7,13 @@ After=graphical-session.target
 StartLimitIntervalSec=0
 
 [Service]
+# a fatia dos programas essenciais da sessão (o niri também está nela): o systemd-oomd vigia só a dos apps e a dos
+# agentes (imagem/construir.sh) e nunca encerra a interface
+Slice=session.slice
+# sem portais: esta tela não deixa outro processo inspecioná-la (PR_SET_DUMPABLE=0), então o portal recusa cada pedido
+# dela, e o GTK escrevia dois avisos a cada login (as configurações e o monitor). Ela não usa nenhum: o tema vem do
+# ~/.config/kalango/tema.json
+Environment=GDK_DEBUG=no-portals
 ExecStart=/usr/libexec/kalango/kalango-aprovacao
 Restart=always
 RestartSec=200ms

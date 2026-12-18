@@ -8,6 +8,9 @@ Requisite=graphical-session.target
 StartLimitIntervalSec=0
 
 [Service]
+# a fatia dos programas essenciais da sessão (o niri também está nela): o systemd-oomd vigia só a dos apps e a dos
+# agentes (imagem/construir.sh) e nunca encerra a interface
+Slice=session.slice
 ExecStart=/usr/libexec/kalango/kalango-shell
 # supervisão: se cair, volta em 200 ms (meta da fase 1: menos de 1 s)
 Restart=always

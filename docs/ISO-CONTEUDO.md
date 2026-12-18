@@ -382,16 +382,20 @@ O Kalango Mind (`kalangoos/kalango-mind`, GPL-3.0-or-later) entra como o Remote 
   a tela de entrada não ganha um banco). O systemd só abre `$XDG_RUNTIME_DIR/kalango/know.sock` (0600); o serviço sobe na
   primeira conexão, fora da fatia dos agentes (`Slice=app.slice`), e sai sozinho depois de 10 min sem pedidos. Quem não
   quiser o Mind na própria conta: `systemctl --user mask --now kalango-knowd.socket`;
-- os limites por cima da unidade (`imagem/mind/kalango-knowd-limites.conf`): `CPUWeight=20` e `OOMScoreAdjust=500`, além
-  do `MemoryHigh=256M`, `MemoryMax=512M` e `Nice=10` da unidade. É uma **adaptação** do plano do Mind (`PLANO.md`, seção
-  15), que pede esses valores num escopo só do trabalho de fundo, que o serviço ainda não cria. `IOWeight=20`,
-  `ManagedOOMMemoryPressure=kill` e a classe de disco `idle` da unidade estão lá, mas **não valem nesta imagem**: o
-  gerenciador de usuário recebe só os controladores `cpu memory pids`, a imagem não traz o `systemd-oomd`, e o disco da VM
-  usa o escalonador `none` (a classe `idle` vale com o BFQ ou o mq-deadline);
+- os limites por cima da unidade (`imagem/mind/kalango-knowd-limites.conf`): `CPUWeight=20`, `OOMScoreAdjust=500`,
+  `IOWeight=20` e `ManagedOOMMemoryPressure=kill`, além do `MemoryHigh=256M`, `MemoryMax=512M`, `Nice=10` e da classe de
+  disco `idle` da unidade. O trabalho pesado (importar e sincronizar um cofre, importar a Memória, exportar, e a
+  sincronização dos cofres vigiados) o serviço roda num processo próprio, um trabalho por vez, cada um num escopo
+  `kalango-conhecimento-<pid>-<n>.scope` da `app.slice` preso ao serviço, com os limites do plano do Mind
+  (`PLANO.md`, seção 15: `MemoryHigh=512M`, `MemoryMax=768M`, `CPUWeight=20`, `IOWeight=20`, `ManagedOOMMemoryPressure=kill`,
+  `nice` 10, `oom_score_adj` 500). O peso de disco chega ao cgroup porque o gerenciador de cada pessoa recebe o
+  controlador `io` (seção 6.4); o kernel o aplica com o escalonador BFQ ou com o iocost, e o disco da VM usa o `none`;
 - a pasta do banco, `~/.local/share/kalango/mind` (0700), nasce com a conta (`/etc/skel`): a guarda do kernel do
   `kalangod` a conhece desde o começo da sessão, em vez de aprendê-la até 15 s depois de o serviço criá-la;
 - o atalho `os.kalango.Mind.desktop` (nove idiomas) com o ícone do app (`hicolor/128x128`, também como `kalango-mind`, o
-  nome que a janela pede) e a entrada na prateleira da Central de Apps (aparece quando o app está instalado);
+  nome que a janela pede) e a entrada na prateleira da Central de Apps: com o app instalado, o cartão dele com "Abrir"; sem ele (o Mind não está em
+  nenhum catálogo do Flatpak), a busca ainda acha o cartão, sem botão, com "Não instalado · vem com o KalangoOS" — é o
+  que o "Abrir a Central de Apps" do cartão da Memória busca;
 - em `/usr/share/doc/kalango/mind/`, pelo mesmo `inventario` do VirtualDesk e dos Fluxos: a licença, o `NOTICE`, as crates
   com a licença de cada uma (`DEPENDENCIAS.txt`, de `imagem/lista-crates.sh`, que o job do Mind roda onde elas estão
   baixadas) e o commit, com os avisos de árvore suja ou de binário mais velho que o commit.
@@ -416,9 +420,13 @@ Agora os links da sessão de desenvolvimento ficam fora da imagem (os que aponta
 quebrados nela), e um drop-in do `niri.service` põe o bloco `environment` do `niri.kdl` no ambiente do systemd e do D-Bus
 logo depois de o niri subir, antes de `graphical-session.target`: o mesmo ambiente da sessão de desenvolvimento e da de
 teste (`sessao/isolada.sh`). A tela de aprovação, que ninguém pode inspecionar (`PR_SET_DUMPABLE=0`), também não é
-identificada pelo portal, que recusa os pedidos que o GTK dela faz ao subir (os ajustes e um monitor de inibição); antes
-eles também falhavam, porque o portal da imagem nem tinha essas interfaces, e ela segue com os ajustes do próprio GTK. Ela
-não abre arquivos nem links.
+identificada pelo portal, que recusava os pedidos que o GTK dela faz ao subir (os ajustes e um monitor de inibição) e
+deixava dois avisos no diário a cada login. Ela não abre arquivos nem links e lê o tema do arquivo do KalangoOS: a
+unidade dela desliga os portais do GTK (`GDK_DEBUG=no-portals`), e ela não pede mais nada ao portal. O Kalango Remote,
+que também ninguém pode inspecionar, faz o mesmo por conta própria desde o `kalangoos/kalango-remote#18` (o `REMOTE_REF`
+da release): o GTK dele não pede nada ao portal, o tema vem do arquivo do KalangoOS, e o "Importar chave existente" pede
+o seletor por um processo auxiliar do mesmo programa (`kalango-remote --choose-file`), que o portal identifica como o
+Remote (`os.kalango.Remote`) porque roda no escopo dele.
 
 E a imagem não tinha o índice dos apps por tipo de arquivo (`/usr/share/applications/mimeinfo.cache`, do
 `desktop-file-utils`): o GIO não achava app nenhum para um tipo, nem o Editor para um texto. O portal só abre um arquivo
@@ -431,19 +439,21 @@ com o "Abrir com" do KalangoOS (`AppChooser` no portal do shell, `app_chooser.rs
 sistema"): o último app usado já marcado, ↑ ↓ e Enter, e "Lembrar para arquivos .md" grava o padrão do tipo no
 `mimeapps.list` e avisa o portal (tabela `desktop-used-apps`), que para de perguntar.
 
-### 6.2 O que a VM provou (2026-12-11)
+### 6.2 O que a VM provou (rodadas de 2026-12-11 a 2026-12-15)
 
 `imagem/testar-iso.sh instalar`, nas partes `ao-vivo` e `instalado` (kernel 7.3.4-kalango, eBPF LSM ativo): com uma ISO
 montada localmente, numa VM sem rede (só as conferências de DNS falham, por isso), e na esteira da release, que monta a
 ISO e roda a mesma lista numa VM com rede. As fotos da tela da VM ficam na pasta da rodada (`target/iso/teste-*/`); a
-esteira as guarda quando a rodada falha.
+esteira as guarda quando a rodada falha. A última rodada (15/12) usou a ISO do commit 3794c21 com o Mind do #5
+(37b4018) e o Remote do #17 (385da1b), antes do kalango-remote#18; o que este documento descreve depois disso, e que
+nenhuma VM rodou, está na lista do fim desta seção.
 
 - **Os arquivos**: os três programas sem biblioteca faltando, as unidades e os drop-ins, o atalho, os ícones, a pasta de
   `/etc/skel`, a licença, o `NOTICE`, as crates e o `COMMIT` igual ao `MIND_REF` do `release.yml`; a condição que deixa as
   contas de sistema, como a da tela de entrada, sem o soquete é conferida no arquivo (a sessão da tela de entrada não).
 - **O serviço sob demanda**: o soquete aberto (0600) e o serviço **parado** até o primeiro pedido; o primeiro pedido da
   linha de comando da pessoa o sobe, e é ele que responde, em `app.slice/kalango-knowd.service`, com `memory.high`,
-  `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 7,8 MB** de RAM depois de responder.
+  `memory.max`, `cpu.weight` e `oom_score_adj` valendo no kernel; **7,6 a 7,9 MB** de RAM depois de responder (7,9 MB em 15/12).
 - **O portão, pelo caminho por onde os agentes desta imagem chegam ao sistema** (o `kalangod`, com a pessoa aprovando
   cada chamada). Primeiro os controles: um comando lê e escreve numa pasta de trabalho, a ferramenta de arquivos lê um
   arquivo da pessoa, as variáveis que o próprio comando põe (`env`) chegam a ele, e o mesmo `systemd-run --user` roda
@@ -464,28 +474,164 @@ esteira as guarda quando a rodada falha.
   ícone na dock (foto `mind-app.png`); o lançador o mostra e a Central de Apps o tem como instalado, pelo
   que os dois leem do GIO da sessão (`apps.rs` e `app_store_data.rs`), sem foto dessas telas.
 - **O portal**: o da sessão usa o `kalangoos-portals.conf` e carrega os backends sem link quebrado, e nem o diário da sessão
-  nem o do app trazem uma recusa dele (fora a da tela de aprovação, seção 6.1). Com o mesmo pedido que o app faz (um script
+  nem o do app trazem uma recusa dele. Com o mesmo pedido que o app faz (um script
   na sessão, não um clique no app), um registro abre no Editor sem perguntar (`OpenURI.OpenFile`), "Abrir a pasta" (a
   pasta de dados do app, `~/.local/share/kalango`) abre o Arquivos (`OpenURI.OpenDirectory`)
   e "Escolher outra pasta…" abre o seletor do KalangoOS (`FileChooser`, janela `os.kalango.Seletor`, foto
   `mind-seletor.png`); a escolha de uma pasta nele não foi exercitada.
+- **"Ver o registro" e "Salvar a exportação"**, pelas ações do app (`show-log` e `export-json`, as mesmas dos botões,
+  chamadas pelo barramento da sessão): com o serviço subido pelo soquete, o registro que abre no Editor é a cópia do
+  diário da pessoa (0600), com as linhas do serviço e as do trabalho de fundo; a exportação abre o diálogo de salvar do
+  KalangoOS pelo portal (`FileChooser.SaveFile`, foto `mind-salvar.png`), e o Enter grava o JSON na pasta Documentos.
+- **O trabalho pesado do Mind num escopo próprio**: a importação de 6000 notas inventadas roda no binário do serviço
+  (`/proc/<pid>/exe --background-job`), num escopo `kalango-conhecimento-<pid>-<n>.scope` da `app.slice` preso ao
+  serviço (`BindsTo=`), com `memory.high` 512 MB, `memory.max` 768 MB, `cpu.weight` 20, `io.weight` 20, `nice` 10,
+  `oom_score_adj` 500 e `ManagedOOMMemoryPressure=kill`; pico de **63 MB** no escopo e **7,0 s** do pedido à resposta em 15/12 (9,8 s numa rodada de antes).
+- **A sessão**: o gerenciador da pessoa tem o controlador `io`; o `systemd-oomd` está ligado e vigia a `app.slice`, a
+  unidade do Mind e as fatias dos agentes, nunca a `session.slice` nem o gerenciador inteiro (`oomctl dump`); o niri, o
+  shell e a tela de aprovação ficam na `session.slice`; o shell de uma aba do Terminal aberto pelo shell nasce num
+  escopo `app-kalango-os.kalango.Terminal-<token>.scope` da `app.slice` (o nome de antes do e94fe40; o VTE não pede o
+  escopo dele). Um app de teste na `app.slice` que força
+  pressão de memória é encerrado pelo `systemd-oomd` em cerca de 40 s, sozinho: o niri, o shell e a tela de aprovação
+  seguem os mesmos processos. O `systemd-oomd` ocupa **7,6 MB** de RAM (RSS).
+- **O Remote e o Audio no ambiente novo da sessão**: os dois abrem pelo lançador do shell, cada um no seu escopo da
+  `app.slice`, com `XDG_CURRENT_DESKTOP=KalangoOS`, `GDK_DEBUG=portals`, o soquete do niri e o `WAYLAND_DISPLAY`, sem
+  variável de carregador, e as janelas ficam de pé; a captura de tela do niri segue atrás da lista do `kalangod`; o
+  "Importar sessão" do Audio abre o seletor do KalangoOS pelo portal (foto `audio-seletor.png`) e o Esc o fecha com o
+  app de pé. O Audio grava o som de um app: uma sessão dele que captura o `pw-play` (um tom inventado, numa saída nula
+  do PipeWire, porque a VM não tem placa de som) grava o tom num arquivo, com o `pw-record` no escopo do Audio na
+  `app.slice`. O "Importar chave existente" do Remote pede o seletor por um processo auxiliar do mesmo programa
+  (`kalango-remote --choose-file`); o teste roda esse auxiliar à mão, como o botão o roda (não clica no botão): ele abre
+  o seletor do KalangoOS (foto `remote-seletor.png`), o arquivo escolhido com ↓ e Enter volta como o caminho dele, e o
+  Esc volta como cancelado. O portal ainda recusava ao Remote, que ninguém pode inspecionar, as leituras do próprio GTK
+  ao subir (`Failed to read portal settings` e `Creating a portal monitor failed` no diário): só essas, nada que o app
+  use.
+- **O servidor do modelo local**, numa ISO montada com o modelo de texto (a publicada não traz modelos): o `llama-server`
+  que o motor sobe ficou num escopo `app-kalango-modelo-<token>.scope` da `app.slice`, com cerca de **2,3 GB** de RAM
+  (RSS) depois de carregar o LFM3-1.7B. A conferência **falhou**: o motor sai assim que o servidor responde, e o teste
+  não chegou a ler o cgroup em que ele rodou (a da unidade do shell).
+- **O portal ao subir**: nem o diário da sessão ao vivo nem o do sistema instalado trazem um pedido ao portal sem o
+  backend do KalangoOS, uma espera pelo shell, um aviso de nome do backend ou uma recusa do portal a um programa da
+  sessão, fora as leituras do GTK do Remote ao subir, conferidas à parte (a tela de aprovação, que ele também não pode
+  inspecionar, deixava duas a cada login antes do `GDK_DEBUG=no-portals`); a mesma busca, na VM, acha cada aviso desses
+  que as imagens de antes deixavam no diário.
+
+**Ainda não rodou na VM** (está no código e no `imagem/testar-iso.py` deste ramo, mas nenhuma ISO com ele foi montada;
+a de 18/12 parou no `mmdebstrap` com o disco da máquina sem fôlego):
+
+- os escopos sem id de app: `kalango-aba-<token>.scope` para as abas, `kalango-email-`/`kalango-terminal-<token>` para
+  o `xdg-email` e o terminal de fora, e `kalango-modelo-<pid do motor>-<n>.scope` para o servidor do modelo, com o motor
+  anotando o cgroup em que vira o motor (a correção da conferência que falhou acima);
+- o Remote do kalango-remote#18 (c48d025): o GTK dele não pede nada ao portal, nenhuma linha do portal no diário dele, e
+  o auxiliar do seletor no escopo do Remote, conhecido pelo portal como `os.kalango.Remote`;
+- o Audio gravando um tom de 440 Hz conferido pelo pico do arquivo (a rodada de 15/12 conferiu só que o tom foi gravado);
+- o `mind_oomd`: o `systemd-oomd` encerrando só o escopo do trabalho do Mind sob pressão (seção 6.3);
+- o Mind de d3935ad e depois (o `MIND_REF` novo) e a Central de Apps achando o Mind quando ele não está instalado.
+
 
 ### 6.3 O que segue aberto
 
 - **A guarda eBPF não é uma fronteira** (como já dito na seção 3 sobre os Fluxos): ela confere a abertura de um arquivo
   pelo caminho protegido, e vale por cgroup. Quem fecha a pasta do Mind para os agentes desta imagem é o Landlock e o
-  seccomp do `kalangod`, provados acima. Falhas nessa camada se relatam pelo caminho do `SECURITY.md`.
-- Os limites de disco e do oomd (acima), que pedem uma decisão para o sistema todo (delegar o controlador `io` ao
-  `user@.service`, trazer o `systemd-oomd`), e o escopo próprio do trabalho de fundo, que o serviço ainda não cria.
-- Do que o app faz pelo portal, "Salvar a exportação" (`FileChooser.SaveFile`) não foi exercitado. E "Ver o registro" abre
-  o arquivo que o motor escreve quando o próprio app o sobe (`~/.local/state/kalango/mind-app/knowd.log`): na imagem o
-  serviço sobe pelo soquete e escreve no diário do systemd, e o app diz que ainda não há registro; o teste abriu um
-  registro de exemplo.
-- Ao subir, o primeiro pedido de `Settings` ao portal chega antes de o shell oferecer o backend dele, e fica um aviso no
-  diário do portal (o teste o conta no registro).
+  seccomp do `kalangod`, provados acima. Falhas nessa camada se relatam pelo caminho do `SECURITY.md`. Dois commits
+  antigos do pull request #77 (b26263e e da66706), que seguem acessíveis pelas referências do pull request no GitHub,
+  descrevem como passar pela guarda; o mantenedor os aceitou como estão (decisão de 2026-12-16), justamente porque a
+  guarda não é uma fronteira e o que fecha a pasta do Mind é o Landlock e o seccomp.
 - O portal perguntava com o diálogo do GTK quando um tipo de arquivo tinha mais de um app (seção 6.1); desde então o
   shell tem o próprio `AppChooser` (o "Abrir com" do KalangoOS), declarado no `kalango.portal` e no `kalangoos-portals.conf`.
-- O novo ambiente da sessão vale para todos os apps (o portal, e com ele o seletor e a captura de tela do KalangoOS): na VM
-  só o Mind foi exercitado; do Remote e do Audio ela confere a presença e as bibliotecas.
 - O botão "Abrir o Kalango Mind" (seção 5.4 do `TELAS.md` do Mind) está no cartão do Mind na Central › Memória,
   desenhado na página 17 do Design System; sem o app instalado, o cartão diz isso e oferece a Central de Apps.
+- O peso de disco vale no cgroup, mas o kernel só o aplica com o BFQ ou com o iocost; a imagem não troca o escalonador
+  dos discos (o `none` dos NVMe e da VM, o `mq-deadline` dos SATA), uma decisão de desempenho para o sistema todo.
+- O `systemd-oomd` foi provado com um app de teste; um trabalho do Mind encerrado por ele sob pressão de verdade não
+  foi provocado na VM (o Mind confere, nos testes dele, que um trabalho encerrado vira erro e não é refeito). O
+  `imagem/testar-iso.py` já tem a conferência (`mind_oomd`, na parte `instalado`): uma importação do Mind abre o escopo
+  do trabalho, um processo que passa do `MemoryHigh` dele sem chegar ao `MemoryMax` entra nesse escopo, e o teste exige
+  que o `systemd-oomd` encerre só esse escopo, com o serviço do Mind (o mesmo processo, respondendo), o niri, o shell e a
+  tela de aprovação de pé. Ela ainda não rodou numa VM.
+- O `systemd-oomd` só encerra com pressão **e** com páginas sendo recuperadas na fatia (ele confere as duas coisas). Um
+  app de teste que só segurava memória, parado no teto dele, deixou a `app.slice` com 98% de pressão por 3 minutos numa
+  rodada da VM sem nada ser encerrado: sem swap, não havia o que recuperar. O app de teste agora tem um segundo processo
+  que lê um arquivo dele, como um app de verdade tem páginas de arquivo; um app que só segure memória anônima, sem swap,
+  fica com o OOM do kernel.
+- O `systemd-oomd` avisa ao subir que a VM não tem swap ("memory pressure usage will be degraded"): ele age pela PSI
+  de memória, que vale sem swap; a imagem não cria swap.
+- Um programa à parte que o portal abre fica no cgroup do `xdg-desktop-portal`, na `session.slice`: fora da vigia do
+  `systemd-oomd`, e encerrado junto se o portal reiniciar. Isso acontece quando outro app pede ao portal para abrir um
+  arquivo ou um endereço com um app de terceiros (o Mind abrindo um link, por exemplo), e quando o shell abre um arquivo
+  de um tipo com mais de um app, ou sem nenhum, enquanto o portal ainda pergunta (o "Abrir com" pergunta qual usar, e o
+  portal abre o escolhido). Depois que a pessoa escolhe o mesmo app tantas vezes quanto o limite, ou usa "Lembrar", o
+  shell abre ele mesmo, no escopo (seção 6.4). Os apps do sistema não passam por isso; os de terceiros precisariam de
+  um escopo pedido pelo portal do shell, que hoje só responde.
+- A regra de quando o portal pergunta (`opens_without_asking`, `apps.rs`) é uma cópia da do `open-uri.c` 1.21, lida no
+  código dele: os testes a conferem contra essa leitura, não contra um portal rodando. Um portal novo com outra regra
+  faria o shell abrir sozinho um arquivo sobre o qual o portal perguntaria, ou o contrário.
+- Um link que nenhum app abre ir ao "Abrir com" do portal (seção 6.4) é conferido só nos testes de unidade (a regra e a
+  ordem das chamadas em `apps.rs`); a VM não clica num link desses.
+- O motor dos agentes que o shell roda (`kalango-agente`, um comando curto a cada pedido) fica na unidade do shell, na
+  `session.slice`; só o servidor do modelo que ele sobe, que é o que pesa, vai para um escopo da `app.slice` (seção 6.4).
+- Um app que o shell abre pelo nome e que entrega a janela a um processo que já roda (o `gnome-terminal` ao servidor
+  dele, um app de e-mail já aberto) fica no escopo só com o processo que pediu: a janela é do processo que já existia.
+- O escopo de um app que o shell abre é pedido logo depois de o app subir (como o GNOME faz): um processo que o app
+  crie nesse instante fica no cgroup do shell. As abas do Terminal não têm essa janela (o escopo existe antes do shell
+  da aba).
+- A captura de tela do Remote (o `wlr-screencopy` do niri, liberado pelo `kalangod` depois de a pessoa aceitar uma
+  sessão) não foi exercitada na VM: o teste confere o que ela pede do ambiente da sessão (seção 6.4), não uma sessão
+  aceita.
+
+### 6.4 A memória e o disco da sessão (para todos os apps)
+
+- **O `systemd-oomd` vai na imagem** (pacote `systemd-oomd`, ligado por ele mesmo) e encerra, sob pressão de memória, o
+  app ou o agente que a causa antes de a sessão travar. Ele vigia só a `app.slice` da pessoa e as fatias dos agentes (a
+  da pessoa e a do `kalangod`), com 50% de pressão por 20 s (a duração é o padrão do pacote). O pacote vigiava o
+  `user@.service` inteiro, a sessão toda junto com o shell e o niri; um drop-in do KalangoOS
+  (`user@.service.d/90-kalangoos.conf`) desliga isso. Ele também não vigia o swap (`ManagedOOMSwap=auto` na raiz,
+  `-.slice.d/90-kalangoos-oomd.conf`): com swap, o padrão de outras distribuições encerraria o maior usuário de swap do
+  sistema, que pode ser o shell ou o niri.
+- **O shell e a tela de aprovação ficam na `session.slice`**, como o niri (`Slice=session.slice` nas unidades deles), que
+  o `systemd-oomd` não vigia: ele não os encerra.
+- **Cada app que o shell abre vai para um escopo próprio na `app.slice`** (`app-kalango-<app>-<pid>.scope`, com o id do
+  app escrito como o systemd escreve nomes de unidade, um `-` vira `\x2d`, que é como o portal o lê de volta; pedido ao
+  systemd da pessoa logo depois de o app subir, `apps.rs`): pelo lançador, pela barra, pelos links da Ajuda, pelo
+  botão do Mind na Memória, e pelo Arquivos e pela área de trabalho quando o portal abriria o arquivo sem perguntar
+  (uma pasta, um tipo com um app só, ou um tipo cujo app a pessoa já escolheu tantas vezes quanto o limite do portal ou
+  com "Lembrar", lido na tabela `desktop-used-apps` como o `open-uri.c` lê: o shell o abre ele mesmo). Antes os apps
+  nasciam no cgroup do shell: sob pressão, quem fosse encerrado levava a interface junto. Cada aba do Terminal e cada
+  divisão de aba, as de SSH e Mosh também, nasce num escopo `kalango-aba-<token>.scope`: o
+  `systemd-run --user --scope` cria o escopo e vira o shell da aba, então o que ele inicia logo de cara já fica lá. O
+  nome não começa com `app-`, e o portal não lê dele um id de app: o que roda numa aba é o que a pessoa roda, não o
+  Terminal (com o id, todo programa de uma aba pediria em nome do Terminal, e as escolhas lembradas iriam para ele).
+  Antes cada aba ficava num escopo que o VTE pede na fatia de quem a abre, a `session.slice` do shell, fora da vigia;
+  agora o VTE não pede o dele (os dois pedidos para o mesmo processo disputariam qual vale). Se o systemd recusar o
+  escopo, a aba mostra o erro do `systemd-run` em vez de rodar fora da vigia. Um link que nenhum app instalado abre (uma
+  página da web num sistema ainda sem navegador) vai ao portal, cujo "Abrir com" diz isso e oferece a Central de Apps,
+  em vez de o clique não fazer nada. Do
+  mesmo jeito nascem os apps que o shell abre pelo nome: o Remote na página de SSH, o VirtualDesk e as ferramentas de
+  outro sistema que existirem (impressoras, calendário, Central de Software), cada um com o id dele; e, sem id, porque o
+  shell não sabe que app eles abrem, o de e-mail que o `xdg-email` chama ("Enviar por e-mail", `kalango-email-<token>`)
+  e o terminal de fora que a pessoa escolheu (`kalango-terminal-<token>`). Isso só acontece com o systemd da pessoa atendendo onde
+  o `systemd-run` o procura (`$XDG_RUNTIME_DIR/systemd/private`); sem ele o programa sobe como antes, já que um
+  `systemd-run` sem escopo não o rodaria. Ficam com o shell, por serem partes da sessão, o papel de parede, a luz
+  noturna, o leitor de tela e os comandos curtos que o próprio shell espera. Só o shell da sessão (o
+  `kalango-shell.service`) faz isso; o das sessões de desenvolvimento (`sessao/rodar.sh`, `isolada.sh`, `testar.sh`)
+  roda dentro da sessão de quem desenvolve e deixa os apps onde nascem. Os apps do sistema que o portal abre (o Editor, o Arquivos) são janelas do
+  próprio shell (o `kalango-shell editor` que o portal roda passa o arquivo ao shell e sai): não sobra processo no
+  cgroup do portal.
+- **O servidor do modelo local vai para um escopo próprio na `app.slice`** (`kalango-modelo-<pid>-<n>.scope`, sem id de app): o motor
+  que o shell roda o sobe com o `systemd-run --user --scope` (`modelo.rs`), com as mesmas condições das abas. É o
+  processo mais pesado da máquina: sob pressão o `systemd-oomd` pode encerrá-lo (o próximo pedido o sobe de novo), e um
+  reinício do shell não o leva junto com a unidade do shell. Onde o motor roda fora do shell (o serviço dos Fluxos, na
+  fatia dos agentes, que o `systemd-oomd` também vigia) nada muda.
+- **O controlador `io` é delegado ao gerenciador de cada pessoa** (o mesmo drop-in, `Delegate=`): o `IOWeight` da
+  `app.slice` e do Mind chega ao cgroup (o kernel o aplica com o BFQ ou o iocost, seção 6.3).
+- **O backend do portal do KalangoOS tem um arquivo de ativação** (`dbus-1/services/
+  org.freedesktop.impl.portal.desktop.kalango.service`, `SystemdService=kalango-shell.service`): o primeiro pedido de
+  `Settings`, que o portal faz enquanto o shell sobe, espera o shell em vez de falhar. Para isso o shell pega o nome
+  **antes** de iniciar o GTK (`portal::start_early`, numa conexão própria e numa thread própria, respondendo `Settings`
+  com o tema já lido): o GTK do próprio shell, ao iniciar, pede os ajustes ao portal, e o portal, por sua vez, esperava o
+  shell; os dois esperavam 25 s e o diário ficava com os avisos. Quando a interface sobe, a conexão principal toma o nome
+  (`REPLACE`) e os pedidos que chegaram no meio seguem para ela. A conexão de antes, que pediu o nome direto ao
+  barramento, segue de pé por 5 s passando à principal o que ainda chega a ela (o portal manda ao dono antigo até ver a
+  troca; com os descritores de arquivo do pedido, como o documento de uma impressão), e então fecha sem `ReleaseName` (um `ReleaseName` de um nome que já é do shell deixava um aviso no diário a
+  cada login). Se a conexão principal não consegue servir o portal, os pedidos guardados, e os que vierem, recebem um
+  erro na hora em vez de esperar para sempre; os `Settings` seguem respondidos.
