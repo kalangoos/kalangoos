@@ -62,7 +62,7 @@ env:
   # the native apps that live in their own repositories, at fixed commits (bump them here, in their own pull request)
   REMOTE_REF: c48d0251cc499dd798147318f10f8fc5622c9d4e
   AUDIO_REF: 3e68e3437356086e2e108d3dded0ed9ddfc688c2
-  MIND_REF: d3935ad86203bf90a28061b7155957750bd204f9
+  MIND_REF: 073b1cead9699a970d97e9d796fa74dbac989705
 
 jobs:
   binarios:
