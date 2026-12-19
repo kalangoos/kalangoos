@@ -303,8 +303,8 @@ jobs:
       - name: Chave do cache
         id: chave
         env:
-          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml') }}
-        run: echo "chave=remote-${REMOTE_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml', 'imagem/lista-crates.sh') }}
+        run: echo "chave=remote-v2-${REMOTE_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kalangoos/kalango-remote
@@ -322,6 +322,8 @@ jobs:
             apps/kalango-remote/target/release/kalango-remote-core
             apps/kalango-remote/kalangoos/.deps/bin/cloudflared
             apps/kalango-remote/kalangoos/.deps/root/usr/lib/x86_64-linux-gnu/libvpx.so.9
+            apps/kalango-remote/target/release/LICENCA-libvpx.txt
+            apps/kalango-remote/target/release/DEPENDENCIAS.txt
             pecas-manifesto/remote.txt
           key: ${{ steps.chave.outputs.chave }}
       # (no rust-cache here: the RustDesk core's target is ~5 GB and would eat the 10 GB cache budget of the repository;
@@ -347,8 +349,13 @@ jobs:
           so=kalangoos/.deps/root/usr/lib/x86_64-linux-gnu/libvpx.so.9
           cp -L "$so" "$so.tmp" && mv -f "$so.tmp" "$so"
           cd ../..
+          # (the crates and their licences, listed where they are downloaded, as in the Mind's job)
+          # (the licence of that libvpx: the copyright file of the package it came from)
+          cp apps/kalango-remote/kalangoos/.deps/root/usr/share/doc/libvpx-dev/copyright apps/kalango-remote/target/release/LICENCA-libvpx.txt
+          imagem/lista-crates.sh apps/kalango-remote > apps/kalango-remote/target/release/DEPENDENCIAS.txt
           imagem/manifesto-pecas.sh gravar remote apps/kalango-remote/target/release/kalango-remote \
-            apps/kalango-remote/target/release/kalango-remote-core apps/kalango-remote/kalangoos/.deps/bin/cloudflared "apps/kalango-remote/$so"
+            apps/kalango-remote/target/release/kalango-remote-core apps/kalango-remote/kalangoos/.deps/bin/cloudflared "apps/kalango-remote/$so" \
+            apps/kalango-remote/target/release/DEPENDENCIAS.txt apps/kalango-remote/target/release/LICENCA-libvpx.txt
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir remote
 
@@ -369,8 +376,8 @@ jobs:
       - name: Chave do cache
         id: chave
         env:
-          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml') }}
-        run: echo "chave=audio-${AUDIO_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml', 'imagem/lista-crates.sh') }}
+        run: echo "chave=audio-v2-${AUDIO_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kalangoos/kalango-audio
@@ -383,6 +390,7 @@ jobs:
         with:
           path: |
             apps/kalango-audio/target/release/kalango-audio
+            apps/kalango-audio/target/release/DEPENDENCIAS.txt
             pecas-manifesto/audio.txt
           key: ${{ steps.chave.outputs.chave }}
       - uses: ./.github/actions/preparar
@@ -394,7 +402,9 @@ jobs:
         run: |
           set -euo pipefail
           (cd apps/kalango-audio && cargo build --release --locked)
-          imagem/manifesto-pecas.sh gravar audio apps/kalango-audio/target/release/kalango-audio
+          imagem/lista-crates.sh apps/kalango-audio > apps/kalango-audio/target/release/DEPENDENCIAS.txt
+          imagem/manifesto-pecas.sh gravar audio apps/kalango-audio/target/release/kalango-audio \
+            apps/kalango-audio/target/release/DEPENDENCIAS.txt
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir audio
 
@@ -610,6 +620,8 @@ jobs:
             apps/kalango-remote/target/release/kalango-remote-core
             apps/kalango-remote/kalangoos/.deps/bin/cloudflared
             apps/kalango-remote/kalangoos/.deps/root/usr/lib/x86_64-linux-gnu/libvpx.so.9
+            apps/kalango-remote/target/release/LICENCA-libvpx.txt
+            apps/kalango-remote/target/release/DEPENDENCIAS.txt
             pecas-manifesto/remote.txt
           key: ${{ needs.remote.outputs.chave }}
           fail-on-cache-miss: true
@@ -618,6 +630,7 @@ jobs:
         with:
           path: |
             apps/kalango-audio/target/release/kalango-audio
+            apps/kalango-audio/target/release/DEPENDENCIAS.txt
             pecas-manifesto/audio.txt
           key: ${{ needs.audio.outputs.chave }}
           fail-on-cache-miss: true

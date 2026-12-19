@@ -132,6 +132,8 @@ jobs:
           bad=$(grep -rhoE '^\s*-?\s*uses:\s*[^ #]+' .github/workflows .github/actions \
             | sed -E 's/.*uses:\s*//' | grep -vE '^\./' | grep -vE '@[0-9a-f]{40}$' || true)
           if [ -n "$bad" ]; then echo "::error::ações sem commit fixo:"; echo "$bad"; exit 1; fi
+      - name: Licença, crates e código-fonte dos apps que vão na ISO
+        run: imagem/testar-inventario.sh
 
   especificacao:
     name: Especificação (OpenSpec)

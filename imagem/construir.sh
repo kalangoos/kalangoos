@@ -271,7 +271,8 @@ fi
 cat > "$C/usr/share/doc/kalango/FONTE.txt" <<FONTE
 KalangoOS: código-fonte e oferta escrita (GPLv3, seção 6)
 
-Esta imagem leva software livre sob a GPL-3.0-or-later (LICENSE, nesta pasta) e outras licenças livres.
+Esta imagem leva software livre sob a GPL-3.0-or-later (LICENSE, nesta pasta), a AGPL-3.0-only (o Kalango Remote,
+remote/LICENSE) e outras licenças livres.
 
 1. KalangoOS (shell, kalangod, agentes, instalador, tela de entrada, sessão): commit $KOS_COMMIT
    https://github.com/kalangoos/kalangoos  (a mesma versão da ISO está na página de releases, com o arquivo do fonte da marca).
@@ -279,8 +280,9 @@ Esta imagem leva software livre sob a GPL-3.0-or-later (LICENSE, nesta pasta) e 
    Niri original: https://github.com/YaLTeR/niri (GPL-3.0-or-later).
 3. Pacotes do Ubuntu: o código-fonte de cada um sai com "apt source <pacote>" (as fontes deb-src do Ubuntu).
 4. Kalango Remote, Kalango Audio, Kalango Mind, Kalango VirtualDesk: repositórios kalangoos/kalango-remote, kalango-audio,
-   kalango-mind e kalango-virtualdesk (o commit do Mind está em mind/COMMIT, nesta pasta; o fonte do VirtualDesk também
-   vai ao lado da ISO publicada, ver virtualdesk/FONTE.txt).
+   kalango-mind e kalango-virtualdesk (o commit de cada um está em remote/, audio/, mind/ e virtualdesk/COMMIT, nesta
+   pasta; ver também remote/FONTE.txt e audio/FONTE.txt; o fonte do VirtualDesk também vai ao lado da ISO publicada, ver
+   virtualdesk/FONTE.txt).
 
 Se algum desses links sair do ar, peça o código-fonte correspondente em até 3 anos a contar da distribuição desta imagem,
 abrindo uma issue no repositório do item 1; ele será enviado em meio físico ou digital pelo custo da mídia.
@@ -401,7 +403,10 @@ inventario() {  # inventario PASTA-DO-APP DESTINO-NA-CAMADA BINÁRIO
     echo "(a lista de dependências não pôde ser gerada nesta construção: cargo metadata falhou)" > "$C/$2/DEPENDENCIAS.txt"
     aviso_ou_erro "$1: sem a lista de dependências (cargo metadata --locked --offline --filter-platform x86_64-unknown-linux-gnu falhou)"
   fi
-  for f in LICENSE NOTICE; do [ -f "$1/$f" ] && install -m 644 "$1/$f" "$C/$2/$f"; done
+  # (o RustDesk, de que o Remote deriva, escreve LICENCE)
+  local lic=""; for f in LICENSE LICENCE COPYING; do [ -n "$lic" ] || [ ! -s "$1/$f" ] || lic=$1/$f; done
+  if [ -n "$lic" ]; then install -m 644 "$lic" "$C/$2/LICENSE"; else aviso_ou_erro "$1: sem o texto da licença (LICENSE)"; fi
+  if [ -f "$1/NOTICE" ]; then install -m 644 "$1/NOTICE" "$C/$2/NOTICE"; fi
   # (a procedência: o binário vem de qual commit, e a árvore e o binário estão em dia com ele?)
   local commit; commit=$(git -C "$1" rev-parse HEAD 2>/dev/null || echo desconhecido)
   echo "$commit" > "$C/$2/COMMIT"
@@ -414,9 +419,73 @@ inventario() {  # inventario PASTA-DO-APP DESTINO-NA-CAMADA BINÁRIO
   fi
   return 0
 }
+# A oferta do código-fonte de um app cujo repositório é público: o commit exato do binário (o COMMIT que o inventario
+# gravou) e, quando o fonte usa submódulos, o de cada um, que pode estar no repositório de outra pessoa.
+oferta() {  # oferta PASTA-DO-APP DESTINO-NA-CAMADA NOME LICENÇA REPOSITÓRIO
+  local commit subs; commit=$(cat "$C/$2/COMMIT" 2>/dev/null || true)
+  case $commit in
+    ""|desconhecido) aviso_ou_erro "$1: sem o commit, a oferta do código-fonte não diz qual é"; return 0 ;;
+  esac
+  subs=$(submodulos "$1" "$commit") || { aviso_ou_erro "$1: não sei o endereço ou o commit de um submódulo do fonte"; return 0; }
+  {
+    echo "$3: código-fonte e oferta escrita"
+    echo
+    echo "$3 é software livre sob a $4 (LICENSE, nesta pasta). As crates de que é feito, com a licença de cada"
+    echo "uma, estão em DEPENDENCIAS.txt; o Cargo.lock do código-fonte diz de onde vem cada uma."
+    echo "O código-fonte correspondente a este binário está em:"
+    echo "  https://github.com/$5  commit $commit"
+    [ -z "$subs" ] || printf 'e, dentro dele, nestas pastas (submódulos do git):\n%s\n' "$subs"
+    echo
+    echo "Se algum desses links sair do ar, peça o código-fonte em até 3 anos a contar da distribuição desta imagem, abrindo uma"
+    echo "issue em https://github.com/kalangoos/kalangoos ; ele será enviado em meio físico ou digital pelo custo da mídia."
+  } > "$C/$2/FONTE.txt"
+}
+submodulos() {  # submodulos PASTA COMMIT: "  pasta  endereço  commit", um por linha; falha se faltar algum dado
+  local gm key path url sha
+  gm=$(git -C "$1" show "$2:.gitmodules" 2>/dev/null) || return 0   # (não tem submódulos)
+  while read -r key path; do
+    url=$(git config -f - --get "${key%.path}.url" <<< "$gm") || return 1
+    sha=$(git -C "$1" rev-parse "$2:$path" 2>/dev/null) || return 1
+    echo "  $path  $url  commit $sha"
+  done < <(git config -f - --get-regexp '^submodule\..*\.path$' <<< "$gm")
+}
+# O que vai pronto na pasta do Remote e não é dele: o cloudflared (o binário da Cloudflare) e a libvpx do Ubuntu 24.04.
+terceiros_do_remote() {  # terceiros_do_remote PASTA-DO-APP DESTINO-NA-CAMADA
+  local versao sha apache=/usr/share/common-licenses/Apache-2.0 vpx="" f
+  versao=$(sed -n 's/^VERSAO=//p' "$1/kalangoos/scripts/cloudflared.sh" 2>/dev/null | head -1)
+  sha=$(sha256sum < "$C/usr/lib/kalango/remote/cloudflared" | cut -d' ' -f1)
+  # (a versão é a que o script do Remote fixa: só vale para o binário com a soma que está nele)
+  if [ -z "$versao" ] || ! grep -qF "$sha" "$1/kalangoos/scripts/cloudflared.sh"; then
+    aviso_ou_erro "$1: o cloudflared não é o que kalangoos/scripts/cloudflared.sh fixa: não sei de que versão é"; return 0
+  fi
+  [ -s "$apache" ] || { aviso_ou_erro "falta o texto da Apache-2.0 ($apache), a licença do cloudflared"; return 0; }
+  # (a que o job do Remote guardou, a dos pacotes que ele baixou, ou a do pacote instalado)
+  for f in "$1/target/release/LICENCA-libvpx.txt" "$1/kalangoos/.deps/root/usr/share/doc/libvpx-dev/copyright" /usr/share/doc/libvpx9/copyright; do
+    [ -n "$vpx" ] || [ ! -s "$f" ] || vpx=$f
+  done
+  [ -n "$vpx" ] || { aviso_ou_erro "$1: falta a licença da libvpx.so.9 (o copyright do pacote dela)"; return 0; }
+  {
+    echo "Programas de terceiros nesta pasta da imagem: /usr/lib/kalango/remote"
+    echo
+    echo "cloudflared $versao (Cloudflare, Apache-2.0, texto abaixo), sem mudanças. Fonte, com as bibliotecas que ele usa e a"
+    echo "licença de cada uma na pasta vendor: https://github.com/cloudflare/cloudflared/tree/$versao"
+    echo "SHA-256 $sha"
+    echo
+    echo "libvpx.so.9 (WebM Project, BSD-3-Clause, texto no fim), do pacote libvpx9 do Ubuntu 24.04, sem mudanças."
+    printf '\n==== Apache-2.0 (cloudflared)\n\n'; cat "$apache"
+    printf '\n==== libvpx\n\n'; cat "$vpx"
+  } > "$C/$2/TERCEIROS.txt"
+}
 # (Kalango Mind, GPL-3.0-or-later: a licença, o NOTICE, as crates e o commit de que os binários vieram; o código-fonte é
 # público, FONTE.txt, item 4)
-[ "${KALANGO_IMAGEM_SEM_APPS:-0}" = 1 ] || inventario "$MIND" usr/share/doc/kalango/mind "$MIND/target/release/kalango-knowd"
+if [ "${KALANGO_IMAGEM_SEM_APPS:-0}" != 1 ]; then
+  inventario "$MIND" usr/share/doc/kalango/mind "$MIND/target/release/kalango-knowd"
+  inventario "$REMOTO" usr/share/doc/kalango/remote "$REMOTO/target/release/kalango-remote"
+  oferta "$REMOTO" usr/share/doc/kalango/remote "Kalango Remote" AGPL-3.0-only kalangoos/kalango-remote
+  terceiros_do_remote "$REMOTO" usr/share/doc/kalango/remote
+  inventario "$AUDIO" usr/share/doc/kalango/audio "$AUDIO/target/release/kalango-audio"
+  oferta "$AUDIO" usr/share/doc/kalango/audio "Kalango Audio" GPL-3.0-or-later kalangoos/kalango-audio
+fi
 if quer KALANGO_IMAGEM_VIRTUALDESK "$VDESK/target/release/kalango-virtualdesk" "o Kalango VirtualDesk"; then
   install -m 755 "$VDESK/target/release/kalango-virtualdesk" "$C/usr/bin/kalango-virtualdesk"
   sed "s|^Exec=.*|Exec=kalango-virtualdesk|" "$VDESK/dist/os.kalango.VirtualDesk.desktop" > "$C/usr/share/applications/os.kalango.VirtualDesk.desktop"

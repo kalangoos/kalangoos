@@ -945,6 +945,14 @@ def mind(c, user, vm_dir):
                   and "StartupWMClass=os.kalango.Mind" in out and "ConditionUser=!@system" in out and "skel 700" in out,
                   "Mind: os três programas (sem biblioteca faltando), as unidades com o soquete ligado só para contas de gente, os limites, "
                   "o atalho, o ícone, a licença, as crates e o commit do MIND_REF da release", out)
+    # ---- the licences of the other two apps that come from repositories of their own, and where their source is
+    for app, licence, key, more in (("remote", "GNU AFFERO GENERAL PUBLIC LICENSE", "REMOTE_REF", "TERCEIROS.txt"), ("audio", "GNU GENERAL PUBLIC LICENSE", "AUDIO_REF", "")):
+        d = f"/usr/share/doc/kalango/{app}"
+        want = re.search(key + r":\s*([0-9a-f]{40})", open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github/workflows/release.yml")).read())
+        out, _ = c.run(f"for f in LICENSE DEPENDENCIAS.txt COMMIT FONTE.txt {more}; do test -s {d}/$f || echo FALTA $f; done; head -1 {d}/LICENSE; echo commit $(cat {d}/COMMIT); "
+                       f"grep -c . {d}/DEPENDENCIAS.txt; grep -o 'commit [0-9a-f]*' {d}/FONTE.txt | head -1")
+        good &= check("FALTA" not in out and licence in out and want is not None and out.count(f"commit {want.group(1)}") == 2,
+                      f"{app}: a licença, as crates e a oferta do código-fonte do commit do {key} da release", out)
     # ---- the service, on demand
     up, pid = mind_up(c, user)
     good &= up
