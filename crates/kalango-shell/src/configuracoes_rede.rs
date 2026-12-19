@@ -342,6 +342,8 @@ pub struct Rede {
     p_conectar: gtk::Button,
     p_esquecer: gtk::Button,
     p_erro: gtk::Label,
+    /// what `p_erro` says is that the connection failed: no longer true once the network is in use
+    connection_failed: Cell<bool>,
     escolhida: RefCell<Option<String>>,
     /// the cable chosen in the Ethernet tab (its device), and whether the virtual interfaces show
     cabo_escolhido: RefCell<Option<String>>,
@@ -545,7 +547,7 @@ impl Rede {
         pf.append(&fa);
         painel.add_named(&pf, Some("firewall"));
         let r = Rc::new(Rede { moldura: m, corpo, painel, grade, desligado, p_nome, p_estado, p_ip, p_ip_linha, p_vel, p_seg, p_auto, p_auto_linha, p_limitada,
-            p_limitada_linha, p_agentes, p_agentes_linha, p_conectar, p_esquecer, p_erro, escolhida: RefCell::default(), cabo_escolhido: RefCell::default(), virtuais: Cell::new(false), cabos, vpns, e_info,
+            p_limitada_linha, p_agentes, p_agentes_linha, p_conectar, p_esquecer, p_erro, connection_failed: Cell::new(false), escolhida: RefCell::default(), cabo_escolhido: RefCell::default(), virtuais: Cell::new(false), cabos, vpns, e_info,
             v_info, proxy_modos, proxy_host, proxy_porta, proxy_url, proxy_manual, proxy_auto, fw_sw, fw_estado, fw_regras, fw_porta, leitura: RefCell::default(),
             lendo: Cell::new(false), ocupado: Rc::default(), timer: RefCell::default() });
         r.ligar(c, &ligar, &importar, &salvar_proxy, &permitir);
@@ -855,6 +857,10 @@ impl Rede {
             self.lendo.set(false);
             return;
         };
+        // (NetworkManager tries a saved network again by itself)
+        if r.em_uso && self.connection_failed.get() {
+            self.erro("");
+        }
         self.p_nome.set_text(&r.ssid);
         self.p_estado.set_text(&if r.em_uso {
             let agora = glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0);
@@ -906,6 +912,7 @@ impl Rede {
     }
 
     fn erro(&self, e: &str) {
+        self.connection_failed.set(false);
         self.p_erro.set_text(e);
         self.p_erro.set_visible(!e.is_empty());
     }
@@ -1011,7 +1018,10 @@ impl Rede {
                     match r.rede_escolhida().filter(|x| refused(&e) && x.ssid == ssid) {
                         // the password was wrong: the dialog asks again, in coral
                         Some(rede) => r.pedir_senha(&rede, true),
-                        None => r.erro(&failure(&e)),
+                        None => {
+                            r.erro(&failure(&e));
+                            r.connection_failed.set(true);
+                        }
                     }
                 }
             }
