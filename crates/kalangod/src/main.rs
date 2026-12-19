@@ -167,12 +167,7 @@ fn main() {
                 })
             }
         }
-        ["cofre", "listar"] => {
-            for n in cofre::list() {
-                println!("{n}");
-            }
-            Ok(())
-        }
+        ["cofre", "listar"] => cofre::list().map(|names| names.iter().for_each(|n| println!("{n}"))),
         ["tela", acao @ ("pessoa" | "parar" | "estado")] => rpc("kalango/tela", json!({"acao": acao})).map(|v| println!("{v}")),
         ["quem"] => rpc("kalango/quem", json!({})).map(|v| println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default())),
         ["ferramentas"] => rpc("tools/list", json!({})).map(|v| {

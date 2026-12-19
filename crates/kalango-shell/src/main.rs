@@ -47,6 +47,7 @@ mod fluxo_modelo;
 mod arquivos;
 mod desktop_files;
 mod bloqueio;
+mod kept;
 mod limite;
 mod fences;
 mod latex_block;
@@ -1102,6 +1103,12 @@ fn main() -> glib::ExitCode {
                 return 0;
             }
             *shell.borrow_mut() = Some(iniciar(app));
+            // (every secret is in a temporary file of the vault, when the process writing it was killed)
+            std::thread::spawn(|| {
+                if let Err(e) = kalango_files::Secrets::at(glib::user_data_dir().join("kalango/cofre.json")).sweep() {
+                    eprintln!("kalango-shell: cofre: {e}");
+                }
+            });
             std::mem::forget(app.hold());
         }
         if let Some(s) = shell.borrow().as_ref() {
@@ -1109,5 +1116,7 @@ fn main() -> glib::ExitCode {
         }
         0
     });
-    app.run()
+    let code = app.run();
+    kept::settle_now();
+    code
 }

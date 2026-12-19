@@ -70,7 +70,9 @@ pub fn node<'a>(nodes: &'a [Node], name: &str, kind: &str) -> &'a Node {
 /// A GTK test's own world: XDG folders, HOME and fonts of its own (Inter found where the system's fontconfig finds
 /// it, only read), Portuguese, the shell's style sheet in the dark theme. None: KALANGO_TESTE_GTK not set (the test is skipped).
 pub fn isolated(name: &str) -> Option<PathBuf> {
-    std::env::var_os("KALANGO_TESTE_GTK")?;
+    if !crate::gtk_test::wanted() {
+        return None;
+    }
     let dir = std::env::temp_dir().join(format!("kalango-ouro-{name}-{}", std::process::id()));
     for d in ["config", "data/applications", "share", "etc", "cache", "state", "home", "fc", "run"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();

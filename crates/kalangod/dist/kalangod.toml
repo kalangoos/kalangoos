@@ -4,6 +4,7 @@ state_dir = "/var/lib/kalango"
 # pastas que nenhum agente acessa, em nenhum nível (~ = casa de quem chama): as chaves, o chaveiro e o cofre, e o que
 # decide o que os agentes podem fazer — a configuração do KalangoOS (permissões, conectores, acesso remoto, atalhos),
 # a plataforma de agentes, as máquinas do VirtualDesk, as conversas, os modelos, a memória e o uso do orçamento
+# (o que o kalangod protege sempre, policy.rs: esta lista só acrescenta. Um arquivo antigo, sem alguma, a recebe ao ligar)
 protected_paths = ["~/.ssh", "~/.gnupg", "~/.local/share/keyrings",
   "~/.config/kalango", "~/.config/kalango-remote", "~/.local/share/kalango/fluxos", "~/.local/share/kalango/virtualdesk",
   "~/.local/bin/kalango-virtualdesk", "~/.local/lib/kalango-virtualdesk",
@@ -14,6 +15,10 @@ protected_paths = ["~/.ssh", "~/.gnupg", "~/.local/share/keyrings",
   # memórias antigas o motor dos agentes já propôs ao Mind (uma pasta só dela, com o arquivo temporário de cada
   # gravação dentro: um agente que a escrevesse as daria por levadas)
   "~/.local/share/kalango/mind", "%t/kalango/mind-confirm", "~/.local/share/kalango/memoria-migrada",
+  # o Flatpak da pessoa: uma exceção global alarga o que um app criativo aberto pelo kalangod vê
+  "~/.local/share/flatpak/overrides", "~/.config/flatpak",
+  # a pasta do cofre: os segredos cifrados e o arquivo de cada gravação
+  "~/.local/share/kalango/cofre.json.d", "~/.local/share/kalango/cofre.tmp",
   "/etc/shadow", "/etc/gshadow"]
 # aprovação presencial: precisa vir de um terminal (ou, quando existir, da tela de aprovação do compositor)
 approval_requires_tty = true

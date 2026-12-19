@@ -306,7 +306,7 @@ impl Rotinas {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(&p, serde_json::to_string_pretty(&self.to_value(typed_key().as_deref())).unwrap_or_default());
+        let _ = kalango_files::replace_read(&p, serde_json::to_string_pretty(&self.to_value(typed_key().as_deref())).unwrap_or_default());
     }
 
     fn to_value(&self, key: Option<&[u8]>) -> Value {

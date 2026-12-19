@@ -68,6 +68,7 @@ fn slider(range: (u32, u32), value: u32, debug: &str, set: impl Fn(u32) + 'stati
         v.set_text(&n.to_string());
         set(n);
     });
+    crate::kept::slider(&scale);
     b
 }
 
@@ -338,8 +339,9 @@ fn advanced(p: &AgentPrefs) -> Tab {
     scale.connect_value_changed(move |s| {
         let n = s.value().round() as u32;
         value.set_text(&n.to_string());
-        agent_prefs::update(|p| p.steps_per_request = n);
+        agent_prefs::update_sliding(|p| p.steps_per_request = n);
     });
+    crate::kept::slider(&scale);
     c.append(&row);
     let sub = left(tr("how many actions the agent may take for one request before it stops and tells you"), "cfg-sub");
     sub.set_wrap(true);
@@ -350,9 +352,9 @@ fn advanced(p: &AgentPrefs) -> Tab {
     // the conversation's memory (the engine's window and summary, docs/CONTEXTO.md)
     let c = card(tr("CONVERSATION MEMORY"));
     c.append(&option_row(tr("Remember the last exchanges whole"), tr("the older ones become a summary; the agent still finds what was said in them"),
-        &slider(agent_prefs::KEEP_RANGE, p.keep_exchanges, "ajustes trocas-mantidas", |n| agent_prefs::update(|p| p.keep_exchanges = n))));
+        &slider(agent_prefs::KEEP_RANGE, p.keep_exchanges, "ajustes trocas-mantidas", |n| agent_prefs::update_sliding(|p| p.keep_exchanges = n))));
     c.append(&option_row(tr("Summarize long conversations every"), tr("exchanges since the last summary · at 0, nothing is summarized and the older ones only leave the window"),
-        &slider(agent_prefs::COMPACT_RANGE, p.compact_every, "ajustes resumir-a-cada", |n| agent_prefs::update(|p| p.compact_every = n))));
+        &slider(agent_prefs::COMPACT_RANGE, p.compact_every, "ajustes resumir-a-cada", |n| agent_prefs::update_sliding(|p| p.compact_every = n))));
     col.append(&c);
 
     let c = card(tr("CONVERSATIONS"));

@@ -528,9 +528,7 @@ impl InputPage {
         if depois == antes {
             return;
         }
-        if let Err(e) = input::save(&depois) {
-            eprintln!("kalango-shell: entrada: {e}");
-        }
+        input::save_later(&antes, &depois);
         let s = depois;
         if let Some(t) = self.save_timer.borrow_mut().take() {
             t.remove();
@@ -553,6 +551,9 @@ impl InputPage {
     }
 
     fn connect_signals(self: &Rc<Self>) {
+        for s in [&self.rate, &self.panel_rate, &self.delay, &self.mouse_speed, &self.tp_speed, &self.scroll] {
+            crate::kept::slider(s);
+        }
         let pick = |d: &gtk::DropDown, w: Weak<InputPage>, table: &'static [(&'static str, &'static str, &'static str)], f: fn(&mut input::InputSettings, String)| {
             d.connect_selected_notify(move |d| {
                 let Some(p) = w.upgrade() else { return };
