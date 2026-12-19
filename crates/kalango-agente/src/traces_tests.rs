@@ -2923,6 +2923,8 @@ fn a_conversation_older_than_the_permission_for_text_stays_without_it() {
     for (began, text) in [(0, false), (999, false), (1000, false), (1001, true)] {
         let before = rx.spans().len();
         let t = begin_at(&s, &cfg, began, "PEDIDO-TEXTO");
+        // (it does not even take the text in: the queue is the second check)
+        assert_eq!(t.0.as_ref().unwrap().content, text, "{began}");
         full_turn(&t, "DITO-ANTES", "arquivos.listar", "RESULTADO-TEXTO");
         s.sink.flush(Duration::from_secs(10));
         let got = rx.spans().split_off(before);
