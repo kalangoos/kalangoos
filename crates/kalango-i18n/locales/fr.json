@@ -6472,5 +6472,6 @@
  "There is more below: scroll to the end to allow": "Il y a plus bas : faites défiler jusqu’à la fin pour autoriser",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "cette action est trop grande pour que la personne la vérifie (plus de {n} Kio) : rien n’a été demandé ni fait ; divisez-la en actions plus petites",
  "refused without asking: {caller} asked for {tool} with a request too large to review": "refusé sans demander : {caller} a demandé {tool} avec une requête trop grande pour être vérifiée",
- "It took too long and was stopped.": "L'opération a pris trop de temps et a été arrêtée."
+ "It took too long and was stopped.": "L'opération a pris trop de temps et a été arrêtée.",
+ "The network let this computer in but gave it no address. Try again, or restart the access point.": "Le réseau a accepté cet ordinateur, mais ne lui a pas donné d’adresse. Réessayez ou redémarrez le point d’accès."
 }

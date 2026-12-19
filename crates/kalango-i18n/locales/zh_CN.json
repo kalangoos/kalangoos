@@ -6472,5 +6472,6 @@
  "There is more below: scroll to the end to allow": "下方还有内容：滚动到末尾才能允许",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "此操作太大，无法由本人审阅（超过 {n} KiB）：未询问也未执行任何操作；请拆分为更小的操作",
  "refused without asking: {caller} asked for {tool} with a request too large to review": "未询问即拒绝：{caller} 以过大无法审阅的请求调用 {tool}",
- "It took too long and was stopped.": "耗时过长，已停止。"
+ "It took too long and was stopped.": "耗时过长，已停止。",
+ "The network let this computer in but gave it no address. Try again, or restart the access point.": "网络已接受此电脑，但未分配地址。请重试，或重启接入点。"
 }

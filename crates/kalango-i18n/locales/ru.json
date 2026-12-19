@@ -6472,5 +6472,6 @@
  "There is more below: scroll to the end to allow": "Ниже есть ещё: прокрутите до конца, чтобы разрешить",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "это действие слишком велико, чтобы человек мог его проверить (больше {n} КиБ): ничего не спрошено и ничего не сделано; разделите его на меньшие действия",
  "refused without asking: {caller} asked for {tool} with a request too large to review": "отклонено без вопроса: {caller} запросил {tool} со слишком большим запросом для проверки",
- "It took too long and was stopped.": "Операция заняла слишком много времени и была остановлена."
+ "It took too long and was stopped.": "Операция заняла слишком много времени и была остановлена.",
+ "The network let this computer in but gave it no address. Try again, or restart the access point.": "Сеть приняла этот компьютер, но не выдала ему адрес. Повторите попытку или перезапустите точку доступа."
 }

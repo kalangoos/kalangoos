@@ -25,6 +25,27 @@ pub fn nmcli() -> String {
     std::env::var("KALANGO_NMCLI").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "nmcli".into())
 }
 
+/// What nmcli says went wrong. Before it come warnings and the questions it could not ask: one that names the password stays
+/// there also when the person then typed the right one and something else failed.
+fn error_line(e: &str) -> &str {
+    e.lines().rev().find_map(|l| l.trim().strip_prefix("Error: ")).unwrap_or(e).trim()
+}
+
+/// Whether the network did not take the password.
+fn refused(e: &str) -> bool {
+    let e = error_line(e);
+    e.contains("Secrets were required") || e.contains("password") || e.contains("wireless-security.psk")
+}
+
+/// The failure in words for the person.
+fn failure(e: &str) -> String {
+    let e = error_line(e);
+    if e.contains("IP configuration could not be reserved") {
+        return tr("The network let this computer in but gave it no address. Try again, or restart the access point.").into();
+    }
+    e.to_string()
+}
+
 /// Whether nmcli answers these only when the network does.
 fn waits_for_the_network(args: &[&str]) -> bool {
     matches!(args, ["connection", "up" | "down", ..] | ["device", "connect" | "disconnect", ..] | ["device", "wifi", "connect", ..])
@@ -954,11 +975,10 @@ impl Rede {
                     if depurando() {
                         eprintln!("debug rede: não conectou {ssid}: {e}");
                     }
-                    let recusada = e.contains("Secrets were required") || e.contains("password");
-                    match r.rede_escolhida().filter(|x| recusada && x.ssid == ssid) {
+                    match r.rede_escolhida().filter(|x| refused(&e) && x.ssid == ssid) {
                         // the password was wrong: the dialog asks again, in coral
                         Some(rede) => r.pedir_senha(&rede, true),
-                        None => r.erro(&e),
+                        None => r.erro(&failure(&e)),
                     }
                 }
             }
@@ -1273,6 +1293,17 @@ fn proxy_settings(esquema: &str) -> Option<gio::Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_password_taken_late_is_not_a_wrong_password() {
+        let warning = "Warning: password for '802-11-wireless-security.psk' not given in 'passwd-file' and nmcli cannot ask without '--ask' option.\n";
+        assert!(refused(&format!("{warning}Error: Connection activation failed: Secrets were required, but not provided.")));
+        assert!(refused("Error: 802-11-wireless-security.psk: property is invalid."));
+        let no_address = format!("{warning}Error: Connection activation failed: IP configuration could not be reserved (no available address, timeout, etc.).");
+        assert!(!refused(&no_address) && !failure(&no_address).contains("Error") && !failure(&no_address).contains("password"));
+        assert_eq!(failure("Error: No network with SSID 'x' found."), "No network with SSID 'x' found.");
+        assert_eq!(failure("took too long"), "took too long");
+    }
 
     #[test]
     fn only_what_waits_for_the_network_may_take_long() {
