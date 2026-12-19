@@ -82,7 +82,7 @@ pub(crate) fn human(bytes: u64) -> String {
 
 fn sh(prog: &str, args: &[&str]) -> Option<String> {
     // the C locale: the programs' labels are read here (lscpu, timedatectl)
-    let o = std::process::Command::new(prog).args(args).env("LC_ALL", "C").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    let o = kalango_proc::command(prog).args(args).env("LC_ALL", "C").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
@@ -2005,7 +2005,7 @@ impl SystemPage {
             cancel.add_css_class("cfg-botao");
             let (w, id2) = (Rc::downgrade(self), id.clone());
             cancel.connect_clicked(move |_| {
-                let _ = std::process::Command::new("cancel").arg(&id2).status();
+                let _ = kalango_proc::command("cancel").arg(&id2).status();
                 if let Some(p) = w.upgrade() {
                     p.refresh_printers();
                 }
@@ -2020,7 +2020,7 @@ impl SystemPage {
         test.connect_clicked(move |_| {
             let page = ["/usr/share/cups/data/testprint", "/usr/share/cups/data/default-testpage.pdf"].iter().find(|f| Path::new(f).is_file()).map(|s| s.to_string());
             if let Some(f) = page {
-                let _ = std::process::Command::new("lp").args(["-d", &name, &f]).status();
+                let _ = kalango_proc::command("lp").args(["-d", &name, &f]).status();
             }
         });
         bs.append(&test);
@@ -2030,7 +2030,7 @@ impl SystemPage {
         pause.add_css_class("cfg-botao");
         let (w, name) = (Rc::downgrade(self), p.name.clone());
         pause.connect_clicked(move |_| {
-            let _ = std::process::Command::new(if paused { "cupsenable" } else { "cupsdisable" }).arg(&name).status();
+            let _ = kalango_proc::command(if paused { "cupsenable" } else { "cupsdisable" }).arg(&name).status();
             if let Some(p) = w.upgrade() {
                 p.refresh_printers();
             }
@@ -2043,7 +2043,7 @@ impl SystemPage {
         duplex.set_active(opts.contains("sides=two-sided"));
         let name = p.name.clone();
         duplex.connect_state_set(move |_, v| {
-            let _ = std::process::Command::new("lpoptions").args(["-p", &name, "-o", if v { "sides=two-sided-long-edge" } else { "sides=one-sided" }]).status();
+            let _ = kalango_proc::command("lpoptions").args(["-p", &name, "-o", if v { "sides=two-sided-long-edge" } else { "sides=one-sided" }]).status();
             glib::Propagation::Proceed
         });
         self.printer_panel.append(&row(tr("Both sides by default"), None, &duplex));
@@ -2054,7 +2054,7 @@ impl SystemPage {
         def.connect_state_set(move |_, on| {
             if on {
                 // the person's own default (lpoptions), no administrator needed
-                let _ = std::process::Command::new("lpoptions").args(["-d", &name]).status();
+                let _ = kalango_proc::command("lpoptions").args(["-d", &name]).status();
                 if let Some(p) = w.upgrade() {
                     p.refresh_printers();
                 }

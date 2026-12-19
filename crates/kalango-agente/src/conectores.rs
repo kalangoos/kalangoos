@@ -11,7 +11,7 @@ use crate::kalangod::Tool;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
@@ -86,7 +86,7 @@ impl Conector {
     /// Starts the connector through kalangod's bridge, does the MCP handshake and lists its tools.
     pub fn abrir(manifesto: &std::path::Path) -> Result<Conector, String> {
         let nome = manifesto.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut child = Command::new(kalangod_bin()).args(["conector", "rodar"]).arg(manifesto)
+        let mut child = kalango_proc::command(kalangod_bin()).args(["conector", "rodar"]).arg(manifesto)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("kalangod: {e}"))?;
         let w = child.stdin.take().ok_or("stdin")?;
         let out = child.stdout.take().ok_or("stdout")?;
@@ -117,7 +117,7 @@ impl Conector {
     /// A connector for the tests, with these tools: a process that only echoes what it is sent (no MCP server).
     #[cfg(test)]
     pub fn for_tests(nome: &str, tools: Vec<Tool>) -> Conector {
-        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("cat");
+        let mut child = kalango_proc::command("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("cat");
         let w = child.stdin.take().expect("stdin");
         let out = child.stdout.take().expect("stdout");
         let (tx, r) = channel();

@@ -142,7 +142,7 @@ fn virtualdesk(peer: &Peer, args: &[&str]) -> Result<Value, String> {
 /// agent — whatever the call (turning on, a snapshot with memory, a command that starts it).
 fn virtualdesk_on(peer: &Peer, args: &[&str], blocked: Option<&str>) -> Result<Value, String> {
     let exe = program(peer).ok_or_else(|| tr("Kalango VirtualDesk is not installed").to_string())?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = kalango_proc::command(exe);
     cmd.args(args).env("KALANGO_CHAMADOR", &peer.exe);
     if nix::unistd::geteuid().is_root() && peer.uid != 0 {
         use std::os::unix::process::CommandExt;
@@ -444,7 +444,7 @@ mod tests {
     #[test]
     fn virtualdesk_s_test_variables_reach_it_only_from_a_test_kalangod() {
         let removed = |test: bool| {
-            let mut c = Command::new("true");
+            let mut c = kalango_proc::command("true");
             c.env("KALANGO_VIRTUALDESK_TEST_HOME", "/tmp/x").env("KALANGO_VIRTUALDESK_DIR", "/tmp/y");
             strip_test_env(&mut c, test);
             c.get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().to_string()).collect::<Vec<_>>()

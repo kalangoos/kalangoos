@@ -13,11 +13,17 @@ url = "2"
 kalango-files = { path = "../kalango-files" }
 kalango-i18n = { path = "../kalango-i18n" }
 kalango-d1 = { path = "../kalango-d1" }
+kalango-modelos = { path = "../kalango-modelos" }
+kalango-proc = { path = "../kalango-proc" }
 base64 = "0.22"
 unicode-normalization = "0.1"
 libc = "0.2"
 ring = "0.17"
 toml = "0.8"
+
+# (denied in the program itself, src/main.rs; the tests of tests/ start what they like)
+[lints.clippy]
+disallowed_methods = "allow"
 
 [dev-dependencies]
 tempfile = "3"

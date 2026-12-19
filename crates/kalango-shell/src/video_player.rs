@@ -181,7 +181,7 @@ pub fn find_chapters_now(path: &Path, bin: &Path) -> Result<Vec<(f64, String)>, 
         if media::png(f, &tmp).is_ok() {
             // (the model's answer only — an error is no name; a model starting up gets one more try)
             for attempt in 0..2 {
-                let out = std::process::Command::new(bin).args(["--json", "ver"]).arg(&tmp).arg(question).stderr(std::process::Stdio::null()).output();
+                let out = kalango_proc::command(bin).args(["--json", "ver"]).arg(&tmp).arg(question).stderr(std::process::Stdio::null()).output();
                 let v = out.ok().and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()).unwrap_or_default();
                 if v["tipo"] == "visao" {
                     title = v["texto"].as_str().unwrap_or("").to_string();
@@ -1438,7 +1438,7 @@ fn transcribe(samples: &[i16]) -> Result<String, String> {
     static N: AtomicU32 = AtomicU32::new(0);
     let f = std::env::temp_dir().join(format!("kalango-video-fala-{}-{}.wav", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     std::fs::write(&f, media::wav(samples)).map_err(|e| e.to_string())?;
-    let o = std::process::Command::new(crate::voz::agent_binary()).args(["--json", "transcrever"]).arg(&f).stderr(std::process::Stdio::piped()).output();
+    let o = kalango_proc::command(crate::voz::agent_binary()).args(["--json", "transcrever"]).arg(&f).stderr(std::process::Stdio::piped()).output();
     let _ = std::fs::remove_file(&f);
     let o = o.map_err(|e| e.to_string())?;
     // (the words only: an error is said as one, never shown as a caption)
@@ -1452,7 +1452,7 @@ fn transcribe(samples: &[i16]) -> Result<String, String> {
 
 fn ask_agent(cmd: &str, input: &serde_json::Value) -> Result<serde_json::Value, String> {
     use std::io::Write;
-    let mut c = std::process::Command::new(crate::voz::agent_binary()).arg(cmd).stdin(std::process::Stdio::piped())
+    let mut c = kalango_proc::command(crate::voz::agent_binary()).arg(cmd).stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     c.stdin.take().ok_or("stdin")?.write_all(input.to_string().as_bytes()).map_err(|e| e.to_string())?;
     let o = c.wait_with_output().map_err(|e| e.to_string())?;

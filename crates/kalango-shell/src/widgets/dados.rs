@@ -7,7 +7,6 @@ use gtk::glib;
 use gtk::prelude::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -100,7 +99,7 @@ fn nome_curto(n: &str) -> String {
 }
 
 fn gpu() -> Option<Gpu> {
-    if let Ok(o) = Command::new("nvidia-smi").args(["--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"]).output() {
+    if let Ok(o) = kalango_proc::command("nvidia-smi").args(["--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"]).output() {
         if o.status.success() {
             let s = String::from_utf8_lossy(&o.stdout);
             let c: Vec<&str> = s.lines().next()?.split(',').map(str::trim).collect();
@@ -146,7 +145,7 @@ fn memoria() -> (f64, f64) {
 
 /// The active connection: (name, kind, device). NetworkManager first; else the device of the default route.
 fn conexao() -> Option<(String, String, String)> {
-    if let Ok(o) = Command::new("nmcli").args(["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"]).output() {
+    if let Ok(o) = kalango_proc::command("nmcli").args(["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"]).output() {
         for l in String::from_utf8_lossy(&o.stdout).lines() {
             // NAME may contain escaped colons ("\:")
             let campos: Vec<String> = l.replace("\\:", "\u{1}").split(':').map(|c| c.replace('\u{1}', ":")).collect();
@@ -186,7 +185,7 @@ fn temp_cpu() -> Option<f64> {
 
 /// The person's disks: real filesystems on real devices, one per device, "/" first.
 fn discos() -> Vec<Disco> {
-    let Ok(o) = Command::new("df").args(["-B1", "--output=source,fstype,size,used,target"]).output() else { return vec![] };
+    let Ok(o) = kalango_proc::command("df").args(["-B1", "--output=source,fstype,size,used,target"]).output() else { return vec![] };
     let mut v: Vec<(String, Disco)> = Vec::new();
     for l in String::from_utf8_lossy(&o.stdout).lines().skip(1) {
         let c: Vec<&str> = l.split_whitespace().collect();

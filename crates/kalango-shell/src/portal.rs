@@ -921,7 +921,7 @@ mod tests {
     fn private_bus() -> Option<(Bus, String)> {
         use std::io::BufRead;
         let mut daemon = ["/usr/bin/dbus-daemon", "dbus-daemon"].into_iter().find_map(|d| {
-            std::process::Command::new(d)
+            kalango_proc::command(d)
                 .args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())

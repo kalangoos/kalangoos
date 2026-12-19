@@ -673,7 +673,7 @@ pub fn program_command(what: &str, program: impl AsRef<std::ffi::OsStr>) -> std:
 }
 
 fn command_of(argv: Vec<String>) -> std::process::Command {
-    let mut c = std::process::Command::new(&argv[0]);
+    let mut c = kalango_proc::command(&argv[0]);
     c.args(&argv[1..]);
     c
 }
@@ -1199,13 +1199,13 @@ mod app_scope_tests {
                 }
                 let s = std::fs::read_to_string(&path).unwrap();
                 for app in [
-                    "Command::new(\"xdg-email\")",
-                    "Command::new(\"gnome-calendar\")",
-                    "Command::new(\"gnome-control-center\")",
-                    "Command::new(\"gnome-software\")",
-                    "Command::new(t)",
-                    "Command::new(&t)",
-                    "Command::new(&bin).spawn()",
+                    "kalango_proc::command(\"xdg-email\")",
+                    "kalango_proc::command(\"gnome-calendar\")",
+                    "kalango_proc::command(\"gnome-control-center\")",
+                    "kalango_proc::command(\"gnome-software\")",
+                    "kalango_proc::command(t)",
+                    "kalango_proc::command(&t)",
+                    "kalango_proc::command(&bin).spawn()",
                 ] {
                     assert!(!s.contains(app), "{}: {app} starts an app outside a scope: apps::app_command", path.display());
                 }

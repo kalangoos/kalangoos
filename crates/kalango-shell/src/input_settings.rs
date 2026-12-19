@@ -282,7 +282,7 @@ mod tests {
         s.layouts.push(Layout { layout: "us".into(), variant: "intl".into() });
         std::fs::write(d.join("entrada.kdl"), kdl(&s)).unwrap();
         std::fs::write(d.join("niri.kdl"), "include \"entrada.kdl\"\n").unwrap();
-        let out = std::process::Command::new(&niri).args(["validate", "--config"]).arg(d.join("niri.kdl")).output().unwrap();
+        let out = kalango_proc::command(&niri).args(["validate", "--config"]).arg(d.join("niri.kdl")).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let _ = std::fs::remove_dir_all(&d);
     }

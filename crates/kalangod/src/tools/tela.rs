@@ -750,15 +750,15 @@ for line in sys.stdin:
     /// Runs `tool` with `args` through the real tool (its session, its rules, its helper requests) against the stand-in
     /// helper; returns where each key went.
     fn keys_through_the_tool(tool: fn(&Ctx, &Value) -> Result<Out, String>, args: Value, opens: bool) -> Vec<String> {
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
         let d = tempfile::tempdir().unwrap();
         let niri = d.path().join("niri-test");
         std::fs::copy("/bin/sleep", &niri).unwrap();
-        let mut compositor = Command::new(&niri).arg("60").spawn().unwrap();
+        let mut compositor = kalango_proc::command(&niri).arg("60").spawn().unwrap();
         let script = d.path().join("helper.py");
         std::fs::write(&script, FAKE_HELPER).unwrap();
         let log = d.path().join("keys.log");
-        let child = Command::new("python3")
+        let child = kalango_proc::command("python3")
             .arg(&script)
             .arg(compositor.id().to_string())
             .arg(&log)

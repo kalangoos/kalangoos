@@ -6,6 +6,10 @@ publish = false
 license.workspace = true
 description = "KalangoOS · MCP do sistema: deixa os agentes nativos operarem o sistema com níveis de poder, aprovação, auditoria e desfazer"
 
+# (denied in the program itself, src/main.rs; the tests of tests/ and build.rs start what they like)
+[lints.clippy]
+disallowed_methods = "allow"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -24,6 +28,7 @@ base64 = "0.22"
 getrandom = "0.2"
 kalango-files = { path = "../kalango-files" }
 kalango-i18n = { path = "../kalango-i18n" }
+kalango-proc = { path = "../kalango-proc" }
 kalango-d1 = { path = "../kalango-d1" }
 kalango-craft = { path = "../kalango-craft" }
 pdf-extract = "0.12.1"

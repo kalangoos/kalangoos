@@ -995,7 +995,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("config")).unwrap();
         std::fs::write(dir.join("config/mimeapps.list"), "[Default Applications]\ntext/markdown=kalango-teste-a.desktop\nimage/png=eog.desktop\n")
             .unwrap();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
+        let out = kalango_proc::command(std::env::current_exe().unwrap())
             .args(["--exact", "app_chooser::tests::remembering_in_the_child", "--nocapture", "--test-threads=1"])
             .env("KALANGO_ABRIR_COM_FILHO", "1")
             .env("XDG_DATA_HOME", dir.join("data"))

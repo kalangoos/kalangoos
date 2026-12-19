@@ -37,7 +37,7 @@ fn bt(args: &[&str]) -> Result<String, String> {
     if !adapter_present() {
         return Err("no Bluetooth adapter".into());
     }
-    let o = crate::sistema::output_timeout(std::process::Command::new(bluetoothctl()).args(args).env("LC_ALL", "C"), crate::sistema::STATUS_LIMIT)
+    let o = crate::sistema::output_timeout(kalango_proc::command(bluetoothctl()).args(args).env("LC_ALL", "C"), crate::sistema::STATUS_LIMIT)
         .map_err(|e| e.to_string())?;
     let saida = String::from_utf8_lossy(&o.stdout).into_owned();
     // bluetoothctl answers 0 even when it fails: its "Failed"/"not available" lines say so
@@ -98,7 +98,7 @@ fn ler() -> Leitura {
         }
     }
     // the headphones' codec, from PipeWire (its sinks carry the device's address)
-    if let Ok(o) = std::process::Command::new("pactl").args(["list", "sinks"]).env("LC_ALL", "C").output() {
+    if let Ok(o) = kalango_proc::command("pactl").args(["list", "sinks"]).env("LC_ALL", "C").output() {
         let t = String::from_utf8_lossy(&o.stdout);
         let (mut mac, mut codec) = (String::new(), String::new());
         for linha in t.lines().chain(std::iter::once("Sink #")) {
@@ -699,7 +699,7 @@ impl Bluetooth {
         }
         let _ = kalango_files::replace(&p, conteudo);
         std::thread::spawn(|| {
-            let _ = std::process::Command::new("systemctl").args(["--user", "restart", "wireplumber"]).status();
+            let _ = kalango_proc::command("systemctl").args(["--user", "restart", "wireplumber"]).status();
         });
     }
 }

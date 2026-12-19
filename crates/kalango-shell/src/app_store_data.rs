@@ -315,7 +315,7 @@ pub fn shelf() -> Vec<ShelfEntry> {
 
 /// What Flatpak has installed (both installations).
 pub fn flatpak_installed() -> HashSet<String> {
-    let Ok(o) = std::process::Command::new(flatpak()).args(["list", "--app", "--columns=application"]).stderr(std::process::Stdio::null()).output() else {
+    let Ok(o) = kalango_proc::command(flatpak()).args(["list", "--app", "--columns=application"]).stderr(std::process::Stdio::null()).output() else {
         return HashSet::new();
     };
     String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.split('\t').next()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
@@ -323,7 +323,7 @@ pub fn flatpak_installed() -> HashSet<String> {
 
 /// The remotes the person has in their own installation (an install there needs no administrator).
 pub fn user_remotes() -> HashSet<String> {
-    let Ok(o) = std::process::Command::new(flatpak()).args(["remotes", "--user", "--columns=name"]).stderr(std::process::Stdio::null()).output() else {
+    let Ok(o) = kalango_proc::command(flatpak()).args(["remotes", "--user", "--columns=name"]).stderr(std::process::Stdio::null()).output() else {
         return HashSet::new();
     };
     String::from_utf8_lossy(&o.stdout).lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()

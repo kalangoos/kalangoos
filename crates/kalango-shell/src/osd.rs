@@ -150,14 +150,14 @@ fn mostrar(glifo: &str, cor: &str, texto: &str, nivel: Option<f64>, detalhe: &st
 
 /// wpctl's "Volume: 0.62 [MUTED]" of a node.
 fn ler_volume(no: &str) -> Option<(f64, bool)> {
-    let o = std::process::Command::new(crate::configuracoes_som::comando("wpctl")).args(["get-volume", no]).output().ok()?;
+    let o = kalango_proc::command(crate::configuracoes_som::comando("wpctl")).args(["get-volume", no]).output().ok()?;
     let t = String::from_utf8_lossy(&o.stdout);
     let v: f64 = t.split_whitespace().nth(1)?.parse().ok()?;
     Some((v, t.contains("MUTED")))
 }
 
 fn wpctl(args: &[&str]) {
-    let _ = std::process::Command::new(crate::configuracoes_som::comando("wpctl")).args(args).status();
+    let _ = kalango_proc::command(crate::configuracoes_som::comando("wpctl")).args(args).status();
 }
 
 /// `kalango-shell osd …`: the key's change, then its card.
@@ -187,8 +187,8 @@ pub fn comando(args: &[String]) {
         }
         ["brilho", passo] => {
             let (sinal, n) = passo.split_at(1);
-            let ok = std::process::Command::new("brightnessctl").args(["-q", "set", &format!("{n}%{sinal}")]).status().is_ok_and(|s| s.success());
-            let atual = std::process::Command::new("brightnessctl").args(["-m", "info"]).output().ok()
+            let ok = kalango_proc::command("brightnessctl").args(["-q", "set", &format!("{n}%{sinal}")]).status().is_ok_and(|s| s.success());
+            let atual = kalango_proc::command("brightnessctl").args(["-m", "info"]).output().ok()
                 .and_then(|o| String::from_utf8_lossy(&o.stdout).split(',').nth(3).and_then(|p| p.trim_end_matches('%').parse::<f64>().ok()));
             match (ok, atual) {
                 (true, Some(p)) => mostrar("sol", "#E5C98C", tr("Brightness"), Some(p / 100.0), ""),

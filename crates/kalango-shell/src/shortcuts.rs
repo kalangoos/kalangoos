@@ -366,7 +366,7 @@ mod tests {
         let own = vec![Custom { keys: "Mod+Shift+T".into(), name: "Projeto \"x\"".into(), command: "cd ~ && echo \"oi\"".into() }];
         std::fs::write(d.join("atalhos.kdl"), kdl(&c, &own, "/x/kalango-shell", "kgx")).unwrap();
         std::fs::write(d.join("niri.kdl"), "binds {\n    Mod+Q { close-window; }\n}\ninclude \"atalhos.kdl\"\n").unwrap();
-        let out = std::process::Command::new(&niri).args(["validate", "--config"]).arg(d.join("niri.kdl")).output().unwrap();
+        let out = kalango_proc::command(&niri).args(["validate", "--config"]).arg(d.join("niri.kdl")).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let _ = std::fs::remove_dir_all(&d);
     }

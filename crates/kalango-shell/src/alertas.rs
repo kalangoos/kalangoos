@@ -19,7 +19,7 @@ fn debug() -> bool {
 /// What can be freed without touching anything of the person's: the caches (not KalangoOS's own) and the trash.
 fn liberavel() -> u64 {
     let du = |p: &Path| -> u64 {
-        std::process::Command::new("du").args(["-sb", &p.display().to_string()]).output().ok()
+        kalango_proc::command("du").args(["-sb", &p.display().to_string()]).output().ok()
             .and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().next().and_then(|n| n.parse().ok())).unwrap_or(0)
     };
     let cache = gtk::glib::user_cache_dir();

@@ -36,7 +36,7 @@ pub fn comando(nome: &str) -> String {
 }
 
 fn executar(nome: &str, args: &[&str]) -> Result<String, String> {
-    let o = crate::sistema::output_timeout(std::process::Command::new(comando(nome)).args(args).env("LC_ALL", "C"), crate::sistema::STATUS_LIMIT)
+    let o = crate::sistema::output_timeout(kalango_proc::command(comando(nome)).args(args).env("LC_ALL", "C"), crate::sistema::STATUS_LIMIT)
         .map_err(|e| e.to_string())?;
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
@@ -341,7 +341,7 @@ fn spatial_processes() -> Vec<i32> {
 
 fn stop_spatial() {
     for pid in spatial_processes() {
-        let _ = std::process::Command::new("kill").arg(pid.to_string()).status();
+        let _ = kalango_proc::command("kill").arg(pid.to_string()).status();
     }
 }
 
@@ -353,7 +353,7 @@ fn start_spatial(target: &str) -> Result<(), String> {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     kalango_files::replace_state(&f, spatial_conf(target, tr("Spatial audio"))).map_err(|e| e.to_string())?;
-    std::process::Command::new(pipewire_cmd()).arg("-c").arg(&f)
+    kalango_proc::command(pipewire_cmd()).arg("-c").arg(&f)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .spawn().map(|_| ()).map_err(|e| e.to_string())
 }
@@ -450,7 +450,7 @@ context.modules = [
         let _ = std::fs::remove_file(&p);
     }
     std::thread::spawn(|| {
-        let _ = std::process::Command::new("systemctl").args(["--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"]).status();
+        let _ = kalango_proc::command("systemctl").args(["--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"]).status();
     });
 }
 
@@ -882,7 +882,7 @@ impl Som {
             return;
         }
         self.parar_medidor();
-        let Ok(mut filho) = std::process::Command::new(comando("pw-record")).args(["--target", &id.to_string(), "--rate", "8000", "--channels", "1", "--format", "s16", "-"])
+        let Ok(mut filho) = kalango_proc::command(comando("pw-record")).args(["--target", &id.to_string(), "--rate", "8000", "--channels", "1", "--format", "s16", "-"])
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return };
         let Some(mut saida) = filho.stdout.take() else { return };
         let medida = self.medida.clone();

@@ -6,6 +6,10 @@ publish = false
 license.workspace = true
 description = "KalangoOS · shell: barra superior, dock, área de trabalho, barra de comando e menu de energia sobre o niri (layer-shell)"
 
+# (denied in the program itself, src/main.rs; the tests of tests/ and build.rs start what they like)
+[lints.clippy]
+disallowed_methods = "allow"
+
 [dependencies]
 gtk = { package = "gtk4", version = "0.9", features = ["v4_14"] }
 gtk4-layer-shell = "0.5"
@@ -22,6 +26,7 @@ ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 kalango-movimento = { path = "../kalango-movimento" }
 kalango-files = { path = "../kalango-files" }
 kalango-i18n = { path = "../kalango-i18n" }
+kalango-proc = { path = "../kalango-proc" }
 kalango-d1 = { path = "../kalango-d1" }
 kalango-craft = { path = "../kalango-craft" }
 # the compositor's idle notifications (ext-idle-notify-v1): the screens go dark, the computer suspends

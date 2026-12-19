@@ -1156,6 +1156,8 @@ dependencies = [
  "kalango-d1",
  "kalango-files",
  "kalango-i18n",
+ "kalango-modelos",
+ "kalango-proc",
  "libc",
  "ring",
  "serde_json",
@@ -1267,6 +1269,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kalango-proc"
+version = "0.1.2"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "kalango-shell"
 version = "0.1.2"
 dependencies = [
@@ -1282,6 +1291,7 @@ dependencies = [
  "kalango-i18n",
  "kalango-modelos",
  "kalango-movimento",
+ "kalango-proc",
  "kalango-sons",
  "landlock",
  "libc",
@@ -1336,6 +1346,7 @@ dependencies = [
  "kalango-d1",
  "kalango-files",
  "kalango-i18n",
+ "kalango-proc",
  "landlock",
  "libc",
  "nix",

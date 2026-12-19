@@ -562,7 +562,7 @@ impl NewAgentPage {
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || -> Result<Value, String> {
             use std::io::Write;
-            let mut c = std::process::Command::new(crate::voz::agent_binary()).arg("agente-de-descricao").stdin(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(crate::voz::agent_binary()).arg("agente-de-descricao").stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
             c.stdin.as_mut().ok_or("stdin")?.write_all(frase.as_bytes()).map_err(|e| e.to_string())?;
             drop(c.stdin.take());

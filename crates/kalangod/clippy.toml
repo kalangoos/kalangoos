@@ -1,0 +1,9 @@
+# Clippy reads the nearest file only: the options of the workspace's, and the one way to start a process.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+type-complexity-threshold = 500
+too-many-arguments-threshold = 10
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "use kalango_proc::command: the child must not inherit what this process was started with" },
+]

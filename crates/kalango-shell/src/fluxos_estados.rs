@@ -292,7 +292,7 @@ fn open_log(src: &LogSource, w: &gtk::Widget) {
             let dir = glib::user_runtime_dir().join("kalango");
             let _ = std::fs::create_dir_all(&dir);
             let f = dir.join("kalango-fluxos-registro.txt");
-            let out = std::process::Command::new("journalctl").args(["--user", "-u", "kalango-fluxos.service", "-n", "500", "--no-pager", "-o", "short-iso"]).output();
+            let out = kalango_proc::command("journalctl").args(["--user", "-u", "kalango-fluxos.service", "-n", "500", "--no-pager", "-o", "short-iso"]).output();
             let text = match out {
                 Ok(o) if !o.stdout.is_empty() => String::from_utf8_lossy(&o.stdout).to_string(),
                 Ok(o) => String::from_utf8_lossy(&o.stderr).to_string(),
@@ -305,7 +305,7 @@ fn open_log(src: &LogSource, w: &gtk::Widget) {
     // the system's own Editor (the running shell takes the command: `kalango-shell editor PATH`)
     let _ = w;
     if let Ok(me) = std::env::current_exe() {
-        let _ = std::process::Command::new(me).arg("editor").arg(&path).spawn();
+        let _ = kalango_proc::command(me).arg("editor").arg(&path).spawn();
     }
 }
 
@@ -332,7 +332,7 @@ pub fn service_offline(retry: impl Fn() + 'static) -> gtk::Box {
         // socket activation brings the service back on the next connection: restarting the socket is enough
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let out = std::process::Command::new("systemctl").args(["--user", "restart", "kalango-fluxos.socket"]).output();
+            let out = kalango_proc::command("systemctl").args(["--user", "restart", "kalango-fluxos.socket"]).output();
             let _ = tx.send(match out {
                 Ok(o) if o.status.success() => Ok(()),
                 Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),

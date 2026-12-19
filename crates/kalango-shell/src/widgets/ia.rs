@@ -308,7 +308,7 @@ pub fn privacidade() -> gtk::Widget {
         }
         let (titulo, tela, mic, env) = (titulo.clone(), tela.clone(), mic.clone(), env.clone());
         crate::lateral::em_segundo_plano(|| {
-            let o = std::process::Command::new("pw-dump").output().ok().map(|o| observadores(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default();
+            let o = kalango_proc::command("pw-dump").output().ok().map(|o| observadores(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default();
             (o, enviado_hoje())
         }, move |(o, enviado): (Observadores, u64)| {
             titulo.set_text(match (o.tela.is_empty(), o.microfone.is_empty()) {

@@ -988,7 +988,7 @@ impl Spaces {
         let fallback = pedido.chars().take(24).collect::<String>();
         crate::lateral::em_segundo_plano(move || {
             use std::io::Write;
-            let mut c = std::process::Command::new(&bin).arg("espaco").stdin(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(&bin).arg("espaco").stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
             c.stdin.take()?.write_all(input.as_bytes()).ok()?;
             let o = c.wait_with_output().ok()?;

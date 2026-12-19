@@ -126,7 +126,7 @@ pub fn set_buttons_left(left: bool) {
         }
         return;
     }
-    let ok = std::process::Command::new("gsettings").args(["set", "org.gnome.desktop.wm.preferences", "button-layout", button_layout(left)])
+    let ok = kalango_proc::command("gsettings").args(["set", "org.gnome.desktop.wm.preferences", "button-layout", button_layout(left)])
         .stdin(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
     if debug() {
         eprintln!("debug janelas: botões à {}{}", if left { "esquerda" } else { "direita" }, if ok { "" } else { " (gsettings falhou)" });

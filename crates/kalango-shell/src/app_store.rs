@@ -709,7 +709,7 @@ impl AppStore {
         let user = !self.user_remotes.borrow().is_empty();
         glib::spawn_future_local(async move {
             let ok = gio::spawn_blocking(move || {
-                std::process::Command::new(data::flatpak()).args([if user { "--user" } else { "--system" }, "update", "--appstream", "--noninteractive"])
+                kalango_proc::command(data::flatpak()).args([if user { "--user" } else { "--system" }, "update", "--appstream", "--noninteractive"])
                     .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
             }).await.unwrap_or(false);
             if debug() {
@@ -1046,7 +1046,7 @@ impl AppStore {
                 }
                 let r = match &it2.desktop {
                     Some(d) => crate::apps::launch_with(d.upcast_ref(), &[], gdk::Display::default().map(|d| d.app_launch_context()).as_ref().map(|c| c.upcast_ref())),
-                    None => std::process::Command::new(data::flatpak()).args(["run", &it2.id]).spawn().map(|_| ()).map_err(|e| e.to_string()),
+                    None => kalango_proc::command(data::flatpak()).args(["run", &it2.id]).spawn().map(|_| ()).map_err(|e| e.to_string()),
                 };
                 if let Err(e) = r {
                     eprintln!("kalango-shell: abrir {}: {e}", it2.id);
@@ -1237,7 +1237,7 @@ impl AppStore {
         let (permille, finished, error) = (job.permille.clone(), job.finished.clone(), job.error.clone());
         std::thread::spawn(move || {
             let r = (|| -> Result<(), String> {
-                let mut child = std::process::Command::new(data::flatpak()).args(&args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+                let mut child = kalango_proc::command(data::flatpak()).args(&args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
                     .spawn().map_err(|e| e.to_string())?;
                 let mut err_text = String::new();
                 if let Some(mut out) = child.stdout.take() {
@@ -1312,7 +1312,7 @@ impl AppStore {
         let w = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let v = gio::spawn_blocking(|| {
-                std::process::Command::new(data::flatpak()).args(["remote-ls", "--updates", "--app", "--columns=application"]).stderr(std::process::Stdio::null()).output()
+                kalango_proc::command(data::flatpak()).args(["remote-ls", "--updates", "--app", "--columns=application"]).stderr(std::process::Stdio::null()).output()
                     .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with("Application")).collect::<Vec<_>>())
                     .unwrap_or_default()
             }).await.unwrap_or_default();

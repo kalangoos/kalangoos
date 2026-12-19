@@ -16,7 +16,6 @@ use crate::peer::Peer;
 use crate::policy::{Effect, Level};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::process::Command;
 
 pub fn tools() -> Vec<Tool> {
     use Effect::*;
@@ -203,7 +202,7 @@ fn service(peer: &Peer, method: &str, params: &Value) -> Result<Value, String> {
         return call_socket(&socket(peer), Some(peer.uid), method, params);
     }
     let exe = program(peer).ok_or_else(|| tr("the agents platform (kalango-fluxos) is not installed").to_string())?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = kalango_proc::command(exe);
     cmd.args(["chamar", method, &params.to_string(), "--socket", &socket(peer)]);
     // (not root here: a development session, where the service is this user's own: nothing to drop)
     let o = cmd.output().map_err(|e| e.to_string())?;

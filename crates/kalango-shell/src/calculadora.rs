@@ -762,7 +762,7 @@ impl Calculadora {
         let t2 = text.clone();
         crate::lateral::em_segundo_plano(move || {
             use std::io::Write;
-            let mut c = std::process::Command::new(&bin).arg("conta").stdin(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(&bin).arg("conta").stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
             c.stdin.take()?.write_all(t2.as_bytes()).ok()?;
             let o = c.wait_with_output().ok()?;

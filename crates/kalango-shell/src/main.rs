@@ -14,6 +14,8 @@
 //!   kalango-shell conversar TEXTO uma conversa nova na Central de agentes, com esse pedido
 //!   kalango-shell sair            encerra o shell
 
+#![deny(clippy::disallowed_methods)]
+
 mod agent_editor;
 mod agent_prefs;
 mod ajustes_chaves;
@@ -944,7 +946,7 @@ fn iniciar(app: &gtk::Application) -> Rc<Shell> {
     // development and test sessions)
     configuracoes_acessibilidade::aplicar();
     if configuracoes_acessibilidade::ligado("leitor_de_tela") && std::env::var_os("KALANGO_SHELL_DEV").is_none() {
-        let _ = std::process::Command::new("orca").arg("--replace").stdin(std::process::Stdio::null()).spawn();
+        let _ = kalango_proc::command("orca").arg("--replace").stdin(std::process::Stdio::null()).spawn();
     }
     // NetworkManager asks the shell for Wi-Fi passwords (its secret agent; not in the development session)
     nm_agent::start();

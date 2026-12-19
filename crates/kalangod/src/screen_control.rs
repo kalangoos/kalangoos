@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -89,7 +89,7 @@ pub fn session_env(pid: i32, uid: u32) -> Result<Vec<(String, String)>, String> 
 /// (no PR_SET_PDEATHSIG: that follows the thread that started it, and each client's connection is a thread).
 pub fn start_helper(cfg: &Config, peer: &Peer) -> Result<Helper, String> {
     let env = session_env(peer.pid, peer.uid)?;
-    let mut cmd = Command::new(&cfg.tela_auxiliar);
+    let mut cmd = kalango_proc::command(&cfg.tela_auxiliar);
     cmd.env_clear().envs(env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let (uid, gid) = (peer.uid, peer.gid);
     let root = nix::unistd::geteuid().is_root();
@@ -397,7 +397,7 @@ mod tests {
     use super::*;
 
     fn session(uid: u32) -> Session {
-        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = kalango_proc::command("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (stdin, stdout) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
         let pid = child.id() as i32;
         Session {

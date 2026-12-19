@@ -323,7 +323,7 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
             let src_arg = format!("{}{}", from.display(), if from.is_dir() { "/" } else { "" });
             // (a folder's content goes into the piece folder; a single file goes in under its own name)
             let staged_to = if from.is_dir() { piece_dir.clone() } else { piece_dir.join(to.file_name().unwrap_or_default()) };
-            let child = std::process::Command::new("rsync").args(["-a", "--ignore-existing", &format!("--chown={owner}"), "--info=progress2", "--no-inc-recursive", &src_arg, &staged_to.display().to_string()])
+            let child = kalango_proc::command("rsync").args(["-a", "--ignore-existing", &format!("--chown={owner}"), "--info=progress2", "--no-inc-recursive", &src_arg, &staged_to.display().to_string()])
                 .env("LC_ALL", "C").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
             let Ok(mut child) = child else { error = Some("rsync".to_string()); break };
             let mut piece = 0u64;

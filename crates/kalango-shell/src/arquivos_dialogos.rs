@@ -829,7 +829,7 @@ impl Arquivos {
         let nomes: Vec<String> = sel.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || {
-            std::process::Command::new("zip").arg("-rqy").arg(&zip).args(&nomes).current_dir(&pai).status().map(|s| s.success()).unwrap_or(false).then_some(zip)
+            kalango_proc::command("zip").arg("-rqy").arg(&zip).args(&nomes).current_dir(&pai).status().map(|s| s.success()).unwrap_or(false).then_some(zip)
         }, move |r| {
             let Some(a) = w.upgrade() else { return };
             match r {
@@ -856,9 +856,9 @@ impl Arquivos {
                 return None;
             }
             let ok = if zip {
-                std::process::Command::new("unzip").arg("-q").arg(&pp).arg("-d").arg(&destino).status()
+                kalango_proc::command("unzip").arg("-q").arg(&pp).arg("-d").arg(&destino).status()
             } else {
-                std::process::Command::new("tar").arg("-xf").arg(&pp).arg("-C").arg(&destino).status()
+                kalango_proc::command("tar").arg("-xf").arg(&pp).arg("-C").arg(&destino).status()
             }.map(|s| s.success()).unwrap_or(false);
             if !ok {
                 let _ = std::fs::remove_dir_all(&destino);
@@ -1296,10 +1296,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("pasta")).unwrap();
         std::fs::write(d.join("pasta/a.txt"), "oi").unwrap();
-        let ok = std::process::Command::new("zip").arg("-rqy").arg("pasta.zip").arg("pasta").current_dir(&d).status().unwrap().success();
+        let ok = kalango_proc::command("zip").arg("-rqy").arg("pasta.zip").arg("pasta").current_dir(&d).status().unwrap().success();
         assert!(ok);
         std::fs::create_dir_all(d.join("saida")).unwrap();
-        assert!(std::process::Command::new("unzip").arg("-q").arg(d.join("pasta.zip")).arg("-d").arg(d.join("saida")).status().unwrap().success());
+        assert!(kalango_proc::command("unzip").arg("-q").arg(d.join("pasta.zip")).arg("-d").arg(d.join("saida")).status().unwrap().success());
         assert_eq!(std::fs::read_to_string(d.join("saida/pasta/a.txt")).unwrap(), "oi");
         let _ = std::fs::remove_dir_all(&d);
     }

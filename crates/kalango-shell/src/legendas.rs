@@ -114,9 +114,9 @@ fn laco(parar: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<String>) {
         n = n.wrapping_add(1);
         let wav = dir.join(format!("legenda-{}-{n}.wav", std::process::id()));
         let mut cmd = match std::env::var_os("KALANGO_GRAVADOR") {
-            Some(p) => std::process::Command::new(p),
+            Some(p) => kalango_proc::command(p),
             None => {
-                let mut c = std::process::Command::new("pw-record");
+                let mut c = kalango_proc::command("pw-record");
                 // what the computer plays (the default output's monitor), as the speech model wants it
                 c.args(["--rate", "16000", "--channels", "1", "--format", "s16", "-P", "{ stream.capture.sink=true }"]);
                 c
@@ -148,7 +148,7 @@ fn laco(parar: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<String>) {
             break;
         }
         if !silencio(&wav) {
-            if let Ok(o) = std::process::Command::new(&bin).arg("transcrever").arg(&wav).stdin(std::process::Stdio::null()).output() {
+            if let Ok(o) = kalango_proc::command(&bin).arg("transcrever").arg(&wav).stdin(std::process::Stdio::null()).output() {
                 let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
                 if o.status.success() && !t.is_empty() && tx.send(t).is_err() {
                     let _ = std::fs::remove_file(&wav);

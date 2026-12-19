@@ -314,7 +314,7 @@ pub fn dispositivos() -> gtk::Widget {
     let (l, vivo) = (lista.clone(), q.downgrade());
     a_cada(&q, 60, move || {
         let (l, ultimo, vivo) = (l.clone(), ultimo.clone(), vivo.clone());
-        crate::lateral::em_segundo_plano(|| std::process::Command::new("upower").arg("-d").output().ok().map(|o| baterias(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default(), move |bs| {
+        crate::lateral::em_segundo_plano(|| kalango_proc::command("upower").arg("-d").output().ok().map(|o| baterias(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default(), move |bs| {
             if vivo.upgrade().is_none() || ultimo.borrow().as_ref() == Some(&bs) {
                 return;
             }

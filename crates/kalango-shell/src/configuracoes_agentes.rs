@@ -149,7 +149,7 @@ pub fn session_started() {
     if ajustes()["modelo_ao_iniciar"].as_bool() != Some(true) {
         return;
     }
-    let _ = std::process::Command::new(crate::voz::agent_binary()).arg("modelo").stdin(std::process::Stdio::null())
+    let _ = kalango_proc::command(crate::voz::agent_binary()).arg("modelo").stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
     if depurando() {
         eprintln!("debug agentes-ia: carregando o modelo ao iniciar");

@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -253,7 +253,7 @@ fn remote_with(peer: &Peer, args: &[&str], exe: &Path, deadline: Duration) -> Re
 /// `confine`: run as the person with a clean environment (what kalangod does when it is root).
 fn remote_confined(peer: &Peer, args: &[&str], exe: &Path, deadline: Duration, confine: bool) -> Result<Value, String> {
     use std::os::unix::process::CommandExt;
-    let mut cmd = Command::new(exe);
+    let mut cmd = kalango_proc::command(exe);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     if confine {
         let run = format!("/run/user/{}", peer.uid);
