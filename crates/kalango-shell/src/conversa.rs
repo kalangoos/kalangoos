@@ -4039,8 +4039,7 @@ mod tests {
     /// records the lines it gets), and so does a request left in the composer while the agent is busy.
     #[test]
     fn conversa_gtk_sends_what_she_did_not_type_as_not_hers() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();

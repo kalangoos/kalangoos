@@ -68,16 +68,16 @@ pub fn node<'a>(nodes: &'a [Node], name: &str, kind: &str) -> &'a Node {
 }
 
 /// A GTK test's own world: XDG folders, HOME and fonts of its own (Inter found where the system's fontconfig finds
-/// it, only read), Portuguese, the shell's style sheet in the dark theme. None: no display (the test is skipped).
+/// it, only read), Portuguese, the shell's style sheet in the dark theme. None: KALANGO_TESTE_GTK not set (the test is skipped).
 pub fn isolated(name: &str) -> Option<PathBuf> {
     std::env::var_os("KALANGO_TESTE_GTK")?;
     let dir = std::env::temp_dir().join(format!("kalango-ouro-{name}-{}", std::process::id()));
     for d in ["config", "data/applications", "share", "etc", "cache", "state", "home", "fc", "run"] {
-        std::fs::create_dir_all(dir.join(d)).ok()?;
+        std::fs::create_dir_all(dir.join(d)).unwrap();
     }
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir.join("run"), std::fs::Permissions::from_mode(0o700)).ok()?;
+        std::fs::set_permissions(dir.join("run"), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     // (asked before the environment changes: where Inter is for the person's fontconfig)
     let inter = kalango_proc::command("fc-match")
@@ -90,7 +90,7 @@ pub fn isolated(name: &str) -> Option<PathBuf> {
     let fonts = format!(
         "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n<include ignore_missing=\"yes\">/etc/fonts/fonts.conf</include>\n{}<cachedir>{}</cachedir>\n</fontconfig>\n",
         inter.map(|d| format!("<dir>{}</dir>\n", d.display())).unwrap_or_default(), dir.join("fc").display());
-    std::fs::write(dir.join("fonts.conf"), fonts).ok()?;
+    std::fs::write(dir.join("fonts.conf"), fonts).unwrap();
     // (the person's home, before the test's takes its place)
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         let files = [".config/mimeapps.list", ".local/share/applications/mimeapps.list", ".local/share/flatpak/db", ".local/share/kalango/mind"];
@@ -116,8 +116,8 @@ pub fn isolated(name: &str) -> Option<PathBuf> {
     ] {
         std::env::set_var(k, v);
     }
-    gtk::init().ok()?;
-    crate::tema::iniciar(&gdk::Display::default()?);
+    assert!(crate::gtk_test::started());
+    crate::tema::iniciar(&gdk::Display::default().unwrap());
     Some(dir)
 }
 

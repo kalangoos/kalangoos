@@ -626,8 +626,7 @@ mod tests {
     /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- --test-threads=1 typed_input_gtk`
     #[test]
     fn typed_input_gtk_marks_what_did_not_come_from_her_keys() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         let none = gdk::ModifierType::empty();
