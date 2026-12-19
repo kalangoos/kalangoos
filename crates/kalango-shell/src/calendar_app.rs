@@ -1241,7 +1241,7 @@ impl CalendarApp {
                     if let Some(d) = f.parent() {
                         let _ = std::fs::create_dir_all(d);
                     }
-                    match std::fs::write(&f, format!("# {}\n\n{}\n", trf("Agenda: {title}", &[("title", title.clone())]), text)) {
+                    match kalango_files::replace(&f, format!("# {}\n\n{}\n", trf("Agenda: {title}", &[("title", title.clone())]), text)) {
                         Ok(()) => {
                             if debug() {
                                 eprintln!("debug calendario: pauta salva «{}» ({} caracteres)", f.display(), text.chars().count());

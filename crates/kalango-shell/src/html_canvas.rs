@@ -651,7 +651,7 @@ impl HtmlCanvas {
         }
         let Some(path) = self.file() else { return };
         let before = self.history.borrow()[i - 1].1.clone();
-        if std::fs::write(&path, &before).is_ok() {
+        if kalango_files::replace(&path, &before).is_ok() {
             if debug() {
                 eprintln!("debug canvas: desfeito para a versão {i}");
             }

@@ -3072,6 +3072,7 @@
  "The block's data (JSON)": "I dati del blocco (JSON)",
  "The changes show in the live preview": "Le modifiche appaiono nell'anteprima dal vivo",
  "The choice could not be saved.": "Non è stato possibile salvare la scelta.",
+ "another program is using the file": "un altro programma sta usando il file",
  "The choice is recorded in the installed system and can be changed later in Settings.": "La scelta viene registrata nel sistema installato e si può cambiare in seguito nelle Impostazioni.",
  "The choice is recorded in the installed system. The token goes to the key vault, never as plain text.": "La scelta viene registrata nel sistema installato. Il token va nella cassaforte delle chiavi, mai in chiaro.",
  "The clipboard keeps your copies, never a password manager's secrets.": "Gli appunti conservano le tue copie, mai i segreti di un gestore di password.",

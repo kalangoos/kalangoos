@@ -37,13 +37,14 @@ pub fn pendente() -> Option<Value> {
 }
 
 fn marcar_feito() {
-    let _lock = kalango_files::lock(arquivo()).ok();
-    let mut v: Value = std::fs::read(arquivo()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
-    v["feito"] = json!(true);
-    if let Some(d) = arquivo().parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = kalango_files::replace_read(arquivo(), serde_json::to_string_pretty(&v).unwrap_or_default());
+    crate::kept::change(arquivo(), move || {
+        let mut v: Value = std::fs::read(arquivo()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
+        v["feito"] = json!(true);
+        if let Some(d) = arquivo().parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        kalango_files::replace_read(arquivo(), serde_json::to_string_pretty(&v).unwrap_or_default())
+    });
 }
 
 const PASSOS: &[&str] = &[n_("Hello"), n_("Appearance"), n_("Agents")];

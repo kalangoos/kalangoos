@@ -15,6 +15,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{fchown, DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 /// Writes a setting: a temporary file in the same folder, on the disk before it takes the name. The file keeps its mode,
 /// owner and access list, and a link to it stays a link (the file it leads to is the one replaced). What cannot be kept, or a file the
@@ -98,31 +99,54 @@ impl Drop for Lock {
     }
 }
 
-/// The lock of a file (`<name>.lock` beside it), waiting for whoever has it. Its folder is made when it is not there.
+/// How long a change waits for whoever has the lock: a change takes milliseconds, and a program that holds it and does not let
+/// go must not stop the others for good.
+const WAIT: Duration = Duration::from_secs(2);
+/// The same for the secrets: many connectors may keep theirs at once, and nobody else reaches their lock.
+const SECRETS_WAIT: Duration = Duration::from_secs(20);
+
+/// The lock of a file (`<name>.lock` beside it), waiting up to 2 s for whoever has it ([`ErrorKind::TimedOut`] then). Its
+/// folder is made when it is not there. Without the lock the change must not be made: it would undo somebody else's.
 pub fn lock(path: impl AsRef<Path>) -> Result<Lock> {
-    let path = behind_links(path.as_ref())?;
+    lock_at(beside(path.as_ref())?, WAIT)?.ok_or_else(busy)
+}
+
+/// [`lock`] without any wait, for the thread of a screen: `None` while somebody else has it.
+pub fn try_lock(path: impl AsRef<Path>) -> Result<Option<Lock>> {
+    lock_at(beside(path.as_ref())?, Duration::ZERO)
+}
+
+fn busy() -> Error {
+    Error::new(ErrorKind::TimedOut, "another program is using the file")
+}
+
+fn beside(path: &Path) -> Result<PathBuf> {
+    let path = behind_links(path)?;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
     let mut at = path.into_os_string();
     at.push(".lock");
-    lock_at(at.into())
+    Ok(at.into())
 }
 
-fn lock_at(at: PathBuf) -> Result<Lock> {
+fn lock_at(at: PathBuf, wait: Duration) -> Result<Option<Lock>> {
     if HELD.with(|h| h.borrow().contains(&at)) {
-        return Ok(Lock { file: None, at, _here: PhantomData });
+        return Ok(Some(Lock { file: None, at, _here: PhantomData }));
     }
+    let until = Instant::now() + wait;
     let f = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&at)?;
     // SAFETY: flock on a descriptor `f` owns.
-    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        let e = Error::last_os_error();
-        if e.kind() != ErrorKind::Interrupted {
-            return Err(e);
+    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        match Error::last_os_error() {
+            e if e.kind() == ErrorKind::Interrupted => {}
+            e if e.kind() != ErrorKind::WouldBlock => return Err(e),
+            _ if Instant::now() >= until => return Ok(None),
+            _ => std::thread::sleep(Duration::from_millis(5)),
         }
     }
     HELD.with(|h| h.borrow_mut().push(at.clone()));
-    Ok(Lock { file: Some(f), at, _here: PhantomData })
+    Ok(Some(Lock { file: Some(f), at, _here: PhantomData }))
 }
 
 /// A file of secrets, a JSON object. What its changes leave on the disk besides it (the lock, the temporary file, which has
@@ -143,7 +167,7 @@ impl Secrets {
     fn lock(&self) -> Result<Lock> {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.room)?;
         std::fs::set_permissions(&self.room, std::fs::Permissions::from_mode(0o700))?;
-        lock_at(self.room.join("lock"))
+        lock_at(self.room.join("lock"), SECRETS_WAIT)?.ok_or_else(busy)
     }
 
     /// Reads, changes and writes the secrets, one at a time among every process. Secrets that cannot be read are an error,
@@ -176,6 +200,17 @@ impl Secrets {
         let left = std::fs::read_dir(&self.room).into_iter().flatten().flatten().map(|e| e.path());
         for p in left.filter(|p| p.extension().is_some_and(|x| x == "tmp")).chain([self.file.with_extension("tmp")]) {
             let _ = std::fs::remove_file(p);
+        }
+        // (the file is a link to another disk: see `write`)
+        let Some((dir, name)) = behind_links(&self.file).ok().filter(|p| *p != self.file).and_then(|p| Some((p.parent()?.to_path_buf(), p.file_name()?.to_owned()))) else {
+            return;
+        };
+        let start = format!(".{}.", name.to_string_lossy());
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with(&start) && n.ends_with(".tmp") {
+                let _ = std::fs::remove_file(e.path());
+            }
         }
     }
 }
@@ -246,8 +281,16 @@ fn same_access(f: &File, mode: u32, list: Option<Vec<u8>>) -> Result<()> {
     f.set_permissions(std::fs::Permissions::from_mode(mode))
 }
 
-/// `room`: where the temporary file is made, when not beside the file (the same disk).
+/// `room`: where the temporary file is made, when not beside the file. A file on another disk than its room (the person keeps
+/// hers elsewhere, behind a link) cannot take a name from there: the temporary file is made beside it then.
 fn write(path: &Path, bytes: &[u8], sync: bool, private: bool, room: Option<&Path>) -> Result<()> {
+    match write_from(path, bytes, sync, private, room) {
+        Err(e) if room.is_some() && e.raw_os_error() == Some(libc::EXDEV) => write_from(path, bytes, sync, private, None),
+        done => done,
+    }
+}
+
+fn write_from(path: &Path, bytes: &[u8], sync: bool, private: bool, room: Option<&Path>) -> Result<()> {
     let path = behind_links(path)?;
     let old = match std::fs::metadata(&path) {
         // (a device, as /dev/null: there is nothing to replace)
@@ -523,6 +566,54 @@ mod tests {
     }
 
     /// Several threads reading, changing and writing one file: no change is lost; the same thread takes the lock twice.
+    /// A lock somebody does not let go of: a screen knows at once, a change waits for a while and gives up, and neither goes
+    /// on without it. Free again, both have it.
+    #[test]
+    fn a_lock_that_is_held_is_waited_for_only_so_long() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.json");
+        let (held, is_held) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let g = f.clone();
+        let other = std::thread::spawn(move || {
+            let l = lock(&g).unwrap();
+            held.send(()).unwrap();
+            gone.recv().unwrap();
+            drop(l);
+        });
+        is_held.recv().unwrap();
+        let t = Instant::now();
+        assert!(try_lock(&f).unwrap().is_none());
+        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
+        let t = Instant::now();
+        assert_eq!(lock(&f).err().map(|e| e.kind()), Some(ErrorKind::TimedOut));
+        assert!(t.elapsed() >= WAIT && t.elapsed() < WAIT * 3, "{:?}", t.elapsed());
+        go.send(()).unwrap();
+        other.join().unwrap();
+        let mine = try_lock(&f).unwrap();
+        assert!(mine.is_some() && lock(&f).is_ok(), "free, and again in the same thread");
+    }
+
+    /// The secrets behind a link to another disk: kept there, the link stays, and nothing is left beside them.
+    #[test]
+    fn secrets_on_another_disk_are_kept() {
+        let here = tempfile::tempdir().unwrap();
+        let there = tempfile::tempdir_in("/dev/shm").unwrap();
+        let dev = |p: &Path| std::fs::metadata(p).unwrap().dev();
+        assert_ne!(dev(here.path()), dev(there.path()), "this test needs two disks");
+        let (link, real) = (here.path().join("cofre.json"), there.path().join("meu.json"));
+        std::fs::write(&real, r#"{"a": "1"}"#).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        // (left by a change cut in the middle)
+        std::fs::write(there.path().join(".meu.json.1-1.tmp"), "{}").unwrap();
+        Secrets::at(&link).change(|m| m.insert("b".into(), Value::from("2"))).unwrap();
+        assert_eq!(read_json(&real).unwrap().unwrap(), serde_json::json!({"a": "1", "b": "2"}));
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(names(there.path()), ["meu.json"]);
+        assert_eq!(names(&here.path().join("cofre.json.d")), ["lock"]);
+        assert_eq!(std::fs::metadata(&real).unwrap().mode() & 0o777, 0o600);
+    }
+
     #[test]
     fn changes_under_the_lock_are_not_lost() {
         let dir = tempfile::tempdir().unwrap();

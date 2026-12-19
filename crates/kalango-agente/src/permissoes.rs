@@ -338,14 +338,14 @@ fn load_at(p: &std::path::Path) -> Settings {
 
 thread_local! {
     /// the lock this thread holds between `load_for_update` and `save` (or `release`)
-    static HELD: std::cell::RefCell<Option<kalango_files::Lock>> = const { std::cell::RefCell::new(None) };
+    static HELD: std::cell::RefCell<Option<Result<kalango_files::Lock, String>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// An exclusive lock on the settings (a file beside them), waiting for whoever has it: the engines and the settings
 /// screen change this file by reading it, changing a part and writing it all, and two of them at once would lose
 /// one's change (the person's "ligada", the denials counted, a permission set to "never").
-fn lock_at(p: &std::path::Path) -> Option<kalango_files::Lock> {
-    kalango_files::lock(p).ok()
+fn lock_at(p: &std::path::Path) -> Result<kalango_files::Lock, String> {
+    kalango_files::lock(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 /// Writes the settings whole: a reader sees the old file or the new one.
@@ -364,7 +364,7 @@ pub fn load_for_update() -> Settings {
     }
     HELD.with(|h| {
         if h.borrow().is_none() {
-            *h.borrow_mut() = lock_at(&path());
+            *h.borrow_mut() = Some(lock_at(&path()));
         }
     });
     load()
@@ -381,22 +381,17 @@ pub fn save(s: &Settings) -> Result<(), String> {
         return Ok(());
     }
     let p = path();
-    // (a save with no earlier `load_for_update` still takes the lock for the write)
-    HELD.with(|h| {
-        if h.borrow().is_none() {
-            *h.borrow_mut() = lock_at(&p);
-        }
-    });
-    let r = write_atomic(&p, s);
-    release();
-    r
+    // (a save with no earlier `load_for_update` still takes the lock for the write; what was read without the lock is not
+    // written: it would undo a change made meanwhile)
+    let _lock = HELD.with(|h| h.borrow_mut().take()).unwrap_or_else(|| lock_at(&p))?;
+    write_atomic(&p, s)
 }
 
 /// Reads, changes and writes the settings under the lock at `p`: for the tests, and for anything that wants the whole
 /// change as one step.
 #[cfg(test)]
 fn update_at(p: &std::path::Path, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
-    let _lock = lock_at(p);
+    let _lock = lock_at(p)?;
     let mut s = load_at(p);
     change(&mut s);
     write_atomic(p, &s)
@@ -508,7 +503,10 @@ pub fn record_use(c: Category) {
         return;
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let _lock = kalango_files::lock(use_path()).ok();
+    let _lock = match lock_at(&use_path()) {
+        Ok(l) => l,
+        Err(e) => return eprintln!("kalango-agente: {e}"),
+    };
     let mut v = uses();
     if v["desde"].as_u64().is_none() {
         v["desde"] = json!(now);
@@ -547,7 +545,10 @@ pub fn profile(tools: &[Tool], protected: &[String]) -> Value {
 
 fn record_since() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let _lock = kalango_files::lock(use_path()).ok();
+    let _lock = match lock_at(&use_path()) {
+        Ok(l) => l,
+        Err(e) => return eprintln!("kalango-agente: {e}"),
+    };
     let mut v = uses();
     v["desde"] = json!(now);
     let p = use_path();
@@ -589,6 +590,27 @@ mod tests {
             tool("pacotes.remover", "sistema", false, true), tool("web.ler", "usuario", true, false), tool("web.buscar", "usuario", true, false), tool("sistema.executar", "total", false, true),
             tool("processos.listar", "observar", true, false),
         ]
+    }
+
+    /// Another program holds the settings and does not let go: the change is an error, never made over somebody else's.
+    #[test]
+    fn a_change_without_the_lock_is_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("agente-permissoes.json");
+        update_at(&p, |s| s.paused = true).unwrap();
+        let before = std::fs::read(&p).unwrap();
+        let (held, is_held) = std::sync::mpsc::channel();
+        let q = p.clone();
+        let other = std::thread::spawn(move || {
+            let _l = kalango_files::lock(&q).unwrap();
+            held.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2600));
+        });
+        is_held.recv().unwrap();
+        assert!(update_at(&p, |s| s.paused = false).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), before);
+        other.join().unwrap();
+        update_at(&p, |s| s.paused = false).unwrap();
     }
 
     #[test]

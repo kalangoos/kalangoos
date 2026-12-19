@@ -160,14 +160,15 @@ fn guardadas() -> Value {
     std::fs::read(telas_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}))
 }
 
-fn guardar(f: impl FnOnce(&mut Value)) {
-    let _lock = kalango_files::lock(telas_path()).ok();
-    let mut v = guardadas();
-    f(&mut v);
-    if let Some(d) = telas_path().parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = kalango_files::replace_read(telas_path(), serde_json::to_string_pretty(&v).unwrap_or_default());
+fn guardar(f: impl FnOnce(&mut Value) + Send + 'static) {
+    crate::kept::change(telas_path(), move || {
+        let mut v = guardadas();
+        f(&mut v);
+        if let Some(d) = telas_path().parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        kalango_files::replace_read(telas_path(), serde_json::to_string_pretty(&v).unwrap_or_default())
+    });
 }
 
 /// Keeps how an output is now.
@@ -569,7 +570,7 @@ impl Tela {
             if let Some(t) = w.upgrade().filter(|t| !t.lendo.get()) {
                 if on {
                     let nome = t.escolhida_nome();
-                    guardar(|v| v["principal"] = json!(nome));
+                    guardar(move |v| v["principal"] = json!(nome));
                     if let Some(s) = crate::shell_atual() {
                         posicionar_barra_e_dock(&s);
                     }
@@ -598,7 +599,7 @@ impl Tela {
         dispensar.connect_clicked(move |_| {
             if let Some(t) = w.upgrade() {
                 if let Some(n) = t.sugerida() {
-                    guardar(|v| v["sugestao_dispensada"] = json!(n));
+                    guardar(move |v| v["sugestao_dispensada"] = json!(n));
                 }
                 t.sugestao.set_visible(false);
             }

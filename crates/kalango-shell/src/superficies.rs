@@ -676,15 +676,17 @@ fn espacos_dos_apps() -> serde_json::Map<String, Value> {
 }
 
 fn salvar_espaco_do_app(app: &str, idx: Option<u64>) {
-    let _lock = kalango_files::lock(glib::user_config_dir().join("kalango/espacos-dos-apps.json")).ok();
-    let mut m = espacos_dos_apps();
-    match idx {
-        Some(i) => m.insert(app.to_string(), json!(i)),
-        None => m.remove(app),
-    };
-    let d = glib::user_config_dir().join("kalango");
-    let _ = std::fs::create_dir_all(&d);
-    let _ = kalango_files::replace_read(d.join("espacos-dos-apps.json"), serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default());
+    let app = app.to_string();
+    crate::kept::change(glib::user_config_dir().join("kalango/espacos-dos-apps.json"), move || {
+        let mut m = espacos_dos_apps();
+        match idx {
+            Some(i) => m.insert(app, json!(i)),
+            None => m.remove(&app),
+        };
+        let d = glib::user_config_dir().join("kalango");
+        let _ = std::fs::create_dir_all(&d);
+        kalango_files::replace_read(d.join("espacos-dos-apps.json"), serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default())
+    });
 }
 
 /// The window on the space of index `idx` (its output's). Checked 400 ms after each try: it went once it left the

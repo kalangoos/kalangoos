@@ -3072,6 +3072,7 @@
  "The block's data (JSON)": "Данные блока (JSON)",
  "The changes show in the live preview": "Изменения видны в предпросмотре в реальном времени",
  "The choice could not be saved.": "Не удалось сохранить выбор.",
+ "another program is using the file": "файл используется другой программой",
  "The choice is recorded in the installed system and can be changed later in Settings.": "Выбор сохраняется в установленной системе, его можно изменить позже в Настройках.",
  "The choice is recorded in the installed system. The token goes to the key vault, never as plain text.": "Выбор сохраняется в установленной системе. Токен попадает в хранилище ключей, никогда в открытом виде.",
  "The clipboard keeps your copies, never a password manager's secrets.": "Буфер обмена хранит ваши копии, но никогда — секреты менеджера паролей.",

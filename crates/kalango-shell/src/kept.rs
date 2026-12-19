@@ -5,9 +5,12 @@
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use serde_json::{Map, Value};
+use kalango_i18n::tr;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::io::ErrorKind;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
 
 const REST: Duration = Duration::from_millis(300);
@@ -68,9 +71,21 @@ impl Store {
         }
     }
 
-    /// Any other change: on the disk when this returns.
-    pub fn set(&self, changes: Map<String, Value>) -> std::io::Result<()> {
-        self.write_at(&(self.path)(), changes)
+    /// Any other change: on the disk when this returns. While another program has the file it waits as a slider's step does
+    /// (every reader sees it), and is written in a thread.
+    pub fn set(&'static self, changes: Map<String, Value>) -> std::io::Result<()> {
+        self.set_at(&(self.path)(), changes)
+    }
+
+    fn set_at(&'static self, path: &Path, changes: Map<String, Value>) -> std::io::Result<()> {
+        if let Some(_lock) = kalango_files::try_lock(path)? {
+            return self.write_at(path, changes);
+        }
+        if !changes.is_empty() {
+            self.hold(path.to_path_buf(), changes);
+            settle();
+        }
+        Ok(())
     }
 
     /// Writes `changes` and what waits for this file, over what the file says by now (another process may have changed the
@@ -130,10 +145,75 @@ pub fn settle_now() {
     let all: Vec<_> =
         PENDING.lock().unwrap_or_else(|p| p.into_inner()).iter().map(|(p, s, _)| (p.clone(), *s)).collect();
     for (path, store) in all {
-        if let Err(e) = store.write_at(&path, Map::new()) {
-            eprintln!("kalango-shell: {}: {e}", path.display());
+        // (what could not be written still waits, for the next change or the end of the shell)
+        told(&path, store.write_at(&path, Map::new()), true);
+    }
+    // (the changes of `change` that wait for another program: each gives up by itself)
+    while WAITING.load(Ordering::SeqCst) > 0 {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+type Change = Box<dyn FnOnce() + Send>;
+
+/// How many changes wait in [`changes`]' thread.
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+/// The thread of the changes that wait for another program, one after the other, in the order they were made.
+fn changes() -> &'static mpsc::Sender<Change> {
+    static TX: OnceLock<mpsc::Sender<Change>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Change>();
+        std::thread::spawn(move || {
+            for c in rx {
+                c();
+                WAITING.fetch_sub(1, Ordering::SeqCst);
+            }
+        });
+        tx
+    })
+}
+
+/// Changes a file that `f` reads, changes and writes back, with its lock. The screen never waits for another program that has
+/// the file: the change is made in a thread then, after up to 2 s. One that cannot be made is not made by half, and she is
+/// told.
+pub fn change(path: PathBuf, f: impl FnOnce() -> std::io::Result<()> + Send + 'static) {
+    change_as(path, true, f);
+}
+
+/// The same for what the shell notes by itself (the spaces used, the notifications that came): a failure goes to the log only.
+pub fn note(path: PathBuf, f: impl FnOnce() -> std::io::Result<()> + Send + 'static) {
+    change_as(path, false, f);
+}
+
+fn change_as(path: PathBuf, hers: bool, f: impl FnOnce() -> std::io::Result<()> + Send + 'static) {
+    // (after the ones that wait: an older change must not come over this one)
+    if WAITING.load(Ordering::SeqCst) == 0 {
+        match kalango_files::try_lock(&path) {
+            Ok(Some(_lock)) => return told(&path, f(), hers),
+            Ok(None) => {}
+            Err(e) => return told(&path, Err(e), hers),
         }
     }
+    WAITING.fetch_add(1, Ordering::SeqCst);
+    let _ = changes().send(Box::new(move || {
+        let done = kalango_files::lock(&path).and_then(|_lock| f());
+        told(&path, done, hers);
+    }));
+}
+
+fn told(path: &Path, done: std::io::Result<()>, hers: bool) {
+    let Err(e) = done else { return };
+    eprintln!("kalango-shell: {}: {e}", path.display());
+    if !hers {
+        return;
+    }
+    let why = if e.kind() == ErrorKind::TimedOut { tr("another program is using the file").to_string() } else { e.to_string() };
+    glib::idle_add_once(move || {
+        if let Some(s) = crate::shell_atual() {
+            s.notificacoes().notify_local(tr("Settings"), tr("The choice could not be saved."), &why);
+        }
+    });
 }
 
 /// For the slider whose steps go to [`Store::later`]: let go of, or its page closed, what waits is written without waiting
@@ -199,6 +279,57 @@ mod tests {
         TEST.hold(f.clone(), one("fonte", json!(12)));
         TEST.write_at(&f, one("volume", json!(8))).unwrap();
         assert_eq!((file(&f), pending(&f).is_empty()), (json!({"outro": 2, "volume": 8, "fonte": 12}), true));
+    }
+
+    /// Another program has the file: the screen goes on at once, the changes wait, in their order, and are all there when it lets
+    /// go; while it does not, nothing is written without the lock.
+    #[test]
+    fn a_file_another_program_has_does_not_stop_the_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let (f, g) = (dir.path().join("a.json"), dir.path().join("b.json"));
+        TEST.write_at(&f, one("outro", json!(1))).unwrap();
+        let hold = |p: &Path, ms: u64| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let p = p.to_path_buf();
+            let t = std::thread::spawn(move || {
+                let _l = kalango_files::lock(&p).unwrap();
+                tx.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(ms));
+            });
+            rx.recv().unwrap();
+            t
+        };
+        let push = |g: &Path, n: i64| {
+            let p = g.to_path_buf();
+            change(g.to_path_buf(), move || {
+                let mut v: Vec<i64> = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+                v.push(n);
+                kalango_files::replace(&p, serde_json::to_string(&v).unwrap())
+            });
+        };
+        let others = [hold(&f, 700), hold(&g, 700)];
+        let t = std::time::Instant::now();
+        TEST.set_at(&f, one("volume", json!(3))).unwrap();
+        for n in 0..5 {
+            push(&g, n);
+        }
+        assert!(t.elapsed() < Duration::from_millis(350), "{:?}", t.elapsed());
+        assert_eq!(TEST.now_at(&f), json!({"outro": 1, "volume": 3}), "seen at once");
+        assert_eq!((file(&f), g.exists()), (json!({"outro": 1}), false), "not over the other program");
+        for o in others {
+            o.join().unwrap();
+        }
+        settle_now();
+        assert_eq!(file(&f), json!({"outro": 1, "volume": 3}));
+        assert_eq!(std::fs::read_to_string(&g).unwrap(), "[0,1,2,3,4]");
+        // one that never lets go: given up, and a change of the store still waits
+        let other = hold(&f, 3500);
+        TEST.set_at(&f, one("volume", json!(4))).unwrap();
+        settle_now();
+        assert_eq!((file(&f)["volume"].clone(), TEST.now_at(&f)["volume"].clone()), (json!(3), json!(4)));
+        other.join().unwrap();
+        settle_now();
+        assert_eq!(file(&f)["volume"], 4);
     }
 
     /// A real slider: its steps write nothing; at rest, and when its page closes, one write.
