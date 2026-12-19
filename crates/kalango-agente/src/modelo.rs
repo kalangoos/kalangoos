@@ -870,9 +870,44 @@ fn server_pid(sock: &Path) -> Option<i32> {
 
 /// Whether `pid` is llama-server serving `sock`.
 fn alive(pid: i32, sock: &Path) -> bool {
-    let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default();
-    // (a zombie has an empty command line)
-    cmd.contains("llama-server") && cmd.contains(&sock.display().to_string())
+    let command_line = || std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default();
+    serves(command_line, || just_started(pid), sock)
+}
+
+/// How long a process may take, after its pid is known, to show its own command line.
+const STARTS_WITHIN: Duration = Duration::from_secs(2);
+
+/// A process just started does not show its own command line yet: its parent already has the pid, and for a moment the line is
+/// its parent's, then empty (longer on a busy computer). Taken as a stranger then, a new server would lose its pid file and
+/// nothing would end it any more. So while the process is that new, another line is asked for again.
+fn serves(command_line: impl Fn() -> String, just_started: impl Fn() -> bool, sock: &Path) -> bool {
+    let t0 = Instant::now();
+    loop {
+        // (asked before the line: one that stops being new in between is read once more)
+        let new = just_started() && t0.elapsed() < STARTS_WITHIN;
+        let cmd = command_line();
+        // (a zombie has an empty command line)
+        if cmd.contains("llama-server") && cmd.contains(&sock.display().to_string()) {
+            return true;
+        }
+        if !new {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Whether `pid` started less than `STARTS_WITHIN` ago and has not ended (a zombie has).
+fn just_started(pid: i32) -> bool {
+    let read = |p: String| std::fs::read_to_string(p).unwrap_or_default();
+    let stat = read(format!("/proc/{pid}/stat"));
+    // (the name, between parentheses, may have any character; the state is the third field and the start the 22nd, proc(5))
+    let rest: Vec<&str> = stat.rsplit_once(") ").map(|(_, r)| r.split_whitespace().collect()).unwrap_or_default();
+    let (Some(state), Some(start)) = (rest.first(), rest.get(19).and_then(|s| s.parse::<f64>().ok())) else { return false };
+    // SAFETY: sysconf takes no pointer.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+    let up = read("/proc/uptime".into()).split_whitespace().next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::MAX);
+    !matches!(*state, "Z" | "X") && up - start / ticks < STARTS_WITHIN.as_secs_f64()
 }
 
 /// The lock held while one engine run starts the server of a socket (flock on a file beside it: released when the
@@ -1002,8 +1037,7 @@ fn make_room(kind: Kind, on_status: &dyn Fn(&str)) {
         let sock = other.socket();
         let pidf = sock.with_extension("pid");
         let Some(pid) = std::fs::read_to_string(&pidf).ok().and_then(|s| s.trim().parse::<i32>().ok()) else { continue };
-        let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default();
-        if cmd.contains("llama-server") && cmd.contains(&sock.display().to_string()) {
+        if alive(pid, &sock) {
             on_status(&trf("little free memory: ending the {kind} model first", &[("kind", other.id().to_string())]));
             unsafe { kill(pid, 15) };
             let _ = std::fs::remove_file(&pidf);
@@ -1233,11 +1267,6 @@ mod idle_tests {
             let sock = dir.path().join(name);
             let c = kalango_proc::command("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
             std::fs::write(sock.with_extension("pid"), c.id().to_string()).unwrap();
-            // (the stand-in counts once its command line is there)
-            let t0 = std::time::Instant::now();
-            while !super::alive(c.id() as i32, &sock) && t0.elapsed() < Duration::from_secs(5) {
-                std::thread::sleep(Duration::from_millis(10));
-            }
             let mark = std::fs::File::create(sock.with_extension("usado")).unwrap();
             mark.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
             (sock, c)
@@ -1277,6 +1306,49 @@ mod start_tests {
         assert!(matches!(super::StartLock::acquire(&sock, Duration::from_secs(5), &|| true), Ok(None)));
         drop(first);
         assert!(super::StartLock::acquire(&sock, Duration::from_millis(100), &|| false).unwrap().is_some());
+    }
+
+    /// A process just started shows its parent's command line, then none, then its own: it is waited for, and only then.
+    #[test]
+    fn a_command_line_not_there_yet_is_waited_for() {
+        let sock = std::path::Path::new("/run/modelo.sock");
+        let asked = std::cell::Cell::new(0);
+        let late = || {
+            asked.set(asked.get() + 1);
+            ["kalango-agente mcp ", "", "", "llama-server --host /run/modelo.sock "][asked.get().min(4) - 1].to_string()
+        };
+        assert!(super::serves(late, || true, sock));
+        assert_eq!(asked.replace(0), 4);
+        assert!(!super::serves(late, || false, sock));
+        assert_eq!(asked.get(), 1, "it ended, or is not new: nothing to wait for");
+        let t0 = Instant::now();
+        assert!(!super::serves(String::new, || t0.elapsed() < Duration::from_secs(20), sock));
+        assert!(t0.elapsed() < Duration::from_secs(10), "never for long");
+    }
+
+    /// The sweep of another run leaves the pid file of a server that has just started; one that ended is seen as ended at
+    /// once, though its process is not collected yet.
+    #[test]
+    fn a_server_just_started_keeps_its_pid_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..200 {
+            let sock = dir.path().join(format!("modelo-{n}.sock"));
+            let mut server = kalango_proc::command("sleep").arg0(format!("llama-server --host {}", sock.display())).arg("30").spawn().unwrap();
+            let pid = server.id() as i32;
+            std::fs::write(sock.with_extension("pid"), pid.to_string()).unwrap();
+            super::sweep([sock.clone()].into_iter());
+            assert!(sock.with_extension("pid").exists(), "start {n}");
+            assert!(super::just_started(pid));
+            server.kill().unwrap();
+            let t0 = Instant::now();
+            while super::just_started(pid) {
+                assert!(t0.elapsed() < Duration::from_secs(1), "ended, not collected: not a new one");
+            }
+            assert!(!super::alive(pid, &sock));
+            server.wait().unwrap();
+            assert!(!super::just_started(pid));
+        }
+        assert!(!super::just_started(1), "this computer's first process is not new");
     }
 
     /// The pid file names a server of this socket only while that llama-server runs.
