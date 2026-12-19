@@ -67,7 +67,7 @@ struct NmDevice {
 }
 
 fn nmcli(args: &[&str]) -> String {
-    std::process::Command::new(crate::configuracoes_rede::nmcli()).args(args).output().ok()
+    kalango_proc::command(crate::configuracoes_rede::nmcli()).args(args).output().ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
 

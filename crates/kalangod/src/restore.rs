@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Point {
@@ -52,7 +51,7 @@ pub fn which(cmd: &str) -> bool {
 }
 
 fn run(prog: &str, args: &[&str]) -> Result<String, String> {
-    let o = Command::new(prog).args(args).env("LC_ALL", "C").output().map_err(|e| format!("{prog}: {e}"))?;
+    let o = kalango_proc::command(prog).args(args).env("LC_ALL", "C").output().map_err(|e| format!("{prog}: {e}"))?;
     if !o.status.success() {
         return Err(format!("{prog} {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()));
     }
@@ -254,7 +253,7 @@ impl Store<'_> {
 }
 
 fn apt(args: &[&str]) -> Result<String, String> {
-    let o = Command::new("apt-get").args(args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
+    let o = kalango_proc::command("apt-get").args(args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
     if !o.status.success() {
         return Err(format!("apt-get {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim()));
     }

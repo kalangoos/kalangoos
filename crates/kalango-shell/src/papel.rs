@@ -104,7 +104,7 @@ fn aplicar(args: &[String]) {
             _ => {}
         }
     }
-    match std::process::Command::new("swaybg").args(args).stdin(std::process::Stdio::null()).spawn() {
+    match kalango_proc::command("swaybg").args(args).stdin(std::process::Stdio::null()).spawn() {
         Ok(c) => {
             let _ = std::fs::create_dir_all(pf.parent().unwrap_or(&pf));
             let _ = std::fs::write(&pf, c.id().to_string());

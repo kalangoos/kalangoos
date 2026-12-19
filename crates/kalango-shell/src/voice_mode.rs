@@ -243,7 +243,7 @@ impl VoiceMode {
         // what the local model understood
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || {
-            let mut c = std::process::Command::new(crate::voz::agent_binary()).arg("intencoes").stdin(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(crate::voz::agent_binary()).arg("intencoes").stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
             if let Some(mut i) = c.stdin.take() {
                 let _ = std::io::Write::write_all(&mut i, text.as_bytes());

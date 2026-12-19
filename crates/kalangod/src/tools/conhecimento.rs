@@ -187,9 +187,9 @@ pub fn ask(peer: &Peer, agent: &str, args: &[String], timeout: Duration) -> Resu
 
 fn through_helper(peer: &Peer, sock: &Path, line: &str, timeout: Duration) -> Result<String, MindError> {
     use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let exe = crate::sandbox::self_exe().map_err(MindError::Failed)?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = kalango_proc::command(exe);
     cmd.arg("__mind")
         .arg(sock)
         .arg(timeout.as_millis().to_string())

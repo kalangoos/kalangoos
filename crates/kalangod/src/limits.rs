@@ -62,7 +62,7 @@ pub fn prepare() -> std::io::Result<()> {
     if systemd_running() {
         // com systemd, a árvore é dele: o slice vem da unidade dist/kalango-agentes.slice
         if !agents_dir().is_dir() {
-            let _ = Command::new("systemctl").args(["start", "kalango-agentes.slice"]).status();
+            let _ = kalango_proc::command("systemctl").args(["start", "kalango-agentes.slice"]).status();
         }
         return if agents_dir().is_dir() { Ok(()) } else { Err(std::io::Error::other("kalango-agentes.slice não está instalado/ativo")) };
     }
@@ -255,7 +255,7 @@ pub fn prepare_command(p: Pedido, prefixo: &str) -> Result<Preparado, String> {
     let (mut cmd, dir, modo): (Command, Option<PathBuf>, &'static str);
     if root && systemd_running() {
         prepare().map_err(|e| format!("cgroup dos agentes: {e}"))?;
-        let mut c = Command::new("systemd-run");
+        let mut c = kalango_proc::command("systemd-run");
         c.args(["--scope", "--quiet", "--collect", "--slice=kalango-agentes.slice"]).arg(format!("--unit={unit}"));
         // (the trampoline starts as root and becomes the person itself, after what only root does: its own /dev/shm)
         if p.uid != 0 {
@@ -281,11 +281,11 @@ pub fn prepare_command(p: Pedido, prefixo: &str) -> Result<Preparado, String> {
             plano.uid = Some(p.uid);
             plano.gid = Some(p.gid);
         }
-        cmd = Command::new(crate::sandbox::self_exe()?);
+        cmd = kalango_proc::command(crate::sandbox::self_exe()?);
         dir = Some(d);
         modo = "cgroupfs";
     } else if crate::restore::which("systemd-run") {
-        let mut c = Command::new("systemd-run");
+        let mut c = kalango_proc::command("systemd-run");
         c.args(["--user", "--scope", "--quiet", "--collect", "--slice=kalango-agentes.slice"]).arg(format!("--unit={unit}"));
         // the person's user manager is on the user bus; a nested session (dbus-run-session: development, tests) has its
         // own session bus, where there is no systemd
@@ -386,7 +386,7 @@ fn end_scope(dir: Option<&Path>, modo: &str, unit: &str) {
     // (a scope whose folder is already gone ended empty: systemd removes a scope only when nothing is left in it)
     let killed = dir.is_some_and(|d| std::fs::write(d.join("cgroup.kill"), "1").is_ok() || (modo != "cgroupfs" && !d.exists()));
     if !killed && modo != "cgroupfs" {
-        let mut c = Command::new("systemctl");
+        let mut c = kalango_proc::command("systemctl");
         if modo == "systemd --user" {
             c.arg("--user");
             if let Some(bus) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("bus")).filter(|b| b.exists()) {
@@ -666,7 +666,7 @@ mod tests {
             super::seccomp_helper().unwrap();
             let sock = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
             let sock_err = std::io::Error::last_os_error().raw_os_error();
-            let exec = std::process::Command::new("/bin/true").status();
+            let exec = kalango_proc::command("/bin/true").status();
             let file = std::fs::write(std::env::temp_dir().join(format!("kalango-seccomp-{}", std::process::id())), "ok");
             (sock, sock_err, exec.is_err(), file.is_ok())
         }).join().unwrap();

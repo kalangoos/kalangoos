@@ -375,7 +375,7 @@ impl EmojiPainel {
         let bin = crate::voz::agent_binary();
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || {
-            std::process::Command::new(&bin).args(["emoji-palavras", &q]).stdin(std::process::Stdio::null()).output().ok()
+            kalango_proc::command(&bin).args(["emoji-palavras", &q]).stdin(std::process::Stdio::null()).output().ok()
                 .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
         }, move |palavras: String| {
             let Some(p) = w.upgrade() else { return };

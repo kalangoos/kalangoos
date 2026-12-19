@@ -142,9 +142,9 @@ fn leitor(on: bool) {
         return;
     }
     if on {
-        let _ = std::process::Command::new("orca").arg("--replace").stdin(std::process::Stdio::null()).spawn();
+        let _ = kalango_proc::command("orca").arg("--replace").stdin(std::process::Stdio::null()).spawn();
     } else {
-        let _ = std::process::Command::new("pkill").args(["-x", "orca"]).status();
+        let _ = kalango_proc::command("pkill").args(["-x", "orca"]).status();
     }
     gnome("screen-reader-enabled", on.to_variant());
 }
@@ -154,7 +154,7 @@ fn leitor(on: bool) {
 fn audio_mono(on: bool) -> Result<(), String> {
     let pactl = std::env::var("KALANGO_PACTL").unwrap_or_else(|_| "pactl".into());
     let run = |args: &[&str]| -> Result<String, String> {
-        let o = std::process::Command::new(&pactl).args(args).output().map_err(|e| format!("{pactl}: {e}"))?;
+        let o = kalango_proc::command(&pactl).args(args).output().map_err(|e| format!("{pactl}: {e}"))?;
         if !o.status.success() {
             return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
         }

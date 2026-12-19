@@ -80,7 +80,7 @@ pub fn isolated(name: &str) -> Option<PathBuf> {
         std::fs::set_permissions(dir.join("run"), std::fs::Permissions::from_mode(0o700)).ok()?;
     }
     // (asked before the environment changes: where Inter is for the person's fontconfig)
-    let inter = std::process::Command::new("fc-match")
+    let inter = kalango_proc::command("fc-match")
         .args(["-f", "%{file}", "Inter"])
         .output()
         .ok()

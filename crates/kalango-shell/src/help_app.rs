@@ -742,7 +742,7 @@ fn screen_rect(win: &gtk::ApplicationWindow, w: &impl IsA<gtk::Widget>, app_id: 
 
 fn ask_agent(cmd: &str, input: &serde_json::Value) -> Result<serde_json::Value, String> {
     use std::io::Write;
-    let mut c = std::process::Command::new(crate::voz::agent_binary()).arg(cmd).stdin(std::process::Stdio::piped())
+    let mut c = kalango_proc::command(crate::voz::agent_binary()).arg(cmd).stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     c.stdin.take().ok_or("stdin")?.write_all(input.to_string().as_bytes()).map_err(|e| e.to_string())?;
     let o = c.wait_with_output().map_err(|e| e.to_string())?;
@@ -825,7 +825,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
         };
-        let recorder_runs = || std::process::Command::new("pgrep").arg("-f").arg(format!("^/bin/bash {} ", script.display()))
+        let recorder_runs = || kalango_proc::command("pgrep").arg("-f").arg(format!("^/bin/bash {} ", script.display()))
             .output().map(|o| o.status.success()).unwrap_or(false);
         let win = gtk::Window::new();
         let mic = gtk::Button::new();

@@ -92,7 +92,7 @@ fn look() -> (Vec<Win>, HashMap<i32, u64>) {
     let me = std::process::id() as i32;
     let mut out = HashMap::new();
     let Some(path) = wayland_path() else { return (wins, out) };
-    let Ok(o) = std::process::Command::new("ss").arg("-xn").stderr(std::process::Stdio::null()).output() else { return (wins, out) };
+    let Ok(o) = kalango_proc::command("ss").arg("-xn").stderr(std::process::Stdio::null()).output() else { return (wins, out) };
     let (peers, queue) = parse_ss(&String::from_utf8_lossy(&o.stdout), &path);
     for pid in wins.iter().map(|w| w.pid).filter(|p| *p > 0 && *p != me).collect::<HashSet<_>>() {
         if let Some(q) = sockets(pid).into_iter().find(|i| peers.contains(i)).and_then(|i| queue.get(&i).copied()) {
@@ -606,7 +606,7 @@ impl Dialog {
         let (w, pid) = (Rc::downgrade(self), s.win.pid);
         crate::lateral::em_segundo_plano(move || {
             use std::io::Write;
-            let mut c = std::process::Command::new(&bin).arg("travado").stdin(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(&bin).arg("travado").stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
             c.stdin.take()?.write_all(input.as_bytes()).ok()?;
             let o = c.wait_with_output().ok()?;

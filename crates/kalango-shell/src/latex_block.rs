@@ -642,7 +642,7 @@ mod tests {
         *crate::latex_pdf::TEST_COMMAND.lock().unwrap() = Some(std::sync::Arc::new(move |s: &crate::latex_pdf::Sandbox, _m: &crate::latex_pdf::Mode| {
             let script = format!("sleep 0.3; echo x >> '{}'; if [ -e '{}' ]; then echo '! LaTeX Error: Undefined control sequence.' >&2; else cp '{}' documento.pdf; fi",
                 runs2.display(), fail2.display(), sample2.display());
-            let mut c = std::process::Command::new("/bin/sh");
+            let mut c = kalango_proc::command("/bin/sh");
             c.arg("-c").arg(script).current_dir(&s.work).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
             c
         }));

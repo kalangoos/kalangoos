@@ -6,6 +6,8 @@
 //!   kalango-agente modelo                        starts the local model, if needed, and says which one
 //!   kalango-agente --json capacidades            the commands and protocol versions (no side effect)
 
+#![deny(clippy::disallowed_methods)]
+
 mod cli;
 mod composed;
 mod conectores;

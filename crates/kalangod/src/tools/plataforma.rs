@@ -19,7 +19,6 @@ use crate::peer::Peer;
 use crate::policy::{Effect, Level};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::process::Command;
 
 /// The `fluxo` argument: its text and, unless `KALANGOD_FLUXOS_SCHEMA=0` (to measure without it), the JSON schema that the
 /// model's server turns into a grammar, so that a block type that does not exist or an agent block without its agent
@@ -106,7 +105,7 @@ fn socket(peer: &Peer) -> String {
 /// One call to the service, as the caller.
 fn service(peer: &Peer, method: &str, params: &Value) -> Result<Value, String> {
     let exe = program(peer).ok_or_else(|| tr("the agents platform (kalango-fluxos) is not installed").to_string())?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = kalango_proc::command(exe);
     cmd.args(["chamar", method, &params.to_string(), "--socket", &socket(peer)]);
     if nix::unistd::geteuid().is_root() && peer.uid != 0 {
         use std::os::unix::process::CommandExt;

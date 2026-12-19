@@ -231,6 +231,11 @@ pub fn tr_model(msgid: &'static str) -> &'static str {
     }
 }
 
+/// The language [`tr_model`] writes in: a catalog's name, or `en` for the source.
+pub fn model_locale() -> &'static str {
+    active_locale().filter(|l| MODEL_LOCALES.contains(l)).unwrap_or("en")
+}
+
 /// A text already translated for the person (a tool description from kalangod, "Lê um arquivo [nível usuario; só
 /// leitura]") as the model should get it: unchanged where [`tr_model`] translates, else back in the English source
 /// — whole, or piece by piece for the "[contract; parts]" at the end. Pieces with no catalog entry stay as they are.

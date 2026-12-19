@@ -1230,7 +1230,7 @@ impl MusicPlayer {
         let asked = request.is_some();
         crate::lateral::em_segundo_plano(move || {
             use std::io::Write;
-            let mut c = std::process::Command::new(&bin).arg("musica-mix").stdin(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(&bin).arg("musica-mix").stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
             c.stdin.take().ok_or("stdin")?.write_all(input.as_bytes()).map_err(|e| e.to_string())?;
             let o = c.wait_with_output().map_err(|e| e.to_string())?;

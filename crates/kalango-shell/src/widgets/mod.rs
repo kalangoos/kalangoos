@@ -185,7 +185,7 @@ pub fn visao_da_tela(shell: &Rc<Shell>) {
         crate::lateral::em_segundo_plano(move || {
             let bin = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("kalango-agente"))).filter(|b| b.is_file())
                 .unwrap_or_else(|| "kalango-agente".into());
-            let r = std::process::Command::new(bin).arg("--json").arg("ver").arg(&p).output();
+            let r = kalango_proc::command(bin).arg("--json").arg("ver").arg(&p).output();
             let _ = std::fs::remove_file(&p);
             match r {
                 Ok(o) if o.status.success() => serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()

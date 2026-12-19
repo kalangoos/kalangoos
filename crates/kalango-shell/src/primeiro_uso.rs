@@ -784,11 +784,11 @@ impl PrimeiroUso {
         crate::lateral::em_segundo_plano(move || {
             let mut erros = 0;
             for (c, p) in &colunas {
-                if !std::process::Command::new(&bin).args(["coluna", c, p]).output().is_ok_and(|o| o.status.success()) {
+                if !kalango_proc::command(&bin).args(["coluna", c, p]).output().is_ok_and(|o| o.status.success()) {
                     erros += 1;
                 }
             }
-            let _ = std::process::Command::new(&bin).args(["memoria", "ajuste", "nuvem", if nuvem { "sim" } else { "nao" }]).output();
+            let _ = kalango_proc::command(&bin).args(["memoria", "ajuste", "nuvem", if nuvem { "sim" } else { "nao" }]).output();
             erros
         }, move |erros| {
             if debug() {

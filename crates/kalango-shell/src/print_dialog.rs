@@ -48,7 +48,7 @@ impl Printer {
 
 /// The printers CUPS knows (`lpstat -p -d`), the default first.
 pub fn printers() -> Vec<Printer> {
-    let out = std::process::Command::new(lpstat()).args(["-p", "-d"]).env("LC_ALL", "C").output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let out = kalango_proc::command(lpstat()).args(["-p", "-d"]).env("LC_ALL", "C").output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
     parse_lpstat(&out)
 }
 
@@ -441,7 +441,7 @@ pub fn ask(pdf: PathBuf, title: String, app: String, done: impl FnOnce(Outcome) 
         if debug() {
             eprintln!("debug imprimir: lp {}", args.join(" "));
         }
-        match std::process::Command::new(lp()).args(&args).output() {
+        match kalango_proc::command(lp()).args(&args).output() {
             Ok(o) if o.status.success() => f(Outcome::Printed),
             Ok(o) => d2.status.set_text(&trf("The printer did not take it: {error}", &[("error", String::from_utf8_lossy(&o.stderr).trim().to_string())])),
             Err(e) => d2.status.set_text(&trf("The printer did not take it: {error}", &[("error", e.to_string())])),
