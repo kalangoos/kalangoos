@@ -303,8 +303,8 @@ jobs:
       - name: Chave do cache
         id: chave
         env:
-          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml', 'imagem/lista-crates.sh') }}
-        run: echo "chave=remote-v2-${REMOTE_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml', 'imagem/lista-crates.sh', 'imagem/licencas-go.sh', 'imagem/licencas-c.sh', 'imagem/licencas/**') }}
+        run: echo "chave=remote-v3-${REMOTE_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kalangoos/kalango-remote
@@ -323,6 +323,8 @@ jobs:
             apps/kalango-remote/kalangoos/.deps/bin/cloudflared
             apps/kalango-remote/kalangoos/.deps/root/usr/lib/x86_64-linux-gnu/libvpx.so.9
             apps/kalango-remote/target/release/LICENCA-libvpx.txt
+            apps/kalango-remote/target/release/LICENCAS-cloudflared.txt
+            apps/kalango-remote/target/release/LICENCAS-C.txt
             apps/kalango-remote/target/release/DEPENDENCIAS.txt
             pecas-manifesto/remote.txt
           key: ${{ steps.chave.outputs.chave }}
@@ -353,9 +355,13 @@ jobs:
           # (the licence of that libvpx: the copyright file of the package it came from)
           cp apps/kalango-remote/kalangoos/.deps/root/usr/share/doc/libvpx-dev/copyright apps/kalango-remote/target/release/LICENCA-libvpx.txt
           imagem/lista-crates.sh apps/kalango-remote > apps/kalango-remote/target/release/DEPENDENCIAS.txt
+          # (and of what is inside the binaries: the Go modules of cloudflared, and the C libraries that crates compile in)
+          imagem/licencas-go.sh apps/kalango-remote/kalangoos/.deps/bin/cloudflared > apps/kalango-remote/target/release/LICENCAS-cloudflared.txt
+          imagem/licencas-c.sh apps/kalango-remote --features kalango-remote-core/linux-pkg-config > apps/kalango-remote/target/release/LICENCAS-C.txt
           imagem/manifesto-pecas.sh gravar remote apps/kalango-remote/target/release/kalango-remote \
             apps/kalango-remote/target/release/kalango-remote-core apps/kalango-remote/kalangoos/.deps/bin/cloudflared "apps/kalango-remote/$so" \
-            apps/kalango-remote/target/release/DEPENDENCIAS.txt apps/kalango-remote/target/release/LICENCA-libvpx.txt
+            apps/kalango-remote/target/release/DEPENDENCIAS.txt apps/kalango-remote/target/release/LICENCA-libvpx.txt \
+            apps/kalango-remote/target/release/LICENCAS-cloudflared.txt apps/kalango-remote/target/release/LICENCAS-C.txt
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir remote
 
@@ -621,6 +627,8 @@ jobs:
             apps/kalango-remote/kalangoos/.deps/bin/cloudflared
             apps/kalango-remote/kalangoos/.deps/root/usr/lib/x86_64-linux-gnu/libvpx.so.9
             apps/kalango-remote/target/release/LICENCA-libvpx.txt
+            apps/kalango-remote/target/release/LICENCAS-cloudflared.txt
+            apps/kalango-remote/target/release/LICENCAS-C.txt
             apps/kalango-remote/target/release/DEPENDENCIAS.txt
             pecas-manifesto/remote.txt
           key: ${{ needs.remote.outputs.chave }}

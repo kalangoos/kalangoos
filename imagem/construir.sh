@@ -403,6 +403,9 @@ inventario() {  # inventario PASTA-DO-APP DESTINO-NA-CAMADA BINÁRIO
     echo "(a lista de dependências não pôde ser gerada nesta construção: cargo metadata falhou)" > "$C/$2/DEPENDENCIAS.txt"
     aviso_ou_erro "$1: sem a lista de dependências (cargo metadata --locked --offline --filter-platform x86_64-unknown-linux-gnu falhou)"
   fi
+  if grep -q '(sem licença declarada)$' "$C/$2/DEPENDENCIAS.txt"; then
+    aviso_ou_erro "$1: crates sem licença declarada, e imagem/licencas/crates.tsv não diz qual é: $(sed -n 's/ (sem licença declarada)$//p' "$C/$2/DEPENDENCIAS.txt" | xargs)"
+  fi
   # (o RustDesk, de que o Remote deriva, escreve LICENCE)
   local lic=""; for f in LICENSE LICENCE COPYING; do [ -n "$lic" ] || [ ! -s "$1/$f" ] || lic=$1/$f; done
   if [ -n "$lic" ]; then install -m 644 "$lic" "$C/$2/LICENSE"; else aviso_ou_erro "$1: sem o texto da licença (LICENSE)"; fi
@@ -449,9 +452,10 @@ submodulos() {  # submodulos PASTA COMMIT: "  pasta  endereço  commit", um por 
     echo "  $path  $url  commit $sha"
   done < <(git config -f - --get-regexp '^submodule\..*\.path$' <<< "$gm")
 }
-# O que vai pronto na pasta do Remote e não é dele: o cloudflared (o binário da Cloudflare) e a libvpx do Ubuntu 24.04.
+# O que vai pronto na pasta do Remote e não é dele: o cloudflared (o binário da Cloudflare, com os módulos em Go de que é feito)
+# e a libvpx do Ubuntu 24.04; e as bibliotecas em C compiladas para dentro do programa do Remote.
 terceiros_do_remote() {  # terceiros_do_remote PASTA-DO-APP DESTINO-NA-CAMADA
-  local versao sha apache=/usr/share/common-licenses/Apache-2.0 vpx="" f
+  local versao sha apache=${APACHE:-/usr/share/common-licenses/Apache-2.0} vpx="" f
   versao=$(sed -n 's/^VERSAO=//p' "$1/kalangoos/scripts/cloudflared.sh" 2>/dev/null | head -1)
   sha=$(sha256sum < "$C/usr/lib/kalango/remote/cloudflared" | cut -d' ' -f1)
   # (a versão é a que o script do Remote fixa: só vale para o binário com a soma que está nele)
@@ -460,21 +464,34 @@ terceiros_do_remote() {  # terceiros_do_remote PASTA-DO-APP DESTINO-NA-CAMADA
   fi
   [ -s "$apache" ] || { aviso_ou_erro "falta o texto da Apache-2.0 ($apache), a licença do cloudflared"; return 0; }
   # (a que o job do Remote guardou, a dos pacotes que ele baixou, ou a do pacote instalado)
-  for f in "$1/target/release/LICENCA-libvpx.txt" "$1/kalangoos/.deps/root/usr/share/doc/libvpx-dev/copyright" /usr/share/doc/libvpx9/copyright; do
+  for f in "$1/target/release/LICENCA-libvpx.txt" "$1/kalangoos/.deps/root/usr/share/doc/libvpx-dev/copyright" "${VPX_SISTEMA:-/usr/share/doc/libvpx9/copyright}"; do
     [ -n "$vpx" ] || [ ! -s "$f" ] || vpx=$f
   done
   [ -n "$vpx" ] || { aviso_ou_erro "$1: falta a licença da libvpx.so.9 (o copyright do pacote dela)"; return 0; }
+  # (os textos que o job do Remote juntou, onde o binário foi baixado e as crates estavam: os módulos, com a soma do binário)
+  if ! head -1 "$1/target/release/LICENCAS-cloudflared.txt" 2>/dev/null | grep -qF "$sha"; then
+    aviso_ou_erro "$1: faltam as licenças dos módulos deste cloudflared (imagem/licencas-go.sh)"; return 0
+  fi
+  if [ ! -s "$1/target/release/LICENCAS-C.txt" ]; then
+    aviso_ou_erro "$1: faltam as licenças das bibliotecas em C do programa (imagem/licencas-c.sh)"; return 0
+  fi
   {
-    echo "Programas de terceiros nesta pasta da imagem: /usr/lib/kalango/remote"
+    echo "O que é de terceiros nesta pasta da imagem: /usr/lib/kalango/remote"
     echo
-    echo "cloudflared $versao (Cloudflare, Apache-2.0, texto abaixo), sem mudanças. Fonte, com as bibliotecas que ele usa e a"
-    echo "licença de cada uma na pasta vendor: https://github.com/cloudflare/cloudflared/tree/$versao"
+    echo "cloudflared $versao (Cloudflare, Apache-2.0, texto abaixo), sem mudanças. Fonte:"
+    echo "https://github.com/cloudflare/cloudflared/tree/$versao . Os módulos de que é feito e o texto da licença de cada um"
+    echo "estão em TERCEIROS-cloudflared.txt."
     echo "SHA-256 $sha"
     echo
     echo "libvpx.so.9 (WebM Project, BSD-3-Clause, texto no fim), do pacote libvpx9 do Ubuntu 24.04, sem mudanças."
+    echo
+    echo "kalango-remote-core: as bibliotecas em C compiladas para dentro dele, com o texto da licença de cada uma, estão em"
+    echo "TERCEIROS-C.txt. A libaom, a libopus e a libyuv que ele usa são as do sistema (/usr/share/doc/)."
     printf '\n==== Apache-2.0 (cloudflared)\n\n'; cat "$apache"
     printf '\n==== libvpx\n\n'; cat "$vpx"
   } > "$C/$2/TERCEIROS.txt"
+  install -m 644 "$1/target/release/LICENCAS-cloudflared.txt" "$C/$2/TERCEIROS-cloudflared.txt"
+  install -m 644 "$1/target/release/LICENCAS-C.txt" "$C/$2/TERCEIROS-C.txt"
 }
 # (Kalango Mind, GPL-3.0-or-later: a licença, o NOTICE, as crates e o commit de que os binários vieram; o código-fonte é
 # público, FONTE.txt, item 4)

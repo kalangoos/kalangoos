@@ -1,0 +1,12 @@
+# Crates que não dizem a licença no Cargo.toml, e qual é (imagem/lista-crates.sh): nome, de onde vem ("app": do repositório do
+# próprio app; senão, o começo do endereço), licença. Uma que falte aqui sai "(sem licença declarada)", e a ISO publicável a recusa.
+base	app	AGPL-3.0 (parte do RustDesk; o texto é o LICENSE desta pasta)
+clipboard	app	AGPL-3.0 (parte do RustDesk; o texto é o LICENSE desta pasta)
+dylib_virtual_display	app	AGPL-3.0 (parte do RustDesk; o texto é o LICENSE desta pasta)
+libxdo-sys	app	AGPL-3.0 (parte do RustDesk; o texto é o LICENSE desta pasta)
+remote_printer	app	AGPL-3.0 (parte do RustDesk; o texto é o LICENSE desta pasta)
+rustdesk	app	AGPL-3.0 (parte do RustDesk; o texto é o LICENSE desta pasta)
+rustdesk-portable-packer	app	AGPL-3.0 (parte do RustDesk; o texto é o LICENSE desta pasta)
+virtual_display	app	AGPL-3.0 (parte do RustDesk; o texto é o LICENSE desta pasta)
+hbb_common	app	AGPL-3.0 (a biblioteca do RustDesk, tirada dele para https://github.com/rustdesk/hbb_common, que não repete o texto; é o LICENSE desta pasta)
+default_net	git+https://github.com/rustdesk-org/default_net	sem licença escrita no repositório do autor, o projeto RustDesk, que a publica para o RustDesk (AGPL-3.0): https://github.com/rustdesk-org/default_net

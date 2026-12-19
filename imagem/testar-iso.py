@@ -946,7 +946,7 @@ def mind(c, user, vm_dir):
                   "Mind: os três programas (sem biblioteca faltando), as unidades com o soquete ligado só para contas de gente, os limites, "
                   "o atalho, o ícone, a licença, as crates e o commit do MIND_REF da release", out)
     # ---- the licences of the other two apps that come from repositories of their own, and where their source is
-    for app, licence, key, more in (("remote", "GNU AFFERO GENERAL PUBLIC LICENSE", "REMOTE_REF", "TERCEIROS.txt"), ("audio", "GNU GENERAL PUBLIC LICENSE", "AUDIO_REF", "")):
+    for app, licence, key, more in (("remote", "GNU AFFERO GENERAL PUBLIC LICENSE", "REMOTE_REF", "TERCEIROS.txt TERCEIROS-cloudflared.txt TERCEIROS-C.txt"), ("audio", "GNU GENERAL PUBLIC LICENSE", "AUDIO_REF", "")):
         d = f"/usr/share/doc/kalango/{app}"
         want = re.search(key + r":\s*([0-9a-f]{40})", open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github/workflows/release.yml")).read())
         out, _ = c.run(f"for f in LICENSE DEPENDENCIAS.txt COMMIT FONTE.txt {more}; do test -s {d}/$f || echo FALTA $f; done; head -1 {d}/LICENSE; echo commit $(cat {d}/COMMIT); "
