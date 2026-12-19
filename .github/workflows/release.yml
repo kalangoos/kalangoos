@@ -20,10 +20,17 @@ name: Release
 # branch's). They never assemble the ISO, upload release artifacts or publish.
 #
 # Kalango Fluxos (kalango-fluxosd) is the one piece from a private repository, so it is not a cached piece: a cache of main
-# can be restored by any workflow of this repository, pull requests from forks included. The ISO job builds it itself, only
-# on a v* tag whose commit is in main and on main, with a read-only token of that one repository that is revoked before
-# anything is compiled; the compiler's output stays out of the log, and the source is deleted as soon as the ISO is made. A
-# run by hand on any other branch makes the ISO without it.
+# can be restored by any workflow of this repository, pull requests from forks included. The ISO job builds it itself, on
+# a v* tag whose commit is in main and on main, with a read-only token of that one repository. The machine of that job
+# holds the App's key for as long as the job lasts, so nothing of third parties compiles there with the runner's powers:
+# imagem/compilar-isolado.sh builds it under an account without sudo, network or sight of the runner; before the ISO is
+# put together the runner's own user loses sudo and docker too. The compiler's output stays out of the log, and the source
+# is deleted as soon as the ISO is made. Any other run (another branch, a fork, no key) makes the ISO without it, says so
+# in the file's name, and never publishes it.
+#
+# What this file cannot do: whoever can write to this repository can use the key, with a branch whose copy of this file is
+# different. Only a GitHub environment restricted to main and the v* tags, holding the key, closes that; it is the owner's
+# decision (the line is ready in the job "imagem").
 on:
   push:
     tags: ["v*"]
@@ -582,10 +589,11 @@ jobs:
     if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    env:
-      # "1": this ISO carries Kalango Fluxos. Only a v* tag and main (protected), and only by these events: whatever trigger
-      # this file gains one day, a pull request never gets the private repository's key
-      COM_FLUXOS: ${{ contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && '1' || '0' }}
+    # (to keep the App's key for main and the v* tags only: create the environment, move the key into it, and uncomment.
+    # Not before: a run that names an environment that does not exist creates it, open to every branch)
+    # environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'iso' || '' }}
+    outputs:
+      com-fluxos: ${{ steps.fluxos.outputs.incluir }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -594,21 +602,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # ---- Kalango Fluxos, the private repository (see the top of this file). First of all, so a missing key fails in a minute
+      # ---- Kalango Fluxos, the private repository (see the top of this file)
+      - name: Esta ISO leva o Kalango Fluxos?
+        id: fluxos
+        env:
+          # in this repository only, on main or a v* tag, and only by these events: whatever trigger this file gains one day,
+          # a pull request does not get here
+          PODE: ${{ github.repository == 'kalangoos/kalangoos' && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+          # (whether there is a key, never the key)
+          TEM_CHAVE: ${{ secrets.KALANGO_RELEASE_APP_KEY != '' && vars.KALANGO_RELEASE_APP_ID != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$PODE" = true ] && [ "$TEM_CHAVE" = true ]; then
+            echo "incluir=1" >> "$GITHUB_OUTPUT"; echo "a ISO leva o Kalango Fluxos"
+          else
+            echo "incluir=0" >> "$GITHUB_OUTPUT"
+            por="só a main e as tags v* do kalangoos/kalangoos levam"
+            if [ "$PODE" = true ]; then
+              por="falta o segredo KALANGO_RELEASE_APP_KEY ou a variável KALANGO_RELEASE_APP_ID, que dão a leitura do repositório kalango-fluxos"
+            fi
+            echo "::warning title=ISO sem o Kalango Fluxos::$por. A ISO é montada e testada sem ele, com -sem-fluxos no nome, e não é publicada."
+          fi
       - name: O commit da versão está na main
-        if: env.COM_FLUXOS == '1'
+        if: steps.fluxos.outputs.incluir == '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # tags are not protected, main is: a tag put on a commit that never went through main does not reach the key
+          # a version comes from main. (It catches a tag put on the wrong commit; it does not protect the key: whoever can
+          # push a tag can push one whose copy of this file does not check)
           situacao=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${GITHUB_SHA}" --jq .status)
           case "$situacao" in
             identical|behind) echo "o commit está na main ($situacao)" ;;
             *) echo "::error::o commit ${GITHUB_SHA} não está na main ($situacao): a versão sai de um commit da main"; exit 1 ;;
           esac
       - name: Token só de leitura do kalango-fluxos
-        if: env.COM_FLUXOS == '1'
+        if: steps.fluxos.outputs.incluir == '1'
         id: token-fluxos
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
@@ -620,12 +649,13 @@ jobs:
           # (revoked by hand in the next step, not at the end of the job)
           skip-token-revoke: "true"
       - name: Fonte do kalango-fluxos (e o token revogado)
-        if: env.COM_FLUXOS == '1'
+        if: steps.fluxos.outputs.incluir == '1'
         env:
           TOKEN: ${{ steps.token-fluxos.outputs.token }}
         run: |
           set -euo pipefail
-          # revoked whatever happens here: nothing that is compiled later on this machine finds a token that still works
+          # revoked whatever happens here: this token has no use after the fetch. (The key that makes new ones stays in the
+          # runner's memory until the job ends: that is why nothing compiles here with the runner's powers)
           trap 'curl -sSf -o /dev/null -X DELETE -H @<(printf "Authorization: Bearer %s" "$TOKEN") "${GITHUB_API_URL}/installation/token" && echo "token revogado" || echo "::warning::o token não foi revogado: vale até 1 h"' EXIT
           # (git by hand and quiet: actions/checkout prints the title of the commit; the helper gives the token to this one
           # command, so it is not in .git/config nor in any command line)
@@ -648,7 +678,7 @@ jobs:
           pacotes: >-
             mmdebstrap squashfs-tools fakeroot e2fsprogs xorriso mtools grub-pc-bin grub-efi-amd64-bin
             libinput10 libseat1 libpipewire-0.3-0t64 libpangocairo-1.0-0 libgbm1 libxkbcommon0
-            qemu-system-x86 qemu-utils ovmf python3
+            qemu-system-x86 qemu-utils ovmf python3 bubblewrap
       - name: Usuário sem root, namespaces e KVM
         run: |
           set -euo pipefail
@@ -793,21 +823,28 @@ jobs:
           while pgrep -x rm > /dev/null; do sleep 2; done   # the disk cleanup started at the beginning
           df -h / /mnt
       - uses: ./.github/actions/preparar
-        if: env.COM_FLUXOS == '1'
+        if: steps.fluxos.outputs.incluir == '1'
         with:
           gtk: "false"
           # (this job never saves a cache: the private source would be in it)
           cargo-cache: "false"
-      - name: Compilar o Kalango Fluxos
-        if: env.COM_FLUXOS == '1'
+      - name: Compilar o Kalango Fluxos (isolado)
+        if: steps.fluxos.outputs.incluir == '1'
+        env:
+          KALANGO_ISOLADO_TMP: /mnt/kalango
         run: |
           set -euo pipefail
+          # the box holds, on this very machine, before the source goes in: a build.rs that tries to get out
+          imagem/testar-compilar-isolado.sh
           # the log of this repository is public: the compiler's messages (which quote the source) stay in a file that no step
           # publishes; on a failure only the error codes come out, and the rest is seen by building the commit locally
           log="$RUNNER_TEMP/fluxos-build.log"
           f=apps/kalango-fluxos
-          if ! { (cd "$f" && cargo build --release --locked -p kalango-fluxosd && cargo fetch --locked --target x86_64-unknown-linux-gnu) \
-                 && imagem/lista-crates.sh "$f" > "$f/target/release/DEPENDENCIAS.txt"; } > "$log" 2>&1; then
+          mkdir -p "$f/target/release"
+          # (the list of crates comes first, from the source as it was fetched: nothing of it is run)
+          if ! { (cd "$f" && cargo fetch --locked --target x86_64-unknown-linux-gnu) \
+                 && imagem/lista-crates.sh "$f" > "$f/target/release/DEPENDENCIAS.txt" \
+                 && imagem/compilar-isolado.sh "$f" kalango-fluxosd "$f/target/release/kalango-fluxosd"; } > "$log" 2>&1; then
             echo "::error::o kalango-fluxos ${FLUXOS_REF} não compilou (códigos de erro abaixo; compile esse commit localmente para ver o resto)"
             sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -oE '^error(\[E[0-9]+\])?' | sort | uniq -c || true
             exit 1
@@ -816,6 +853,20 @@ jobs:
           imagem/manifesto-pecas.sh gravar fluxos "$f/target/release/kalango-fluxosd" "$f/target/release/DEPENDENCIAS.txt"
           { echo; echo "# Kalango Fluxos: compilado neste run, do commit ${FLUXOS_REF} de um repositório privado"
             cat pecas-manifesto/fluxos.txt; } >> dist-iso/PROVENIENCIA-PECAS.txt
+      # the image build runs the niri built in another job (niri --version): from here on this user has no way back to root,
+      # nor to the memory of the process that holds the key
+      - name: Este usuário fica sem sudo e sem docker
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.yama.ptrace_scope=2
+          sudo systemctl stop docker.socket docker.service 2> /dev/null || true
+          sudo rm -f /run/docker.sock
+          # (the last matching line wins, and the files are read in order; visudo refuses a broken one)
+          echo "$USER ALL=(ALL:ALL) !ALL" > "$RUNNER_TEMP/sem-sudo"
+          sudo visudo -cqf "$RUNNER_TEMP/sem-sudo"
+          sudo install -m 0440 -o root -g root "$RUNNER_TEMP/sem-sudo" /etc/sudoers.d/zzzz-sem-sudo
+          if sudo -n true 2> /dev/null; then echo "::error::este usuário ainda tem sudo"; exit 1; fi
+          if [ -e /run/docker.sock ] && docker info > /dev/null 2>&1; then echo "::error::o docker ainda responde"; exit 1; fi
       - name: Código-fonte do VirtualDesk (GPL)
         run: |
           set -euo pipefail
@@ -830,7 +881,7 @@ jobs:
           KALANGO_VIRTUALDESK_DIR: ${{ github.workspace }}/apps/kalango-virtualdesk
           KALANGO_FLUXOS_DIR: ${{ github.workspace }}/apps/kalango-fluxos
           KALANGO_IMAGEM_VIRTUALDESK: "1"
-          KALANGO_IMAGEM_FLUXOS: ${{ env.COM_FLUXOS }}
+          KALANGO_IMAGEM_FLUXOS: ${{ steps.fluxos.outputs.incluir }}
           # what an ISO needs to be published (licences, crate lists, commits, the GPL source) is an error when missing
           KALANGO_IMAGEM_PUBLICAVEL: "1"
           KALANGO_IMAGEM_ISO: "1"
@@ -857,10 +908,16 @@ jobs:
       - name: ISO e somas
         env:
           VERSAO: ${{ needs.binarios.outputs.versao }}
+          COM_FLUXOS: ${{ steps.fluxos.outputs.incluir }}
         run: |
           set -euo pipefail
           mkdir -p dist-iso
-          mv target/iso/kalangoos.iso "dist-iso/kalangoos-${VERSAO}-amd64.iso"
+          marca=""
+          if [ "$COM_FLUXOS" != 1 ]; then
+            marca="-sem-fluxos"
+            { echo; echo "# Kalango Fluxos: NÃO está nesta ISO (montada sem o repositório privado). Não é uma versão para publicar."; } >> dist-iso/PROVENIENCIA-PECAS.txt
+          fi
+          mv target/iso/kalangoos.iso "dist-iso/kalangoos-${VERSAO}${marca}-amd64.iso"
           (cd dist-iso && sha256sum ./*.iso > SHA256SUMS-iso.txt && cat SHA256SUMS-iso.txt)
           # (in a file of its own: "sha256sum -c SHA256SUMS-iso.txt" must pass for who downloads only the ISO)
           (cd dist-iso && sha256sum ./*-src.tar.gz > SHA256SUMS-fontes.txt && cat SHA256SUMS-fontes.txt)
@@ -890,6 +947,11 @@ jobs:
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: audit
+      - name: Só se publica uma ISO completa
+        env:
+          COM_FLUXOS: ${{ needs.imagem.outputs.com-fluxos }}
+        run: |
+          [ "$COM_FLUXOS" = 1 ] || { echo "::error::a ISO desta tag saiu sem o Kalango Fluxos (veja o aviso do job da ISO): nada é publicado, nem o rascunho"; exit 1; }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-binarios
