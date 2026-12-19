@@ -365,6 +365,8 @@ fn fast() -> Tuning {
         retry_max: Duration::from_millis(80),
         linger: Duration::from_millis(20),
         io_timeout: Duration::from_secs(5),
+        // (the tests of what closes by itself set their own)
+        switch_look: Duration::from_secs(600),
         ..Tuning::default()
     }
 }
@@ -2621,15 +2623,18 @@ fn a_full_queue_gives_up_its_starts_before_any_finished_span() {
     call_tool(&c, "arquivos.listar", json!({}), true, "ok");
     assert_eq!(queue(), (vec![false, true, false], 1), "full: B's call and its end, C's call, C's start");
     let _clock = c.clock();
-    assert_eq!(queue(), (vec![false, true, false], 1), "a new start takes an old one's place");
+    assert_eq!(queue(), (vec![false, true, false], 2), "a turn's own start takes nobody's place");
     // (a tool whose own start was given up ends while another's start waits)
     c.observe(&Event::ToolStart { tool: "arquivos.listar".into(), args: json!({}), level: "usuario".into(), description: String::new() });
     let _clock = c.clock();
     c.observe(&Event::ToolDone { tool: "arquivos.listar".into(), ok: true, text: "ok".into(), summary: String::new() });
-    assert_eq!(queue(), (vec![false, true, false, false], 0), "no finished span was lost, B's end least of all");
+    assert_eq!(queue(), (vec![false, true, false, false], 1), "no finished span was lost, B's end least of all");
     assert_eq!(s.sink.counters().dropped, 0);
     let _clock = c.clock();
-    assert_eq!(queue(), (vec![false, true, false, false], 0), "no start waits: the new one is left out");
+    assert_eq!(queue(), (vec![false, true, false, false], 1), "no call's start waits: the new one is left out");
+    assert!(s.sink.shared.q.lock().unwrap().starts[0].parent.is_none(), "the one that stays is the turn's own");
+    let _d = begin(&s, Config::default(), "D");
+    assert_eq!(queue(), (vec![false, true, false, false], 2), "a new turn is announced however full it is");
     call_tool(&c, "arquivos.listar", json!({}), true, "ok");
     assert_eq!((queue(), s.sink.counters().dropped), ((vec![true, false, false, false], 0), 1), "only finished spans: the oldest goes");
 }
@@ -2680,6 +2685,74 @@ fn turning_the_collection_off_in_the_middle_of_a_turn_holds_at_once() {
     begin(&s, Config::default(), "PEDIDO-DOIS").end(&Ok(()));
     s.sink.flush(Duration::from_secs(10));
     assert!(rx.raw().contains("PEDIDO-DOIS") && !rx.raw().contains("-UM"));
+}
+
+fn start_of(span: &SpanData, parent: Option<[u8; 8]>) -> StartData {
+    StartData { trace_id: span.trace_id, span_id: span.span_id, parent, what: Began::Turn, start_ns: span.start_ns, privacy: span.privacy, turn: span.turn }
+}
+
+/// A batch goes in several requests and the collection changes between two of them: what already arrived whole is not
+/// ended again (the receiver keeps the last end, and ours has no content).
+#[test]
+fn an_end_that_arrived_is_not_followed_by_another() {
+    let done = span_with(Attr::Str("CONTEUDO".into()));
+    let mut cut = done.clone();
+    cut.span_id = [9; 8];
+    let mut opened = Opened::default();
+    opened.arrived(&[Cow::Owned(Queued::Start(start_of(&done, Some([3; 8])))), Cow::Owned(Queued::Start(start_of(&cut, Some([3; 8]))))]);
+    let batch = [Queued::End(done.clone()), Queued::End(cut)];
+    // the first request took the first end; the second was not sent
+    opened.arrived(&[Cow::Borrowed(&batch[0])]);
+    let closing = opened.settle(&batch, |_| true);
+    assert_eq!(closing.iter().map(|c| c.start.span_id).collect::<Vec<_>>(), [[9; 8]], "only the one that did not arrive");
+    // the same for a turn's own end
+    let mut opened = Opened::default();
+    opened.arrived(&[Cow::Owned(Queued::Start(start_of(&done, None)))]);
+    opened.arrived(&[Cow::Borrowed(&batch[0])]);
+    assert!(opened.settle(&batch, |_| true).is_empty() && opened.starts.is_empty());
+}
+
+/// Turned off while a call is running (or waits for her approval), what was shown as running is closed then, not when
+/// something of the turn next ends. The turn's end still brings what only it knows.
+#[test]
+fn turning_the_collection_off_closes_what_runs_at_once() {
+    let (rx, mut s, now) = switched();
+    let read = now.clone();
+    let path = s.sink.shared.path.clone();
+    s.sink = Sink::start(&path, Tuning { switch_look: Duration::from_millis(20), ..fast() }, move || *read.lock().unwrap());
+    let closed = || -> Vec<Value> {
+        let all = rx.requests();
+        all.iter().flat_map(|r| r["resourceSpans"][0]["scopeSpans"][0]["spans"].as_array().unwrap().clone()).filter(is_closing).collect()
+    };
+    let wait = |n: usize| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while closed().len() < n && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        closed()
+    };
+    let t = begin(&s, Config::default(), "PEDIDO");
+    let _clock = t.clock();
+    t.observe(&Event::ToolStart { tool: "web.ler".into(), args: json!({}), level: "usuario".into(), description: String::new() });
+    rx.wait_for_starts(2);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(closed().is_empty(), "on: nothing is closed");
+    *now.lock().unwrap() = Config { record: false, ..Config::default() };
+    let ends = wait(2);
+    assert_eq!(ends.iter().filter(|e| e["name"] == "kalango.turn").count(), 1, "{ends:?}");
+    assert!(ends.len() >= 2, "the call too: {ends:?}");
+    let before = ends.len();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(closed().len(), before, "once");
+    // it read a page after that: the turn's end says so
+    t.observe(&Event::ToolDone { tool: "web.ler".into(), ok: true, text: "PAGINA".into(), summary: String::new() });
+    t.end(&Ok(()));
+    s.sink.flush(Duration::from_secs(10));
+    let all = wait(before + 1);
+    let last = all.last().unwrap();
+    assert!(all.len() == before + 1 && last["name"] == "kalango.turn", "{all:?}");
+    assert!(list_attr(last, "kalango.taint").is_some_and(|k| !k.is_empty()), "{last}");
+    assert!(!rx.raw().contains("PAGINA"));
 }
 
 /// With the receiver down, a start that could not go does not hold back the finished spans behind it.

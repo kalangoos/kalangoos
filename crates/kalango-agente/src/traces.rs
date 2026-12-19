@@ -26,7 +26,7 @@ use crate::motor::Event;
 use crate::traces_redact::{Redactor, Stats};
 use serde_json::{json, Value};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -384,8 +384,8 @@ struct Closing {
 const COLLECTION_OFF: &str = "collection_off";
 
 /// What a turn's `Closing` keeps of the attributes of its end.
-const CLOSING_ATTRS: [&str; 5] =
-    ["kalango.session.id", "kalango.agent.id", "kalango.turn.index", "kalango.privacy.mode", "kalango.secret_in_context"];
+const CLOSING_ATTRS: [&str; 6] =
+    ["kalango.session.id", "kalango.agent.id", "kalango.turn.index", "kalango.privacy.mode", "kalango.secret_in_context", "kalango.taint"];
 
 impl Outgoing for Closing {
     fn otlp(&self, red: &Redactor) -> Value {
@@ -409,10 +409,12 @@ impl Outgoing for Closing {
     }
 }
 
-/// The starts that arrived and whose end did not pass yet.
+/// The starts that arrived and whose end did not arrive yet.
 #[derive(Default)]
 struct Opened {
     starts: VecDeque<StartData>,
+    /// the turns closed while they still ran: their own end still goes, with the marks known only then
+    closed: Vec<[u8; 8]>,
     /// when the last request arrived
     last_ns: u64,
 }
@@ -431,6 +433,35 @@ impl Opened {
                 self.starts.push_back(s.clone());
             }
         }
+        // (the real end is there, with its content: an end of ours after it would take the content away)
+        let ended: HashSet<[u8; 8]> = sent.iter().filter_map(|q| if let Queued::End(s) = q.as_ref() { Some(s.span_id) } else { None }).collect();
+        self.starts.retain(|s| !ended.contains(&s.span_id));
+        self.closed.retain(|id| !ended.contains(id));
+    }
+
+    /// Whether a switch that moved now would have something to close.
+    fn waiting(&self) -> bool {
+        self.starts.iter().any(|s| !self.closed.contains(&s.span_id))
+    }
+
+    /// The collection was turned off with nothing ending: the ends of what `cut` says, at once. A turn's goes without the
+    /// marks only its end knows (a secret, the taint), so it stays here and goes again, with them, when the turn ends: the
+    /// receiver keeps the last one.
+    fn close_now(&mut self, cut: impl Fn(TurnStamp) -> bool) -> Vec<Closing> {
+        let mut closing = Vec::new();
+        for start in std::mem::take(&mut self.starts) {
+            let root = start.parent.is_none();
+            if !cut(start.turn) || self.closed.contains(&start.span_id) {
+                self.starts.push_back(start);
+                continue;
+            }
+            if root {
+                self.closed.push(start.span_id);
+                self.starts.push_back(start.clone());
+            }
+            closing.push(Closing { start, root: None, end_ns: self.last_ns });
+        }
+        closing
     }
 
     /// After a batch: the ends to send for the turns `cut` says had the collection turned off (a turn's own only with
@@ -449,6 +480,7 @@ impl Opened {
                 self.starts.push_back(start);
             }
         }
+        self.closed.retain(|id| self.starts.iter().any(|s| s.span_id == *id));
         closing
     }
 }
@@ -633,6 +665,8 @@ pub struct Tuning {
     pub max_batch_spans: usize,
     pub max_batch_bytes: usize,
     pub linger: Duration,
+    /// while something began and did not end, how often to look whether the collection was turned off
+    pub switch_look: Duration,
 }
 
 impl Default for Tuning {
@@ -645,6 +679,7 @@ impl Default for Tuning {
             max_batch_spans: 100,
             max_batch_bytes: 512 * 1024,
             linger: Duration::from_secs(1),
+            switch_look: Duration::from_millis(500),
         }
     }
 }
@@ -664,6 +699,17 @@ struct Queue {
 }
 
 impl Queue {
+    /// Makes room with the oldest start that is not a turn's own; whether there was one.
+    fn drop_a_start(&mut self) -> bool {
+        let oldest = self.starts.iter().position(|s| s.parent.is_some());
+        oldest.is_some_and(|i| self.starts.remove(i).is_some())
+    }
+
+    /// Whether there is room for one more. A turn's own start does not count: it never takes a finished span's place.
+    fn full(&self, capacity: usize) -> bool {
+        self.ended.len() + self.starts.iter().filter(|s| s.parent.is_some()).count() >= capacity
+    }
+
     fn len(&self) -> usize {
         self.ended.len() + self.starts.len()
     }
@@ -752,11 +798,12 @@ impl Sink {
     }
 
     /// A span began. With the queue full it takes the place of the oldest start, and of nothing else: with no start
-    /// waiting, it is the new one that is left out.
+    /// waiting, it is the new one that is left out. Never a turn's own start, which the contract asks for: there is one per
+    /// turn, and it goes in over the limit.
     fn push_start(&self, start: StartData, generation: u64) {
         let s = &self.shared;
         let Ok(mut q) = s.q.lock() else { return };
-        if q.generation != generation || (q.len() >= s.tuning.capacity && q.starts.pop_front().is_none()) {
+        if q.generation != generation || (start.parent.is_some() && q.full(s.tuning.capacity) && !q.drop_a_start()) {
             return;
         }
         q.starts.push_back(start);
@@ -779,7 +826,7 @@ impl Sink {
         if let Some(p) = q.starts.iter().rposition(|x| x.span_id == span.span_id) {
             q.starts.remove(p);
         }
-        if q.len() >= s.tuning.capacity && q.starts.pop_front().is_none() {
+        if q.full(s.tuning.capacity) && !q.drop_a_start() {
             q.ended.pop_front();
             s.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -838,8 +885,26 @@ fn worker_loop(s: &Shared) {
                 if q.stop {
                     return;
                 }
-                q = match s.cv.wait(q) {
-                    Ok(g) => g,
+                if !opened.waiting() {
+                    q = match s.cv.wait(q) {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
+                    continue;
+                }
+                // something began and did not end: turning the collection off closes it now, not when the turn next ends
+                // something (a long call, an approval waiting for her)
+                q = match s.cv.wait_timeout(q, s.tuning.switch_look) {
+                    Ok((g, late)) if !late.timed_out() || g.len() > 0 || g.stop => g,
+                    Ok((g, _)) => {
+                        drop(g);
+                        let on = (s.switches)();
+                        send_closing(s, &opened.close_now(|t| !on.record || t.since != on.since), &red, &guard);
+                        match s.q.lock() {
+                            Ok(g) => g,
+                            Err(_) => return,
+                        }
+                    }
                     Err(_) => return,
                 };
             }
@@ -874,12 +939,7 @@ fn worker_loop(s: &Shared) {
             let (outcome, tally) = send_batch(s, &batch, &red, &guard, &mut opened);
             let (off, since) = (matches!(outcome, Outcome::Off), (s.switches)().since);
             let closing = opened.settle(&batch, |t| off || t.since != since);
-            if !closing.is_empty() {
-                let refs: Vec<&Closing> = closing.iter().collect();
-                let body = final_body(&refs, &red, &guard, &mut Tally::default(), &|b| guard.scan_value(b));
-                // (once: when it does not arrive, the receiver closes the turn by itself)
-                let _ = body.map(|b| post(&s.path, &b, s.tuning.io_timeout));
-            }
+            send_closing(s, &closing, &red, &guard);
             s.redacted_final.fetch_add(tally.hits, Ordering::Relaxed);
             s.dropped.fetch_add(tally.dropped, Ordering::Relaxed);
             match outcome {
@@ -916,6 +976,16 @@ fn worker_loop(s: &Shared) {
         }
         s.cv.notify_all();
     }
+}
+
+fn send_closing(s: &Shared, closing: &[Closing], red: &Redactor, guard: &Redactor) {
+    if closing.is_empty() {
+        return;
+    }
+    let refs: Vec<&Closing> = closing.iter().collect();
+    let body = final_body(&refs, red, guard, &mut Tally::default(), &|b| guard.scan_value(b));
+    // (once: when it does not arrive, the receiver closes the turn by itself)
+    let _ = body.map(|b| post(&s.path, &b, s.tuning.io_timeout));
 }
 
 enum Outcome {
