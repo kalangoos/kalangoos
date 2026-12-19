@@ -1404,10 +1404,12 @@ mod tests {
     /// starts at the top, unseen again. (Needs a display: `KALANGO_TESTE_GTK=1`, under `xvfb-run`.)
     #[test]
     fn rolagem_gtk_a_long_text_is_read_to_its_end() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
+        if std::env::var_os("KALANGO_TESTE_GTK").is_none() {
             eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
             return;
         }
+        // (as the shell's gtk_test::started: asked for and not started is a failure, never a skip)
+        gtk::init().expect("KALANGO_TESTE_GTK is set and GTK does not start: no screen?");
         let text: String = (1..=200).map(|i| format!("  linha {i}\n")).collect();
         let l = Label::new(Some(&text));
         let rol = gtk::ScrolledWindow::new();

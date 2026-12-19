@@ -801,8 +801,7 @@ mod tests {
     /// while the recorder runs stops it, resets the button and says why; closing it when not listening does nothing.
     #[test]
     fn closing_the_window_stops_the_listening() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         let dir = std::env::temp_dir().join(format!("kalango-ajuda-teste-{}", std::process::id()));
@@ -813,6 +812,8 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        // (the stand-in is taken only in a test area; without one this would open the real microphone)
+        std::env::set_var("KALANGO_AREA_TESTE", &dir);
         std::env::set_var("KALANGO_GRAVADOR", &script);
         std::env::set_var("XDG_RUNTIME_DIR", &dir);
         let run = |ms: u64| {
