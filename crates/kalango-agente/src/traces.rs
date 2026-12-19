@@ -413,7 +413,7 @@ impl Outgoing for Closing {
 #[derive(Default)]
 struct Opened {
     starts: VecDeque<StartData>,
-    /// when the last request arrived
+    /// when the last request that arrived was sent
     last_ns: u64,
 }
 
@@ -421,8 +421,10 @@ impl Opened {
     /// (a start beyond this many is forgotten: the receiver closes by itself what it hears no more of)
     const MOST: usize = 512;
 
-    fn arrived(&mut self, sent: &[Cow<Queued>]) {
-        self.last_ns = now_ns();
+    /// `at`: when the request was sent, not when its answer came. The collection may be turned off in between, and what is
+    /// closed then must not say how long she took.
+    fn arrived(&mut self, sent: &[Cow<Queued>], at: u64) {
+        self.last_ns = at;
         for q in sent {
             if let Queued::Start(s) = q.as_ref() {
                 if self.starts.len() >= Self::MOST {
@@ -1050,13 +1052,14 @@ fn send_batch(s: &Shared, batch: &[Queued], red: &Redactor, guard: &Redactor, op
             chunk.clear();
             return;
         };
+        let at = now_ns();
         let answer = post(&s.path, &body, s.tuning.io_timeout);
         let got = if matches!(answer, Ok(200..=299)) { PROMPT_ARRIVED } else { PROMPT_NOT_ARRIVED };
         for p in chunk.iter().filter_map(|q| q.written_prompt()) {
             p.store(got, Ordering::Relaxed);
         }
         match answer {
-            Ok(200..=299) => opened.arrived(&live),
+            Ok(200..=299) => opened.arrived(&live, at),
             Ok(503) | Err(_) => *worst = Outcome::Down,
             Ok(_) => {
                 if matches!(worst, Outcome::Sent) {
