@@ -256,6 +256,10 @@ pub fn shell_path(peer: &Peer) -> String {
     }
 }
 
+/// The most a person's shell may take to say its PATH. (Tests ask what it says, not how fast: a loaded machine took over
+/// 5 s to start bash.)
+const SHELL_LIMIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 60 } else { 5 });
+
 /// Runs `shell FLAGS 'printf …$PATH'` as the person and reads the PATH it prints after a marker (an rc file may print
 /// anything before it). Its whole process group is killed after (nothing an rc file starts stays behind).
 pub fn run_shell_for_path(shell: &Path, flags: &[&str], peer: &Peer) -> String {
@@ -281,7 +285,7 @@ pub fn run_shell_for_path(shell: &Path, flags: &[&str], peer: &Peer) -> String {
         }
         s
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + SHELL_LIMIT;
     while std::time::Instant::now() < deadline {
         if let Ok(Some(_)) = child.try_wait() {
             break;
@@ -780,7 +784,7 @@ mod tests {
         rc(&format!("{}/novo/bin:", home.display()));
         // (evaluated again in the background: the new folder shows in a moment)
         let mut second = shell_path(&peer);
-        for _ in 0..200 {
+        for _ in 0..1200 {
             if second.contains("novo/bin") {
                 break;
             }

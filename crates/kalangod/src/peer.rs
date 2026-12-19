@@ -43,10 +43,59 @@ impl Peer {
     }
 }
 
+/// State and start time (3rd and 22nd fields) of a `/proc/<pid>/stat`. The name, in parentheses, is whatever the program
+/// chose — spaces, parentheses, bytes that are not UTF-8 —, so the fields are read after the last `)`.
+fn parse_stat(stat: &[u8]) -> Option<(u8, u64)> {
+    let end = stat.iter().rposition(|b| *b == b')')?;
+    let mut f = std::str::from_utf8(&stat[end + 1..]).ok()?.split_whitespace();
+    Some((*f.next()?.as_bytes().first()?, f.nth(18)?.parse().ok()?))
+}
+
+/// When the process started, which with the pid tells it from another one given the same number later. None when it is
+/// gone, a zombie included.
+pub fn start_time(pid: i32) -> Option<u64> {
+    let (state, start) = parse_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)?;
+    (!matches!(state, b'Z' | b'X')).then_some(start)
+}
+
 /// tty_nr (7º campo de /proc/pid/stat) diferente de zero: há terminal de controle.
 fn has_tty(pid: i32) -> bool {
     let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
     // o nome do processo pode ter espaços: os campos começam depois do último ')'
     let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else { return false };
     rest.split_whitespace().nth(4).and_then(|v| v.parse::<i64>().ok()).map(|v| v != 0).unwrap_or(false)
+}
+
+/// Tests that start a process, or write a program and run it: one at a time (written while another thread forks, it is
+/// "text file busy").
+#[cfg(test)]
+pub static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_of_a_process_does_not_move_the_fields_of_its_stat() {
+        let rest = " S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 777 20 21";
+        for name in [&b"sh"[..], b"a) Z 1 (b", b"\xff\xfe \xc3"] {
+            let stat = [b"42 (", name, b")", rest.as_bytes()].concat();
+            assert_eq!(parse_stat(&stat), Some((b'S', 777)), "{name:?}");
+        }
+        assert_eq!(parse_stat(b"42 (sh"), None);
+    }
+
+    #[test]
+    fn a_process_that_ended_has_no_start_time_even_before_anyone_waits_for_it() {
+        let _spawn = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(start_time(std::process::id() as i32).is_some());
+        let mut c = kalango_proc::command("true").spawn().unwrap();
+        let pid = c.id() as i32;
+        assert!((0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            start_time(pid).is_none()
+        }));
+        c.wait().unwrap();
+        assert!(start_time(pid).is_none());
+    }
 }

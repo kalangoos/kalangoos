@@ -150,7 +150,9 @@ export KALANGOD_SOCKET=/tmp/kalangod/mcp.sock
 ```
 
 Para usar num cliente MCP (por exemplo, o Claude Code), registre o comando `kalangod mcp` como servidor stdio:
-ele liga o cliente ao soquete.
+ele liga o cliente ao soquete. Quando o cliente fecha a entrada, a ponte sai (em até 2 s) e o que ele tinha pedido à
+pessoa sai da tela, sem efeito: num roteiro, mantenha a entrada aberta até a resposta de um pedido que precisa de
+aprovação.
 
 Instalação no sistema:
 

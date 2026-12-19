@@ -6471,5 +6471,7 @@
  "the connector {name} says: “{text}”": "コネクター {name} の説明: “{text}”",
  "There is more below: scroll to the end to allow": "下に続きがあります: 許可するには最後までスクロールしてください",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "この操作は大きすぎて本人が確認できません ({n} KiB 超): 何も尋ねず、何も実行していません。小さな操作に分けてください",
- "refused without asking: {caller} asked for {tool} with a request too large to review": "確認せずに拒否: {caller} が確認できないほど大きな要求で {tool} を求めました"
+ "refused without asking: {caller} asked for {tool} with a request too large to review": "確認せずに拒否: {caller} が確認できないほど大きな要求で {tool} を求めました",
+ "the program that asked is no longer there: its request was dropped and nothing was done": "依頼したプログラムはもう動いていません。依頼は取り消され、何も行われませんでした",
+ "whoever asked left before the answer": "依頼した側が回答の前に終了しました"
 }

@@ -94,6 +94,8 @@ pub const MAX_LINE: usize = 8 * 1024 * 1024;
 
 fn handle(st: Arc<State>, stream: UnixStream) -> std::io::Result<()> {
     let mut peer = Peer::from_stream(&stream)?;
+    // (whatever this connection asks the person lasts as long as who is at the other end)
+    let _asking = crate::approval::Asker::connected(&stream, peer.pid)?.during();
     if let Some(h) = &st.cfg.home {
         peer.home = h.clone();
     }
@@ -601,6 +603,10 @@ fn startup_gate(st: &State, peer: &Peer, rule: &CallerRule, tool: &tools::Tool, 
                     else if linked_only { kalango_i18n::tr("the person denied this change to a file with another name (a hard link)") }
                     else { kalango_i18n::tr("the person denied this change to a file that runs when they log in") }.into());
             }
+            Outcome::Gone => {
+                log_with(st, peer, rule, name, tool.level, args, "negado", crate::approval::gone_text(), None, None, None, Some(mark(false)));
+                return Err(crate::approval::gone_text().into());
+            }
             Outcome::Timeout => {
                 log_with(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None, None, Some(mark(false)));
                 return Err(kalango_i18n::tr("no approval within the time limit").into());
@@ -654,6 +660,10 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
             (Outcome::Denied, _) => {
                 log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("the person denied"), None, None);
                 (Err(kalango_i18n::tr("the person denied this action").into()), false)
+            }
+            (Outcome::Gone, _) => {
+                log(st, peer, rule, name, tool.level, args, "negado", crate::approval::gone_text(), None, None);
+                (Err(crate::approval::gone_text().into()), false)
             }
             (Outcome::Timeout, _) => {
                 log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None);
@@ -739,6 +749,10 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("the person denied"), None, None);
                         return Err(kalango_i18n::tr("the person denied this action").into());
                     }
+                    Outcome::Gone => {
+                        log(st, peer, rule, name, tool.level, args, "negado", crate::approval::gone_text(), None, None);
+                        return Err(crate::approval::gone_text().into());
+                    }
                     Outcome::Timeout => {
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None);
                         return Err(kalango_i18n::tr("no approval within the time limit").into());
@@ -775,6 +789,7 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
             let (status, why) = match o {
                 Outcome::Approved => ("ok", kalango_i18n::trf("the person allowed controlling “{w}” for {n} min", &[("w", w), ("n", min.to_string())])),
                 Outcome::Denied => ("negado", kalango_i18n::tr("the person denied").to_string()),
+                Outcome::Gone => ("negado", crate::approval::gone_text().to_string()),
                 Outcome::Timeout => ("negado", kalango_i18n::tr("no answer from the person").to_string()),
                 Outcome::TooLarge => ("negado", crate::approval::too_large_text()),
             };
@@ -804,6 +819,10 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
                     Outcome::Denied => {
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("the person denied"), None, None);
                         return Err(kalango_i18n::tr("the person did not allow reaching this address of the local network").into());
+                    }
+                    Outcome::Gone => {
+                        log(st, peer, rule, name, tool.level, args, "negado", crate::approval::gone_text(), None, None);
+                        return Err(crate::approval::gone_text().into());
                     }
                     Outcome::Timeout => {
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None);
@@ -984,7 +1003,10 @@ mod no_always_tests {
             let approvals = std::sync::Arc::new(Approvals::default());
             let p = Pending { id: 0, tool: tool.into(), level: "sistema".into(), args: serde_json::json!({"nome": "x"}), caller: "t".into(), uid: 1000, pid: 4001, reason: "r".into(), descricao: String::new(), efeito: "escreve".into(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(), decision: None, startup: None, de_fora: false, no_always: no_always_for(tool), cartao: None };
             let a2 = approvals.clone();
-            let waiter = std::thread::spawn(move || a2.request(p, std::time::Duration::from_secs(20)));
+            let waiter = std::thread::spawn(move || {
+                let _a = crate::approval::Asker::new(|| true).during();
+                a2.request(p, std::time::Duration::from_secs(20))
+            });
             let id = loop {
                 if let Some(p) = approvals.list().first() {
                     break p.id;
@@ -1037,7 +1059,10 @@ mod from_outside_tests {
                 params["_meta"] = json!({"os.kalango/de_fora": true});
             }
             let (s2, p2) = (st.clone(), peer(4242));
-            let asker = std::thread::spawn(move || dispatch(&s2, &p2, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})).unwrap());
+            let asker = std::thread::spawn(move || {
+                let _a = crate::approval::Asker::new(|| true).during();
+                dispatch(&s2, &p2, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})).unwrap()
+            });
             let end = std::time::Instant::now() + Duration::from_secs(10);
             let shown = loop {
                 if let Some(p) = st.approvals.list().first() {

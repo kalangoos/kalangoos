@@ -79,22 +79,30 @@ fn rpc(method: &str, params: Value) -> Result<Value, String> {
 
 /// Ponte para clientes MCP que falam por stdio.
 fn bridge() -> std::io::Result<()> {
-    let s = UnixStream::connect(socket_path())?;
+    carry(std::io::stdin().lock(), std::io::stdout(), UnixStream::connect(socket_path())?, std::time::Duration::from_secs(2))
+}
+
+/// Carries the client's lines to kalangod and its answers back, until the client's side ends; then waits for the answers
+/// still missing, `last_answers` at most.
+fn carry(from_client: impl BufRead, mut to_client: impl Write + Send + 'static, s: UnixStream, last_answers: std::time::Duration) -> std::io::Result<()> {
     let mut to_sock = s.try_clone()?;
     let from_sock = s;
-    let t = std::thread::spawn(move || {
-        let mut out = std::io::stdout();
+    let (done, answered) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let _done = done;
         for line in BufReader::new(from_sock).lines().map_while(Result::ok) {
-            if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
+            if writeln!(to_client, "{line}").and_then(|_| to_client.flush()).is_err() {
                 break;
             }
         }
     });
-    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+    for line in from_client.lines().map_while(Result::ok) {
         writeln!(to_sock, "{line}")?;
     }
+    // The agent is gone. Closing this side tells kalangod at once, which drops what it was asking the person for it
+    // (`approval::Asker`); the answers already on their way are still written, and then the bridge leaves, answered or not.
     let _ = to_sock.shutdown(std::net::Shutdown::Write);
-    let _ = t.join();
+    let _ = answered.recv_timeout(last_answers);
     Ok(())
 }
 
@@ -215,5 +223,31 @@ mod pending_tests {
         assert!(!l.chars().any(kalango_i18n::is_hidden) && l.contains("read content from outside"), "{l:?}");
         p["de_fora"] = serde_json::json!(false);
         assert!(!super::pending_line(&p).contains("read content from outside"));
+    }
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// The client's side ended: kalangod is told at once, not when the bridge gives up waiting for the last answers,
+    /// and these are still carried.
+    #[test]
+    fn the_bridge_closes_its_side_as_soon_as_the_client_ends() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        theirs.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let (mut written, to_client) = UnixStream::pair().unwrap();
+        let t = std::thread::spawn(move || carry(&b"a request\n"[..], to_client, ours, Duration::from_secs(600)));
+        let mut seen = String::new();
+        std::io::Read::read_to_string(&mut &theirs, &mut seen).expect("the side is closed while the bridge waits");
+        assert_eq!(seen, "a request\n");
+        assert!(!t.is_finished(), "it waits for the answer");
+        writeln!(&theirs, "an answer").unwrap();
+        drop(theirs);
+        t.join().unwrap().unwrap();
+        let mut got = String::new();
+        std::io::Read::read_to_string(&mut written, &mut got).unwrap();
+        assert_eq!(got, "an answer\n");
     }
 }
