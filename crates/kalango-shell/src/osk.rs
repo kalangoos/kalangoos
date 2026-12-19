@@ -817,6 +817,7 @@ mod tests {
         // (the keyboard takes the application there is)
         let _app = stand.app();
         let k = Osk::new();
+        crate::paste_keys::use_window(1, "os.kalango.Editor");
         let entry = gtk::Entry::new();
         let typed = crate::typed_input::TypedEntry::watch(&entry);
         let start = || {
@@ -832,6 +833,7 @@ mod tests {
                 match how {
                     Sent::Typed => crate::typed_input::type_into(&entry, &text),
                     Sent::Pasted => entry.insert_text(&text, &mut 0),
+                    Sent::Kept => panic!("the window in use did not change"),
                 }
                 assert_eq!(SENT.with_borrow(Vec::len), 1, "written once");
                 typed.all_typed()

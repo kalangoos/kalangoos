@@ -83,12 +83,12 @@ impl Target {
 /// When it cannot be written (another window is in use, the clipboard could not be taken, nobody took the paste), it is kept in
 /// a notice, with a button that copies it. Returns at once, whatever the program does.
 pub fn paste_text(text: &str, target: Target) {
+    let Some(text) = writable(text, target) else { return };
     #[cfg(test)]
-    SENT.with_borrow_mut(|s| s.push((Sent::Pasted, text.to_string())));
+    SENT.with_borrow_mut(|s| s.push((Sent::Pasted, text.clone())));
     if cfg!(test) {
         return;
     }
-    let Some(text) = writable(text, target) else { return };
     let words = text.clone();
     let keys = move || {
         // (again: the clipboard took a moment to be read)
@@ -141,14 +141,17 @@ fn clean(text: &str, one_line: bool) -> String {
 fn shell_field_in_use() -> bool {
     use gtk::prelude::*;
     use gtk4_layer_shell::LayerShell;
+    if !gtk::is_initialized() {
+        return false;
+    }
     gtk::Window::list_toplevels().iter().filter_map(|w| w.downcast_ref::<gtk::Window>()).any(|w| w.is_active() && w.is_layer_window())
 }
 
 /// The window in use and its app id (none and empty: there is none, or it is not known).
 fn window_in_use() -> (Option<u64>, String) {
-    if cfg!(test) {
-        return (None, String::new());
-    }
+    #[cfg(test)]
+    let v = IN_USE.with_borrow(|(id, app)| serde_json::json!({ "FocusedWindow": { "id": id, "app_id": app } }));
+    #[cfg(not(test))]
     let v = crate::servicos::niri_pedido(serde_json::json!("FocusedWindow")).unwrap_or_default();
     let w = &v["FocusedWindow"];
     (w["id"].as_u64(), w["app_id"].as_str().unwrap_or("").to_string())
@@ -157,6 +160,11 @@ fn window_in_use() -> (Option<u64>, String) {
 /// The words that were not written stay in a notice, with why and a button that copies them.
 fn keep(words: &str, why: Why) {
     use kalango_i18n::{tr, trf};
+    #[cfg(test)]
+    SENT.with_borrow_mut(|s| s.push((Sent::Kept, words.to_string())));
+    if cfg!(test) {
+        return;
+    }
     let why = match why {
         Why::Unreadable => tr("What you said was not written: what you had copied could not be kept aside, so the clipboard was not touched.").to_string(),
         Why::Copied => tr("What you said was not written: something was copied at that moment, and it is on the clipboard.").to_string(),
@@ -178,12 +186,26 @@ fn keep(words: &str, why: Why) {
     }
 }
 
+// Test help: the window in use (no compositor in the tests).
+#[cfg(test)]
+thread_local! {
+    static IN_USE: std::cell::RefCell<(Option<u64>, String)> = const { std::cell::RefCell::new((None, String::new())) };
+}
+
+/// Test help: `app` has the window in use from here on.
+#[cfg(test)]
+pub fn use_window(id: u64, app: &str) {
+    IN_USE.set((Some(id), app.into()));
+}
+
 /// Test help: what the shell sent to the field in use. The virtual keyboard (`osk::type_text`) says it too.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Sent {
     Typed,
     Pasted,
+    /// in the notice, not in a field
+    Kept,
 }
 
 #[cfg(test)]
@@ -243,6 +265,20 @@ mod tests {
         assert!(!at(Some(7), false).still(at(Some(7), true)), "a panel of the shell opened over it");
         assert!(!at(None, false).still(at(None, false)), "no window: nowhere to write");
         assert!(at(None, true).still(at(None, true)), "a panel of the shell over an empty desktop");
+    }
+
+    #[test]
+    fn what_was_said_is_not_written_in_another_window() {
+        SENT.take();
+        use_window(1, "os.kalango.Editor");
+        let began = Target::now();
+        paste_text("um\ndois", began);
+        use_window(1, "xterm");
+        paste_text("um\ndois", began);
+        use_window(2, "os.kalango.Editor");
+        paste_text("três", began);
+        let said = |how, t: &str| (how, t.to_string());
+        assert_eq!(SENT.take(), [said(Sent::Pasted, "um\ndois"), said(Sent::Pasted, "um dois"), said(Sent::Kept, "três")]);
     }
 
     #[test]
