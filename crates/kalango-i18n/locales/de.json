@@ -3815,6 +3815,7 @@
  "an approval is waiting for the person on screen: an agent never answers approvals": "eine Genehmigung wartet auf die Person am Bildschirm: ein Agent beantwortet nie Genehmigungen",
  "an approval is waiting for the person: an agent never answers approvals, not even by clicking": "eine Genehmigung wartet auf die Person: ein Agent beantwortet nie Genehmigungen, auch nicht durch Klicken",
  "an unknown network (NetworkManager did not answer)": "ein unbekanntes Netzwerk (NetworkManager hat nicht geantwortet)",
+ "an unknown network (the list of networks could not be read)": "ein unbekanntes Netzwerk (die Netzwerkliste konnte nicht gelesen werden)",
  "and": "und",
  "and {n} more": "und {n} weitere",
  "anonymous mode is on: nothing from this session is remembered": "der anonyme Modus ist an: nichts aus dieser Sitzung wird gemerkt",

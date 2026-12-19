@@ -707,7 +707,7 @@ pub(crate) fn registrar_tarefa(v: &Value) {
     let mut linhas: Vec<String> = std::fs::read_to_string(&p).unwrap_or_default().lines().map(str::to_string).collect();
     linhas.push(v.to_string());
     let k = linhas.len().saturating_sub(200);
-    let _ = std::fs::write(&p, linhas[k..].join("\n") + "\n");
+    let _ = kalango_files::replace_state(&p, linhas[k..].join("\n") + "\n");
 }
 
 /// The tasks that ended, most recent first.
@@ -924,7 +924,7 @@ pub(crate) fn meta(id: &str) -> Value {
 pub(crate) fn salvar_meta(id: &str, m: &Value) {
     let d = conversas_dir().join(id);
     let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(d.join("meta.json"), m.to_string());
+    let _ = kalango_files::replace(d.join("meta.json"), m.to_string());
 }
 
 impl Conversa {

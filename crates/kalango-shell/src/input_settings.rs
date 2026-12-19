@@ -106,8 +106,8 @@ pub fn read() -> InputSettings {
 /// Keeps the settings and writes niri's input section (niri reloads it).
 pub fn save(s: &InputSettings) -> Result<(), String> {
     std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
-    std::fs::write(dir().join("entrada.json"), serde_json::to_string_pretty(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::write(kdl_path(), kdl(s)).map_err(|e| e.to_string())
+    kalango_files::replace_read(dir().join("entrada.json"), serde_json::to_string_pretty(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    kalango_files::replace(kdl_path(), kdl(s)).map_err(|e| e.to_string())
 }
 
 fn option<'a>(table: &'a [(&str, &str, &str)], id: &str) -> &'a str {

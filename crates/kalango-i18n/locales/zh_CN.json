@@ -3815,6 +3815,7 @@
  "an approval is waiting for the person on screen: an agent never answers approvals": "有一项批准在等待屏幕前的用户：智能体从不回应批准",
  "an approval is waiting for the person: an agent never answers approvals, not even by clicking": "有一项批准在等待用户：智能体从不回应批准，点击也不行",
  "an unknown network (NetworkManager did not answer)": "未知网络（NetworkManager没有响应）",
+ "an unknown network (the list of networks could not be read)": "未知网络（无法读取网络列表）",
  "and": "和",
  "and {n} more": "还有{n}个",
  "anonymous mode is on: nothing from this session is remembered": "匿名模式已开启：不会记住此会话的任何内容",

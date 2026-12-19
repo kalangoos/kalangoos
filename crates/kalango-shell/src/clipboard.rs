@@ -56,7 +56,7 @@ pub fn read() -> Vec<Item> {
 fn save(items: &[Item]) {
     let d = folder();
     let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(d.join("historico.json"), serde_json::to_string_pretty(items).unwrap_or_default());
+    let _ = kalango_files::replace_state(d.join("historico.json"), serde_json::to_string_pretty(items).unwrap_or_default());
 }
 
 /// What a copied text is: a colour (#RRGGBB), a link, or text.

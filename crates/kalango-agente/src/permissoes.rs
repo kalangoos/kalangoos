@@ -321,7 +321,19 @@ pub fn load() -> Settings {
     if let Some(s) = FOR_TESTS.with(|t| t.borrow().clone()) {
         return s;
     }
-    Settings::parse(&std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({})))
+    load_at(&path())
+}
+
+/// With no file, the defaults. With one that cannot be read, what she never allows is unknown: the agent is paused (it says
+/// so, and nothing runs) until she looks at the permissions.
+fn load_at(p: &std::path::Path) -> Settings {
+    match kalango_files::read_json(p) {
+        Ok(v) => Settings::parse(&v.unwrap_or(json!({}))),
+        Err(e) => {
+            eprintln!("kalango-agente: {}: {e}", p.display());
+            Settings { paused: true, ..Settings::parse(&json!({})) }
+        }
+    }
 }
 
 thread_local! {
@@ -346,18 +358,12 @@ fn lock_at(p: &std::path::Path) -> Option<std::fs::File> {
     (unsafe { flock(f.as_raw_fd(), 2) } == 0).then_some(f)
 }
 
-/// Writes the settings so that a reader sees the old file or the new one, never half of one: a temporary file in the
-/// same folder, then a rename.
+/// Writes the settings whole: a reader sees the old file or the new one.
 fn write_atomic(p: &std::path::Path, s: &Settings) -> Result<(), String> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    let tmp = p.with_extension(format!("json.{}.{:?}.tmp", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
-    std::fs::write(&tmp, serde_json::to_string_pretty(&s.to_json()).unwrap_or_default()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, p).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
-    })
+    kalango_files::replace_read(p, serde_json::to_string_pretty(&s.to_json()).unwrap_or_default()).map_err(|e| e.to_string())
 }
 
 /// The settings for a change: takes the lock, held until `save` (or `release`, when nothing is to be saved).
@@ -401,7 +407,7 @@ pub fn save(s: &Settings) -> Result<(), String> {
 #[cfg(test)]
 fn update_at(p: &std::path::Path, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
     let _lock = lock_at(p);
-    let mut s = Settings::parse(&std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({})));
+    let mut s = load_at(p);
     change(&mut s);
     write_atomic(p, &s)
 }
@@ -521,7 +527,7 @@ pub fn record_use(c: Category) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, v.to_string());
+    let _ = kalango_files::replace_state(&p, v.to_string());
 }
 
 /// Everything for the agents center's permissions page.
@@ -556,7 +562,7 @@ fn record_since() {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, v.to_string());
+    let _ = kalango_files::replace_state(&p, v.to_string());
 }
 
 /// What the person answered when asked in the conversation.
@@ -623,6 +629,24 @@ mod tests {
         assert_eq!(Settings::parse(&s.to_json()).d1, s.d1);
         s.revoke_all(&[]);
         assert_eq!(s.d1, Some(kalango_d1::Setting { enabled: false, min_confidence: 85, denials: 0 }));
+    }
+
+    #[test]
+    fn permissions_that_cannot_be_read_pause_the_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("agente-permissoes.json");
+        assert!(!load_at(&p).paused, "no file: the defaults");
+        update_at(&p, |s| {
+            s.tools.insert("arquivos.escrever".into(), Perm::Never);
+        }).unwrap();
+        assert!(!load_at(&p).paused);
+        let whole = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, &whole[..whole.len() / 2]).unwrap();
+        assert!(load_at(&p).paused);
+        // another change does not start it again by itself, and what was there is kept beside
+        update_at(&p, |s| s.hours = "dia".into()).unwrap();
+        assert!(load_at(&p).paused);
+        assert!(dir.path().join("agente-permissoes.json.ilegivel").exists());
     }
 
     /// Writers at once (two engines, the engine and the settings screen) lose none of each other's changes, and a

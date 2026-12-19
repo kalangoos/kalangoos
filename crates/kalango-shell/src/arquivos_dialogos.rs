@@ -792,7 +792,7 @@ impl Arquivos {
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        if let Err(e) = std::fs::write(&path, novo) {
+        if let Err(e) = kalango_files::replace(&path, novo) {
             eprintln!("kalango-shell: favoritos: {e}");
         }
         if depurando() {

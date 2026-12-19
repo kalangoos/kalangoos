@@ -148,7 +148,7 @@ fn write_kept(k: &Kept) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(p, serde_json::to_string_pretty(&v).unwrap_or_default());
+    let _ = kalango_files::replace_read(p, serde_json::to_string_pretty(&v).unwrap_or_default());
 }
 
 /// A space's key: its name, or its place for an unnamed one.
@@ -233,7 +233,7 @@ fn record_visit(k: &str) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(f, Value::Array(list).to_string());
+    let _ = kalango_files::replace_state(f, Value::Array(list).to_string());
 }
 
 /// The space entered around the same hour on three days or more in the last two weeks (named spaces only), not yet

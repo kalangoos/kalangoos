@@ -100,7 +100,7 @@ pub fn save(p: &AgentPrefs) -> Result<(), String> {
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&f, serde_json::to_string_pretty(p).unwrap_or_default()).map_err(|e| e.to_string())
+    kalango_files::replace_read(&f, serde_json::to_string_pretty(p).unwrap_or_default()).map_err(|e| e.to_string())
 }
 
 /// Changes one setting and keeps it (logged for the session test).
@@ -197,7 +197,7 @@ pub fn import_bundle(v: &serde_json::Value) -> Result<Vec<&'static str>, String>
     }
     for (key, file) in [("permissoes", "agente-permissoes.json"), ("rotinas", "rotinas.json")] {
         if v[key].is_object() || v[key].is_array() {
-            std::fs::write(cfg.join(file), serde_json::to_string_pretty(&imported_part(key, &v[key])).unwrap_or_default()).map_err(|e| e.to_string())?;
+            kalango_files::replace(cfg.join(file), serde_json::to_string_pretty(&imported_part(key, &v[key])).unwrap_or_default()).map_err(|e| e.to_string())?;
             done.push(key);
         }
     }
@@ -208,7 +208,7 @@ pub fn import_bundle(v: &serde_json::Value) -> Result<Vec<&'static str>, String>
             // (a plain file name: nothing outside the connectors' folder)
             let name = std::path::Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             if name.ends_with(".json") && !name.starts_with('.') {
-                std::fs::write(dir.join(&name), serde_json::to_string_pretty(manifest).unwrap_or_default()).map_err(|e| e.to_string())?;
+                kalango_files::replace(dir.join(&name), serde_json::to_string_pretty(manifest).unwrap_or_default()).map_err(|e| e.to_string())?;
             }
         }
         done.push("conectores");

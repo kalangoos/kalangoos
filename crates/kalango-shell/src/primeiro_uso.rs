@@ -42,7 +42,7 @@ fn marcar_feito() {
     if let Some(d) = arquivo().parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(arquivo(), serde_json::to_string_pretty(&v).unwrap_or_default());
+    let _ = kalango_files::replace_read(arquivo(), serde_json::to_string_pretty(&v).unwrap_or_default());
 }
 
 const PASSOS: &[&str] = &[n_("Hello"), n_("Appearance"), n_("Agents")];

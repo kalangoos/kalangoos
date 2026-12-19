@@ -230,7 +230,7 @@ fn conectada_desde(nome: &str) -> i64 {
     if let Some(d) = desde_path().parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(desde_path(), v.to_string());
+    let _ = kalango_files::replace_state(desde_path(), v.to_string());
     agora
 }
 
@@ -239,7 +239,7 @@ fn esquecer_desde(nome: &str) {
     if let Some(o) = v.as_object_mut() {
         o.remove(nome);
     }
-    let _ = std::fs::write(desde_path(), v.to_string());
+    let _ = kalango_files::replace_state(desde_path(), v.to_string());
 }
 
 pub(crate) fn ha(segundos: i64) -> String {

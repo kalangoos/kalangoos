@@ -4059,7 +4059,7 @@ fn salvar_preferencia(chave: &str, v: Value) {
     p[chave] = v;
     let d = glib::user_config_dir().join("kalango");
     let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(d.join("arquivos.json"), serde_json::to_string_pretty(&p).unwrap_or_default());
+    let _ = kalango_files::replace_read(d.join("arquivos.json"), serde_json::to_string_pretty(&p).unwrap_or_default());
 }
 
 /// A PDF's pages (its page objects; not the page tree's nodes).

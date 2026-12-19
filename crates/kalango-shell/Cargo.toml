@@ -20,6 +20,7 @@ quick-xml = "0.41"
 kalango-modelos = { path = "../kalango-modelos" }
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 kalango-movimento = { path = "../kalango-movimento" }
+kalango-files = { path = "../kalango-files" }
 kalango-i18n = { path = "../kalango-i18n" }
 kalango-d1 = { path = "../kalango-d1" }
 kalango-craft = { path = "../kalango-craft" }

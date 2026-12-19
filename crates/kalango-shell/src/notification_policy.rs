@@ -188,7 +188,7 @@ pub fn log(app: &str, icon: &str, r: Route) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, keep + &json!({"t": now, "app": app, "icone": icon, "rota": route_name(r)}).to_string() + "\n");
+    let _ = kalango_files::replace_state(&p, keep + &json!({"t": now, "app": app, "icone": icon, "rota": route_name(r)}).to_string() + "\n");
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

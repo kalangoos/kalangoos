@@ -695,7 +695,7 @@ impl CalendarApp {
                     };
                     let list: Vec<String> = a.hidden.borrow().iter().cloned().collect();
                     let _ = std::fs::create_dir_all(hidden_file().parent().unwrap());
-                    let _ = std::fs::write(hidden_file(), serde_json::to_string(&list).unwrap_or_default());
+                    let _ = kalango_files::replace(hidden_file(), serde_json::to_string(&list).unwrap_or_default());
                     if debug() {
                         eprintln!("debug calendario: agenda {key} {}", if now_hidden { "escondida" } else { "à vista" });
                     }

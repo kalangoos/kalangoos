@@ -178,7 +178,7 @@ pub fn anotar(nome: &str, linha: &str) {
     let mut linhas: Vec<String> = std::fs::read_to_string(&p).unwrap_or_default().lines().map(str::to_string).collect();
     linhas.push(format!("{}  {linha}", hora_local()));
     let k = linhas.len().saturating_sub(300);
-    let _ = std::fs::write(&p, linhas[k..].join("\n") + "\n");
+    let _ = kalango_files::replace_state(&p, linhas[k..].join("\n") + "\n");
 }
 
 pub fn paths(nome: &str) -> (PathBuf, PathBuf) {

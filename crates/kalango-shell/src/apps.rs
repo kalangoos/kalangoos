@@ -113,7 +113,7 @@ pub fn save_pins(pins: &[App]) {
         let _ = std::fs::create_dir_all(dir);
     }
     let ids: Vec<&str> = pins.iter().map(|a| a.id.as_str()).collect();
-    if let Err(e) = std::fs::write(&path, serde_json::to_string_pretty(&ids).unwrap_or_default()) {
+    if let Err(e) = kalango_files::replace(&path, serde_json::to_string_pretty(&ids).unwrap_or_default()) {
         eprintln!("kalango-shell: {}: {e}", path.display());
     }
 }
@@ -755,7 +755,7 @@ pub fn record_use(id: &str) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&f, serde_json::Value::Array(list).to_string());
+    let _ = kalango_files::replace_state(&f, serde_json::Value::Array(list).to_string());
 }
 
 /// (app id, unix time) of each launch recorded, oldest first.

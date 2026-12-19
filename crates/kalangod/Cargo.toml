@@ -22,6 +22,7 @@ url = "2"
 sha2 = "0.10"
 base64 = "0.22"
 getrandom = "0.2"
+kalango-files = { path = "../kalango-files" }
 kalango-i18n = { path = "../kalango-i18n" }
 kalango-d1 = { path = "../kalango-d1" }
 kalango-craft = { path = "../kalango-craft" }

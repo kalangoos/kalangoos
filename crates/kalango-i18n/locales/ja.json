@@ -3815,6 +3815,7 @@
  "an approval is waiting for the person on screen: an agent never answers approvals": "画面の前のユーザーの承認を待っています：エージェントは決して承認に応答しません",
  "an approval is waiting for the person: an agent never answers approvals, not even by clicking": "ユーザーの承認を待っています：エージェントは決して承認に応答しません。クリックによる応答もしません",
  "an unknown network (NetworkManager did not answer)": "不明なネットワーク（NetworkManagerが応答しませんでした）",
+ "an unknown network (the list of networks could not be read)": "不明なネットワーク（ネットワークの一覧を読み込めませんでした）",
  "and": "と",
  "and {n} more": "ほか{n}件",
  "anonymous mode is on: nothing from this session is remembered": "匿名モードがオンです：このセッションの内容は何も記憶されません",

@@ -3815,6 +3815,7 @@
  "an approval is waiting for the person on screen: an agent never answers approvals": "одобрение ждёт человека у экрана: агент никогда не отвечает на одобрения",
  "an approval is waiting for the person: an agent never answers approvals, not even by clicking": "одобрение ждёт человека: агент никогда не отвечает на одобрения, даже щелчком",
  "an unknown network (NetworkManager did not answer)": "неизвестная сеть (NetworkManager не ответил)",
+ "an unknown network (the list of networks could not be read)": "неизвестная сеть (не удалось прочитать список сетей)",
  "and": "и",
  "and {n} more": "и ещё {n}",
  "anonymous mode is on: nothing from this session is remembered": "анонимный режим включён: ничего из этого сеанса не запоминается",

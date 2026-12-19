@@ -255,7 +255,7 @@ fn lid_action(c: &Ctx, a: &Value) -> Result<Out, String> {
         format!("[simulado] HandleLidSwitch={nome} > {LID_CONF}")
     } else {
         std::fs::create_dir_all("/etc/systemd/logind.conf.d").map_err(|e| e.to_string())?;
-        std::fs::write(LID_CONF, texto).map_err(|e| format!("{LID_CONF}: {e}"))?;
+        kalango_files::replace(LID_CONF, texto).map_err(|e| format!("{LID_CONF}: {e}"))?;
         // logind reads its configuration again on SIGHUP
         exec("systemctl", &["kill", "-s", "HUP", "systemd-logind"])?;
         nome.to_string()

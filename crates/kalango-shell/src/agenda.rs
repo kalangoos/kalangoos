@@ -116,7 +116,7 @@ fn rewrite(file: &Path, uid: &str, f: impl Fn(Vec<String>) -> Option<Vec<String>
             out.push(l);
         }
     }
-    std::fs::write(file, out.join("\r\n") + "\r\n")?;
+    kalango_files::replace(file, out.join("\r\n") + "\r\n")?;
     Ok(done)
 }
 

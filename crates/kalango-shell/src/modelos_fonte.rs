@@ -66,7 +66,7 @@ fn set_cancelled(id: &str, on: bool) {
         v.push(id.to_string());
     }
     let _ = std::fs::create_dir_all(data::download_dir());
-    let _ = std::fs::write(cancelled_file(), v.join("\n"));
+    let _ = kalango_files::replace_state(cancelled_file(), v.join("\n"));
 }
 
 /// At the session's start: the installer's token goes into the vault, and what was chosen in the installer and is

@@ -156,7 +156,7 @@ fn conectado_desde(mac: &str, conectado: bool) -> i64 {
             if let Some(d) = desde_path().parent() {
                 let _ = std::fs::create_dir_all(d);
             }
-            let _ = std::fs::write(desde_path(), v.to_string());
+            let _ = kalango_files::replace_state(desde_path(), v.to_string());
             agora
         }
         (false, None) => agora,
@@ -697,7 +697,7 @@ impl Bluetooth {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(&p, conteudo);
+        let _ = kalango_files::replace(&p, conteudo);
         std::thread::spawn(|| {
             let _ = std::process::Command::new("systemctl").args(["--user", "restart", "wireplumber"]).status();
         });

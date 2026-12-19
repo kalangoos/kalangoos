@@ -75,7 +75,7 @@ pub fn write_kdl() {
     }
     let novo = kdl(focus_follows()) + &DIMMED.with(|d| dim_rules(&d.borrow()));
     if std::fs::read_to_string(&p).ok().as_deref() != Some(novo.as_str()) {
-        let _ = std::fs::write(&p, novo);
+        let _ = kalango_files::replace_state(&p, novo);
     }
 }
 

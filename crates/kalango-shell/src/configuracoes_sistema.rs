@@ -1857,7 +1857,7 @@ impl SystemPage {
                 if !on {
                     lines.push("Hidden=true".into());
                 }
-                let _ = std::fs::write(&pp, lines.join("\n") + "\n");
+                let _ = kalango_files::replace(&pp, lines.join("\n") + "\n");
                 glib::Propagation::Proceed
             });
             self.autostart.append(&row(&name, None, &sw));

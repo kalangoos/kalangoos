@@ -1154,6 +1154,7 @@ version = "0.1.2"
 dependencies = [
  "base64",
  "kalango-d1",
+ "kalango-files",
  "kalango-i18n",
  "libc",
  "ring",
@@ -1214,6 +1215,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kalango-files"
+version = "0.1.2"
+dependencies = [
+ "libc",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "kalango-i18n"
 version = "0.1.2"
 dependencies = [
@@ -1268,6 +1278,7 @@ dependencies = [
  "gtk4-layer-shell",
  "kalango-craft",
  "kalango-d1",
+ "kalango-files",
  "kalango-i18n",
  "kalango-modelos",
  "kalango-movimento",
@@ -1323,6 +1334,7 @@ dependencies = [
  "getrandom 0.2.17",
  "kalango-craft",
  "kalango-d1",
+ "kalango-files",
  "kalango-i18n",
  "landlock",
  "libc",

@@ -11,8 +11,8 @@
 use kalango_i18n::{tr, trf};
 use serde_json::{Map, Value};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn valid(nome: &str) -> Result<&str, String> {
@@ -40,19 +40,22 @@ pub fn file() -> PathBuf {
     base.join("kalango/cofre.json")
 }
 
-fn read_file() -> Map<String, Value> {
-    std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+/// (an error when the file is there and cannot be read: a change would write it again without the other secrets)
+fn read_file(f: &Path) -> Result<Map<String, Value>, String> {
+    match kalango_files::read_json(f) {
+        Ok(Some(Value::Object(m))) => Ok(m),
+        Ok(_) => Ok(Map::new()),
+        Err(e) => Err(format!("{}: {e}", f.display())),
+    }
 }
 
-fn write_file(m: &Map<String, Value>) -> Result<(), String> {
-    let f = file();
+fn change_file(f: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
+    let mut m = read_file(f)?;
+    change(&mut m);
     let dir = f.parent().unwrap();
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-    let tmp = f.with_extension("tmp");
-    let mut h = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
-    h.write_all(serde_json::to_string_pretty(m).unwrap().as_bytes()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &f).map_err(|e| e.to_string())
+    kalango_files::replace_private(f, serde_json::to_string_pretty(&m).unwrap()).map_err(|e| e.to_string())
 }
 
 fn secret_tool(args: &[&str], input: Option<&str>) -> Result<String, String> {
@@ -78,9 +81,9 @@ pub fn put(nome: &str, valor: &str) -> Result<&'static str, String> {
             Ok(tr("system keyring"))
         }
         Modo::Arquivo => {
-            let mut m = read_file();
-            m.insert(nome.into(), Value::String(valor.into()));
-            write_file(&m)?;
+            change_file(&file(), |m| {
+                m.insert(nome.into(), Value::String(valor.into()));
+            })?;
             Ok(tr("protected file"))
         }
     }
@@ -93,7 +96,7 @@ pub fn get(nome: &str) -> Result<Option<String>, String> {
     let nome = valid(nome)?;
     Ok(match modo() {
         Modo::Chaveiro => secret_tool(&["lookup", "app", "kalango", "nome", nome], None).ok().filter(|v| !v.is_empty()),
-        Modo::Arquivo => read_file().get(nome).and_then(Value::as_str).map(str::to_string),
+        Modo::Arquivo => read_file(&file())?.get(nome).and_then(Value::as_str).map(str::to_string),
     })
 }
 
@@ -105,9 +108,9 @@ pub fn delete(nome: &str) -> Result<bool, String> {
             let _ = secret_tool(&["clear", "app", "kalango", "nome", nome], None);
         }
         Modo::Arquivo => {
-            let mut m = read_file();
-            m.remove(nome);
-            write_file(&m)?;
+            change_file(&file(), |m| {
+                m.remove(nome);
+            })?;
         }
     }
     Ok(existed)
@@ -120,7 +123,7 @@ pub fn list() -> Vec<String> {
         Modo::Chaveiro => Command::new("secret-tool").args(["search", "--all", "app", "kalango"]).stdin(Stdio::null()).output()
             .map(|o| String::from_utf8_lossy(&o.stderr).lines().filter_map(|l| l.strip_prefix("attribute.nome = ").map(str::to_string)).collect())
             .unwrap_or_default(),
-        Modo::Arquivo => read_file().keys().cloned().collect(),
+        Modo::Arquivo => read_file(&file()).unwrap_or_default().keys().cloned().collect(),
     };
     v.sort();
     v.dedup();
@@ -161,4 +164,27 @@ pub fn read_secret_stdin() -> Result<String, String> {
         return Err(tr("empty value").into());
     }
     Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vault_that_cannot_be_read_is_not_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("kalango/cofre.json");
+        let put = |k: &str| change_file(&f, |m| {
+            m.insert(k.into(), "valor".into());
+        });
+        put("um").unwrap();
+        put("dois").unwrap();
+        assert_eq!(read_file(&f).unwrap().len(), 2);
+        assert_eq!(f.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        let whole = std::fs::read_to_string(&f).unwrap();
+        let half = &whole[..whole.len() / 2];
+        std::fs::write(&f, half).unwrap();
+        assert!(read_file(&f).is_err() && put("tres").is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), half, "the other secrets may still be taken from it");
+    }
 }

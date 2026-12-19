@@ -100,7 +100,7 @@ fn escrever_niri() {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, kdl);
+    let _ = kalango_files::replace(&p, kdl);
 }
 
 /// The apps' side (GNOME's interface settings), outside the development sessions.

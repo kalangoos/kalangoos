@@ -250,20 +250,20 @@ fn shell_and_terminal() -> (String, String) {
 pub fn save(changes: &BTreeMap<String, String>) -> Result<(), String> {
     let d = config_dir();
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    std::fs::write(d.join("atalhos.json"), json!(changes).to_string()).map_err(|e| e.to_string())?;
+    kalango_files::replace_read(d.join("atalhos.json"), json!(changes).to_string()).map_err(|e| e.to_string())?;
     write_kdl()
 }
 
 pub fn save_custom(custom: &[Custom]) -> Result<(), String> {
     let d = config_dir();
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    std::fs::write(d.join("atalhos-proprios.json"), serde_json::to_string_pretty(custom).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    kalango_files::replace(d.join("atalhos-proprios.json"), serde_json::to_string_pretty(custom).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     write_kdl()
 }
 
 pub fn write_kdl() -> Result<(), String> {
     let (shell, terminal) = shell_and_terminal();
-    std::fs::write(kdl_path(), kdl(&read_changes(), &read_custom(), &shell, &terminal)).map_err(|e| e.to_string())
+    kalango_files::replace(kdl_path(), kdl(&read_changes(), &read_custom(), &shell, &terminal)).map_err(|e| e.to_string())
 }
 
 /// For the page's subtitle: how many binds there are (these and the person's own).

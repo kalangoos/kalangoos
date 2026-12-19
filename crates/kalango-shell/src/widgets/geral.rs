@@ -392,7 +392,7 @@ pub fn nota(shell: &Rc<Shell>) -> gtk::Widget {
             if let Some(d) = caminho.parent() {
                 let _ = std::fs::create_dir_all(d);
             }
-            if let Err(e) = std::fs::write(&caminho, t) {
+            if let Err(e) = kalango_files::replace(&caminho, t) {
                 eprintln!("kalango-shell: nota rápida: {e}");
             }
         }));

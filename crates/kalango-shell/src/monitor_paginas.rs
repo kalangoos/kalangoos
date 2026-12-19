@@ -856,7 +856,7 @@ impl Pages {
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(&p, serde_json::json!({"dia": d.day, "base_rx": d.base_rx, "base_tx": d.base_tx, "antes_rx": d.carried_rx,
+        let _ = kalango_files::replace_state(&p, serde_json::json!({"dia": d.day, "base_rx": d.base_rx, "base_tx": d.base_tx, "antes_rx": d.carried_rx,
             "antes_tx": d.carried_tx, "ultimo_rx": d.last_rx, "ultimo_tx": d.last_tx}).to_string());
         v
     }

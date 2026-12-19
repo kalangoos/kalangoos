@@ -683,7 +683,7 @@ fn salvar_espaco_do_app(app: &str, idx: Option<u64>) {
     };
     let d = glib::user_config_dir().join("kalango");
     let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(d.join("espacos-dos-apps.json"), serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default());
+    let _ = kalango_files::replace_read(d.join("espacos-dos-apps.json"), serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default());
 }
 
 /// The window on the space of index `idx` (its output's). Checked 400 ms after each try: it went once it left the
@@ -864,7 +864,7 @@ pub fn estilo_dock() -> EstiloDock {
                 if let Some(d) = p.parent() {
                     let _ = std::fs::create_dir_all(d);
                 }
-                let _ = std::fs::write(&p, v.to_string());
+                let _ = kalango_files::replace_state(&p, v.to_string());
                 v
             }
             None => serde_json::Value::Null,
@@ -884,7 +884,7 @@ pub fn salvar_estilo_dock(e: &EstiloDock) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(p, serde_json::json!({"estilo": e.estilo, "tamanho": e.tamanho, "ocultar": e.ocultar, "recentes": e.recentes, "alinhamento": e.alinhamento}).to_string());
+    let _ = kalango_files::replace_read(p, serde_json::json!({"estilo": e.estilo, "tamanho": e.tamanho, "ocultar": e.ocultar, "recentes": e.recentes, "alinhamento": e.alinhamento}).to_string());
 }
 
 thread_local! {

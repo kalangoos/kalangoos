@@ -74,6 +74,7 @@ crates/
   kalango-entrada/      a tela de entrada (greetd)
   kalango-instalador/   o instalador
   kalango-movimento/    as molas das animações
+  kalango-files/        a troca atômica dos arquivos de ajustes e de estado
   kalango-i18n/         as traduções (pt-BR hoje)
 sessao/                 a sessão: niri, patches do niri, arquivos da imagem, suíte de testes da sessão
 design/tokens/          cores, movimento e medidas (cópia; fonte em kalangoos/design)

@@ -97,7 +97,7 @@ fn usar(simbolo: &str) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(p, r.join("\n"));
+    let _ = kalango_files::replace_state(p, r.join("\n"));
 }
 
 pub struct EmojiPainel {

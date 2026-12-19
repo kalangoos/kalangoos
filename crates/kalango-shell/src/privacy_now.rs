@@ -452,7 +452,7 @@ fn set_camera_blocked(block: bool) {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(&p, "-- KalangoOS (Privacidade agora › Câmera): a câmera desligada no sistema\nv4l2_monitor.enabled = false\nlibcamera_monitor.enabled = false\n");
+        let _ = kalango_files::replace(&p, "-- KalangoOS (Privacidade agora › Câmera): a câmera desligada no sistema\nv4l2_monitor.enabled = false\nlibcamera_monitor.enabled = false\n");
         // and whoever has it now loses it
         if let Some(s) = state() {
             for a in s.accesses.borrow().iter().filter(|a| a.kind == Kind::Camera) {

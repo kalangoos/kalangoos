@@ -166,7 +166,7 @@ fn guardar(f: impl FnOnce(&mut Value)) {
     if let Some(d) = telas_path().parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(telas_path(), serde_json::to_string_pretty(&v).unwrap_or_default());
+    let _ = kalango_files::replace_read(telas_path(), serde_json::to_string_pretty(&v).unwrap_or_default());
 }
 
 /// Keeps how an output is now.
@@ -626,7 +626,7 @@ impl Tela {
             let v = s.value() as u32;
             t.n_temp_txt.set_text(&format!("{v} K"));
             if !t.lendo.get() {
-                crate::configuracoes::salvar_ajuste("luz_noturna_temperatura", json!(v));
+                crate::configuracoes::save_while_dragging("luz_noturna_temperatura", json!(v));
                 if t.n_agora.is_active() {
                     std::thread::spawn(move || crate::sistema::luz_noturna_com(true, v));
                 }
