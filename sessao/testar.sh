@@ -4309,8 +4309,10 @@ sleep 2
 read -r JX JY < <(janela_app os.kalango.Terminal)
 apontar $((JX + 300)) $((JY + 300)); sleep 0.2; xdotool click 1; sleep 0.4
 # (the shell of the terminal takes a moment to be ready: it has answered a command before the words come)
-xdotool type --window "$W" --delay 40 "true"; xdotool key --window "$W" Return
-for _ in $(seq 100); do grep -aq "debug terminal: «true» terminou com" "$T/shell.log" && break; sleep 0.3; done
+for _ in $(seq 20); do
+  xdotool type --window "$W" --delay 40 "true"; xdotool key --window "$W" Return
+  sleep 3; grep -aq "debug terminal: «true» terminou com" "$T/shell.log" && break
+done
 xdotool type --window "$W" --delay 40 "echo "
 ditar
 xdotool key --window "$W" Return
