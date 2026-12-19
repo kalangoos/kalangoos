@@ -427,7 +427,9 @@ if quer KALANGO_IMAGEM_VIRTUALDESK "$VDESK/target/release/kalango-virtualdesk" "
   # (QEMU para rodar, qemu-utils para os discos, ovmf para o UEFI, swtpm para o TPM: tamanho em docs/ISO-CONTEUDO.md.
   # O /dev/kvm já é da pessoa da sessão pelo 70-uaccess.rules do systemd: nenhuma regra nossa)
   # (os pacotes do VirtualDesk vêm da raiz de pacotes: com a raiz pronta de outra rodada, confira que o QEMU está nela)
-  if [ -n "$BASE" ] && [ -f "$BASE" ] && ! tar -tf "$BASE" | grep -q -E '(^|/)usr/bin/qemu-system-x86_64$'; then
+  # (o sed lê a lista até o fim: com "grep -q", que sai no primeiro achado, o tar morre com SIGPIPE e o pipefail fazia a
+  # raiz que TEM o QEMU parecer sem ele)
+  if [ -n "$BASE" ] && [ -f "$BASE" ] && [ -z "$(tar -tf "$BASE" | sed -n '\#^\(.*/\)\{0,1\}usr/bin/qemu-system-x86_64$#p')" ]; then
     echo "a raiz de pacotes $BASE não tem o QEMU do VirtualDesk: refaça a etapa 1 (imagem/construir.sh base, com o VirtualDesk à vista)" >&2; exit 1
   fi
   inventario "$VDESK" usr/share/doc/kalango/virtualdesk "$VDESK/target/release/kalango-virtualdesk"
