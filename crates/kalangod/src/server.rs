@@ -632,39 +632,56 @@ fn to_undo(st: &State, peer: &Peer, name: &str, args: &Value) -> Vec<Entry> {
         "linha_do_tempo.desfazer_desde" => {
             let desde = args["desde"].as_u64().unwrap_or(u64::MAX);
             let feitos = st.timeline.undone_ids();
-            st.timeline.all().into_iter().rev().filter(|e| e.time >= desde && mine(e) && e.inverse.is_some() && e.status == "ok" && !feitos.contains(&e.id)).collect()
+            st.timeline.all().into_iter().rev().filter(|e| e.time >= desde && mine(e) && e.inverse.is_some() && matches!(e.status.as_str(), "ok" | "erro") && !feitos.contains(&e.id)).collect()
         }
         _ => vec![],
     }
 }
 
-/// What apt will do in this call: its own command, or those of the actions it puts back. None when it has none. An error
-/// when that is all the call does; with several things to put back, what apt refuses is said in the plan.
+/// The restore point a call goes back to, when that is what it does.
+fn goes_back_to<'v>(tool: &str, args: &'v Value) -> Option<&'v str> {
+    (tool == "pontos.restaurar" && !args["so_plano"].as_bool().unwrap_or(false)).then(|| args["id"].as_str().unwrap_or(""))
+}
+
+/// What this call does to the packages and, for a restore point, to /etc: its own command, or those of the actions it puts
+/// back, in order. None when there is none. An error when it cannot be done, or not told before doing it: nobody is asked.
 fn package_plan(st: &State, name: &str, args: &Value, undone: &[Entry]) -> Result<Option<crate::apt::AptPlan>, String> {
     if st.cfg.dry_run {
         return Ok(None);
     }
-    let of = |tool: &str, a: &Value| -> Vec<Result<Vec<String>, String>> {
-        if crate::apt::TOOLS.contains(&tool) {
-            vec![crate::apt::command(tool, a, false)]
-        } else if tool == "pontos.restaurar" && !a["so_plano"].as_bool().unwrap_or(false) {
-            crate::restore::store(&st.cfg).package_commands(a["id"].as_str().unwrap_or("")).unwrap_or_else(|e| vec![Err(e)])
-        } else {
-            vec![]
-        }
-    };
     let calls: Vec<(&str, &Value)> = match name {
         "linha_do_tempo.desfazer" | "linha_do_tempo.desfazer_desde" => undone.iter().filter_map(|e| e.inverse.as_ref()).map(|i| (i["ferramenta"].as_str().unwrap_or(""), &i["argumentos"])).collect(),
         _ => vec![(name, args)],
     };
-    let commands: Vec<_> = calls.iter().flat_map(|(t, a)| of(t, a)).collect();
+    if let Some(id) = calls.iter().find_map(|(t, a)| goes_back_to(t, a)) {
+        // (what a restore does depends on what the others leave in /etc and in the packages: it goes alone)
+        if calls.iter().filter(|(t, _)| tools::find(t).is_some_and(|t| t.level >= Level::Sistema)).count() > 1 {
+            return Err(kalango_i18n::tr("this puts back a restore point together with other changes to the system: undo them in parts, newest first").into());
+        }
+        let plan = crate::restore::store(&st.cfg).approval_plan(id)?;
+        return match plan.error() {
+            Some(e) => Err(e.to_string()),
+            None => Ok(Some(plan)),
+        };
+    }
+    let commands: Vec<_> = calls.iter().filter(|(t, _)| crate::apt::TOOLS.contains(t)).flat_map(|(t, a)| crate::apt::commands(t, a, false)).collect();
     if commands.is_empty() {
         return Ok(None);
     }
-    let plan = crate::apt::AptPlan::new(commands, &st.cfg.state_dir);
+    let plan = crate::apt::AptPlan::new(commands, None, &st.cfg.state_dir);
     match plan.error() {
-        Some(e) if matches!(calls.as_slice(), [(tool, _)] if crate::apt::TOOLS.contains(tool)) => Err(e.to_string()),
+        // (with several things to put back, what apt refuses is said on the card, and the others are put back)
+        Some(e) if calls.len() == 1 => Err(e.to_string()),
         _ => Ok(Some(plan)),
+    }
+}
+
+/// What to say of an action that stopped in the middle, when its record can put back what it did.
+fn stopped(error: &str, record: u64, undoable: bool) -> String {
+    if undoable {
+        kalango_i18n::trf("{error} (part of it was done: undo #{id} to go back)", &[("error", error.to_string()), ("id", record.to_string())])
+    } else {
+        error.to_string()
     }
 }
 
@@ -884,7 +901,9 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
     // ponto de restauração antes de toda mudança no sistema; sem ponto, a ação não acontece
     // (pontos.* cuidam dos próprios pontos)
     let rp = if tool.level >= Level::Sistema && !name.starts_with("pontos.") {
-        match crate::restore::store(&st.cfg).create(&kalango_i18n::trf("before {name}", &[("name", name.to_string())]), st.cfg.dry_run) {
+        // (an action that goes back to a point: making room for this one must not take that one away)
+        let keep: Vec<&str> = undone.iter().filter_map(|e| e.inverse.as_ref()).filter_map(|i| goes_back_to(i["ferramenta"].as_str().unwrap_or(""), &i["argumentos"])).collect();
+        match crate::restore::store(&st.cfg).create(&kalango_i18n::trf("before {name}", &[("name", name.to_string())]), st.cfg.dry_run, &keep) {
             Ok(p) => Some(format!("{} ({})", p.id, p.tipo)),
             Err(e) => {
                 log(st, peer, rule, name, tool.level, args, "erro", &kalango_i18n::trf("no restore point: {e}", &[("e", e.to_string())]), None, None);
@@ -904,12 +923,17 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
     let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: lan.clone(), state: Some(st), startup_ok, apt: packages.as_ref() };
     match (tool.run)(&ctx, args) {
         Ok(Out { value, summary, inverse }) => {
-            let status = if st.cfg.dry_run && tool.level >= Level::Sistema { "simulado" } else { "ok" };
+            let failed = value["falhou"].as_str().map(str::to_string);
+            let status = if failed.is_some() { "erro" } else if st.cfg.dry_run && tool.level >= Level::Sistema { "simulado" } else { "ok" };
+            let summary = failed.clone().unwrap_or(summary);
             let mini = value.get("miniatura").and_then(Value::as_str).map(str::to_string);
             // (the timeline keeps what the action was, not the picture's bytes)
             // (announced by the person's "Aprovar sozinho", and still valid now: `d1_marks.rs`)
             let d1 = st.d1_marks.take(peer.pid, name, args);
             let n = log_full(st, peer, rule, name, tool.level, args, status, &summary, inverse.clone(), rp.clone(), mini, startup, d1);
+            if let Some(e) = failed {
+                return Err(stopped(&e, n, inverse.is_some()));
+            }
             let mut v = value;
             if let Value::Object(m) = &mut v {
                 m.insert("registro".into(), json!(n));
@@ -953,6 +977,11 @@ fn undo_since(st: &State, peer: &Peer, rule: &CallerRule, alvo: Vec<Entry>, rp: 
         };
         let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: None, state: None, startup_ok, apt };
         match (tool.run)(&ctx, &inv["argumentos"]) {
+            Ok(Out { value, inverse, .. }) if value["falhou"].is_string() => {
+                let error = value["falhou"].as_str().unwrap_or("");
+                let n = log_with(st, peer, rule, "linha_do_tempo.desfazer", Level::Sistema, &json!({"id": e.id}), "erro", error, inverse.clone(), rp.clone(), None, mark);
+                falhas.push(json!({"id": e.id, "erro": stopped(error, n, inverse.is_some())}));
+            }
             Ok(out) => {
                 log_with(st, peer, rule, "linha_do_tempo.desfazer", Level::Sistema, &json!({"id": e.id}), "desfeito",
                     &kalango_i18n::trf("undid #{id}: {action}", &[("id", e.id.to_string()), ("action", out.summary.clone())]), None, rp.clone(), None, mark);
@@ -986,6 +1015,10 @@ fn undo(st: &State, peer: &Peer, rule: &CallerRule, args: &Value, rp: Option<Str
     let (mark, startup_ok) = startup_gate(st, peer, rule, &tool, tname, &targs)?.map(|(m, a)| (Some(m), a)).unwrap_or_default();
     let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: None, state: None, startup_ok, apt };
     let out = (tool.run)(&ctx, &targs)?;
+    if let Some(error) = out.value["falhou"].as_str() {
+        let n = log_with(st, peer, rule, "linha_do_tempo.desfazer", Level::Sistema, &json!({"id": id}), "erro", error, out.inverse.clone(), rp, None, mark);
+        return Err(stopped(error, n, out.inverse.is_some()));
+    }
     // undoing what the d1 approved by itself is a denial of that approval
     if e.d1.is_some() {
         st.d1_marks.person_denied(e.uid);

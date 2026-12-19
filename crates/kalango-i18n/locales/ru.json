@@ -6478,5 +6478,17 @@
  "apt refuses: {error}": "apt отказывает: {error}",
  "refused: it would remove {packages}; ask to remove them first": "отклонено: будет удалено {packages}; сначала попросите удалить их",
  "the packages this would change are no longer the ones approved: ask again": "изменяемые пакеты уже не те, что были одобрены: запросите снова",
- "the files of /etc went back, but not all the packages: {e}": "файлы /etc возвращены, но не все пакеты: {e}"
+ "installed packages that may disappear, because a new one takes their place: {list}": "установленные пакеты, которые могут исчезнуть, потому что их место займёт новый: {list}",
+ "from a repository that is not Ubuntu's: {list}": "из репозитория не от Ubuntu: {list}",
+ "packages whose interrupted installation will be finished: {list}": "пакеты, прерванная установка которых будет завершена: {list}",
+ "files that will be deleted: {list}": "файлы, которые будут удалены: {list}",
+ "files that will go back to what they were: {list}": "файлы, которые вернутся к прежнему виду: {list}",
+ "files that will be created again: {list}": "файлы, которые будут созданы заново: {list}",
+ "apt cannot do exactly what it says it would: ask for fewer packages at a time": "apt не может сделать в точности то, что обещает: запросите меньше пакетов за раз",
+ "this puts back a restore point together with other changes to the system: undo them in parts, newest first": "это возвращает точку восстановления вместе с другими изменениями системы: отменяйте по частям, начиная с самых новых",
+ "{error} (part of it was done: undo #{id} to go back)": "{error} (часть выполнена: отмените #{id}, чтобы вернуться назад)",
+ "going back to the point failed, and everything is as it was: {error}": "не удалось вернуться к точке, всё осталось как было: {error}",
+ "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "не удалось вернуться к точке: {error}. Файлы /etc прежние, но некоторые пакеты изменились",
+ "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "не удалось вернуться к точке: {error}. Файлы /etc не удалось вернуть в прежнее состояние: {other}",
+ "these packages left, because a new one took their place: {packages}": "эти пакеты исчезли, потому что их место занял новый: {packages}"
 }

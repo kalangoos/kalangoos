@@ -10,8 +10,9 @@
 use kalango_i18n::{tr, trf};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::path::Path;
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 /// The tools whose arguments become apt's.
 pub const TOOLS: [&str; 4] = ["pacotes.instalar", "pacotes.remover", "pacotes.versoes", "atualizacoes.aplicar"];
@@ -81,8 +82,8 @@ fn package(v: &str, versions: Versions) -> Result<Vec<String>, String> {
 }
 
 fn versions_of(name: &str) -> Vec<String> {
-    let native = run_program("dpkg", &["--print-architecture".into()]).unwrap_or_default();
-    run_program("apt-cache", &["policy".into(), "--".into(), name.into()]).map(|o| policy_versions(&o, name, native.trim())).unwrap_or_default()
+    let native = run_program("dpkg", &["--print-architecture".into()], &[]).unwrap_or_default();
+    run_program("apt-cache", &["policy".into(), "--".into(), name.into()], &[]).map(|o| policy_versions(&o, name, native.trim())).unwrap_or_default()
 }
 
 /// The version table of `name` in what `apt-cache policy` wrote. It also takes its argument as a pattern: only the block
@@ -123,12 +124,35 @@ pub fn restore_commands(install: &[String], remove: &[String]) -> Vec<Result<Vec
     out
 }
 
-/// One package in a step: from which version to which (None: not there).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+/// The apt-get commands of a call, in order: one, but for `pacotes.versoes` with packages to remove first.
+pub fn commands(tool: &str, args: &Value, dry_run: bool) -> Vec<Result<Vec<String>, String>> {
+    let mut out = Vec::new();
+    if tool == "pacotes.versoes" && !words(args, "remover").is_empty() {
+        out.push(command("pacotes.remover", &json!({"nomes": args["remover"]}), dry_run));
+        if words(args, "versoes").is_empty() {
+            return out;
+        }
+    }
+    out.push(command(tool, args, dry_run));
+    out
+}
+
+/// One package in a step: from which version to which (None: not there). The same version on both sides: a package left
+/// half installed before, that apt finishes setting up now (its scripts run as root).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Change {
     pub name: String,
     pub old: Option<String>,
     pub new: Option<String>,
+    /// where the new version comes from (`archive.ubuntu.com/ubuntu`), and what its file has to be (apt's checksum)
+    pub source: Option<String>,
+    pub sum: Option<String>,
+}
+
+impl Change {
+    fn installs(&self) -> bool {
+        self.new.is_some() && self.new != self.old
+    }
 }
 
 /// One apt-get command, with everything apt says it changes.
@@ -136,44 +160,62 @@ pub struct Change {
 pub struct Step {
     args: Vec<String>,
     changes: Vec<Change>,
+    /// whether it touches packages that were not named in what was asked
+    others: bool,
+    /// installed packages that a new one says it takes the place of: dpkg makes one disappear, without apt saying it, when
+    /// all of its files are the new one's
+    replaced: Vec<String>,
     /// why apt, or kalangod, will not do it
     error: Option<String>,
 }
 
+/// The files of /etc that going back to a restore point changes (names under /etc).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Files {
+    pub erase: Vec<String>,
+    pub change: Vec<String>,
+    pub create: Vec<String>,
+}
+
 /// What a call does to the machine's packages, whole: the commands in the order they run, each simulated on what the ones
-/// before it leave.
+/// before it leave; and, for a restore point, what it does to /etc.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct AptPlan {
     steps: Vec<Step>,
+    files: Option<Files>,
 }
 
 impl AptPlan {
-    /// Asks apt, changing nothing. `scratch`: a folder only root writes in.
-    pub fn new(commands: Vec<Result<Vec<String>, String>>, scratch: &Path) -> AptPlan {
-        let mut status: Option<String> = None;
+    /// Asks apt, changing nothing. `scratch`: a folder only root writes in. `etc`: the /etc these commands will find, when
+    /// it is not today's (the repositories are in it).
+    pub fn new(commands: Vec<Result<Vec<String>, String>>, etc: Option<&Path>, scratch: &Path) -> AptPlan {
+        let failed = |error: String| AptPlan { steps: vec![Step { error: Some(error), ..Step::default() }], files: None };
+        if commands.is_empty() {
+            return AptPlan::default();
+        }
+        let mut machine = match Machine::new(scratch, etc) {
+            Ok(m) => m,
+            Err(e) => return failed(e),
+        };
         let mut steps = Vec::new();
-        let last = commands.len().saturating_sub(1);
+        let last = commands.len() - 1;
         for (i, command) in commands.into_iter().enumerate() {
             let step = match command {
-                Ok(args) => match simulate(&args, status.as_deref(), scratch) {
-                    Ok(changes) => Step { args, changes, error: None },
-                    Err(e) => Step { args, changes: vec![], error: Some(e) },
-                },
+                Ok(args) => machine.step(args),
                 Err(e) => Step { error: Some(e), ..Step::default() },
             };
             if i < last && !step.changes.is_empty() {
-                let now = match status.take() {
-                    Some(s) => Ok(s),
-                    None => std::fs::read_to_string(DPKG_STATUS).map_err(|e| format!("{DPKG_STATUS}: {e}")),
-                };
-                match now {
-                    Ok(now) => status = Some(status_after(&now, &step.changes, &native(), &stanza)),
-                    Err(e) => return AptPlan { steps: vec![Step { error: Some(e), ..step }] },
+                if let Err(e) = machine.status().and_then(|now| machine.set_status(status_after(&now, &step.changes, &native(), &|n, v| machine.stanza(n, v)))) {
+                    return failed(e);
                 }
             }
             steps.push(step);
         }
-        AptPlan { steps }
+        AptPlan { steps, files: None }
+    }
+
+    pub fn with_files(self, files: Files) -> AptPlan {
+        AptPlan { files: Some(files), ..self }
     }
 
     /// The first reason why part of it will not be done.
@@ -181,13 +223,18 @@ impl AptPlan {
         self.steps.iter().find_map(|s| s.error.as_deref())
     }
 
-    /// Whether a standing "always" does not cover it: it takes packages away (what goes with them changes), or part of it
-    /// cannot be told now.
-    pub fn always_asks(&self) -> bool {
-        self.error().is_some() || self.steps.iter().flat_map(|s| &s.changes).any(|c| c.new.is_none())
+    /// The commands, as they were asked for.
+    pub fn commands(&self) -> Vec<Vec<String>> {
+        self.steps.iter().map(|s| s.args.clone()).collect()
     }
 
-    /// Names this plan and no other (arguments, packages, versions, errors).
+    /// Whether a standing "always" does not cover it: it takes packages away (what goes with them changes), touches others
+    /// besides the ones named in the request, changes files of /etc, or part of it cannot be told now.
+    pub fn always_asks(&self) -> bool {
+        self.files.is_some() || self.steps.iter().any(|s| s.error.is_some() || s.others || !s.replaced.is_empty() || s.changes.iter().any(|c| c.new.is_none()))
+    }
+
+    /// Names this plan and no other (arguments, packages, versions, where they come from, files, errors).
     pub fn hash(&self) -> String {
         use sha2::{Digest, Sha256};
         Sha256::digest(serde_json::to_vec(self).unwrap_or_default()).iter().map(|b| format!("{b:02x}")).collect()
@@ -196,20 +243,35 @@ impl AptPlan {
     /// What the approval shows (`kalango_i18n::package_changes` writes it).
     pub fn card(&self) -> Value {
         let list = |f: &dyn Fn(&Change) -> Option<String>| self.steps.iter().flat_map(|s| &s.changes).filter_map(f).collect::<Vec<_>>();
+        let files = |f: &dyn Fn(&Files) -> &Vec<String>| self.files.as_ref().map(|all| shortened(f(all))).unwrap_or_default();
         json!({
             "tipo": "pacotes",
             "plano": self.hash(),
             "remove": list(&|c| c.new.is_none().then(|| format!("{} {}", c.name, c.old.as_deref().unwrap_or("")).trim().to_string())),
+            "substitui": self.steps.iter().flat_map(|s| s.replaced.clone()).collect::<Vec<_>>(),
             "instala": list(&|c| match (&c.old, &c.new) { (None, Some(new)) => Some(format!("{} {new}", c.name)), _ => None }),
-            "muda": list(&|c| match (&c.old, &c.new) { (Some(old), Some(new)) => Some(format!("{} {old} → {new}", c.name)), _ => None }),
+            "muda": list(&|c| match (&c.old, &c.new) { (Some(old), Some(new)) if old != new => Some(format!("{} {old} → {new}", c.name)), _ => None }),
+            "termina": list(&|c| (c.new.is_some() && c.new == c.old).then(|| format!("{} {}", c.name, c.new.as_deref().unwrap_or("")))),
+            "de_fora": list(&|c| c.source.as_deref().filter(|s| c.installs() && !from_ubuntu(s)).map(|s| format!("{} ({s})", c.name))),
+            "etc": {"apaga": files(&|f| &f.erase), "troca": files(&|f| &f.change), "recria": files(&|f| &f.create)},
             "erros": self.steps.iter().filter_map(|s| s.error.clone()).collect::<Vec<_>>(),
         })
     }
+}
 
-    /// Whether this very command, changing exactly this, is in the plan.
-    fn covers(&self, args: &[String], changes: &[Change]) -> bool {
-        self.steps.iter().any(|s| s.error.is_none() && s.args == args && s.changes == changes)
+/// A list of files a person can read on the approval: what is inside a folder of the list goes without saying, and past
+/// some hundreds the rest is a number.
+fn shortened(files: &[String]) -> Vec<String> {
+    const SHOWN: usize = 300;
+    let all: std::collections::BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let inside = |f: &str| f.match_indices('/').any(|(i, _)| all.contains(&f[..i]));
+    let top: Vec<String> = all.iter().filter(|f| !inside(f)).map(|f| format!("/etc/{f}")).collect();
+    let more = top.len().saturating_sub(SHOWN);
+    let mut out: Vec<String> = top.into_iter().take(SHOWN).collect();
+    if more > 0 {
+        out.push(trf("and {n} more", &[("n", more.to_string())]));
     }
+    out
 }
 
 const DPKG_STATUS: &str = "/var/lib/dpkg/status";
@@ -218,61 +280,252 @@ pub fn changed_since() -> String {
     tr("the packages this would change are no longer the ones approved: ask again").to_string()
 }
 
-/// What apt-get says `args` changes, on this machine or on the packages of `status`. A command that may not remove
-/// (`--no-remove`) and would have to is refused naming what it would remove.
-fn simulate(args: &[String], status: Option<&str>, scratch: &Path) -> Result<Vec<Change>, String> {
-    let mut all = vec!["-s".to_string()];
-    let mut file = None;
-    if let Some(s) = status {
-        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let f = scratch.join(format!("apt-{}-{}.status", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-        std::fs::write(&f, s).map_err(|e| format!("{}: {e}", f.display()))?;
-        // (no package cache: apt would keep the one of a state that does not exist)
-        all.extend(["-o".into(), format!("Dir::State::status={}", f.display()), "-o".into(), "Dir::Cache::pkgcache=".into()]);
-        file = Some(f);
+/// What apt answers questions about: this machine, or as it will be (`etc`, the packages of `set_status`), in a folder of
+/// its own that only root enters and that goes away with it.
+struct Machine {
+    dir: PathBuf,
+    other_etc: bool,
+    other_status: bool,
+}
+
+impl Machine {
+    fn new(scratch: &Path, etc: Option<&Path>) -> Result<Machine, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = scratch.join(format!("apt-{}", crate::person_fs::random_name()?));
+        let io = |e: std::io::Error| format!("{}: {e}", dir.display());
+        std::fs::DirBuilder::new().mode(0o700).recursive(true).create(dir.join("archives/partial")).map_err(io)?;
+        let m = Machine { dir: dir.clone(), other_etc: etc.is_some(), other_status: false };
+        if let Some(etc) = etc {
+            // (read before the settings, which then come from that /etc and not from today's)
+            std::fs::write(dir.join("apt.conf"), format!("Dir::Etc \"{}\";\n", etc.join("apt").display())).map_err(io)?;
+        }
+        Ok(m)
     }
-    all.extend(args.iter().filter(|a| *a != "--no-remove").cloned());
-    let out = run_program("apt-get", &all);
-    if let Some(f) = file {
-        let _ = std::fs::remove_file(f);
+
+    fn set_status(&mut self, text: String) -> Result<(), String> {
+        std::fs::write(self.dir.join("status"), text).map_err(|e| format!("{}: {e}", self.dir.display()))?;
+        self.other_status = true;
+        Ok(())
     }
-    let changes = parse(&out?);
-    let gone: Vec<&str> = changes.iter().filter(|c| c.new.is_none()).map(|c| c.name.as_str()).collect();
-    if args.iter().any(|a| a == "--no-remove") && !gone.is_empty() {
-        return Err(trf("refused: it would remove {packages}; ask to remove them first", &[("packages", gone.join(", "))]));
+
+    fn status(&self) -> Result<String, String> {
+        let f = if self.other_status { self.dir.join("status") } else { PathBuf::from(DPKG_STATUS) };
+        std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))
     }
-    Ok(changes)
+
+    /// Runs apt-get or apt-cache on it, to ask.
+    fn ask(&self, program: &str, args: &[String]) -> Result<String, String> {
+        let mut all: Vec<String> = Vec::new();
+        let mut option = |v: String| all.extend(["-o".to_string(), v]);
+        // (as if nothing had been downloaded, or apt leaves out of its list what it already has)
+        option(format!("Dir::Cache::archives={}/", self.dir.join("archives").display()));
+        if self.other_status {
+            option(format!("Dir::State::status={}", self.dir.join("status").display()));
+        }
+        if self.other_status || self.other_etc {
+            // (no package cache: apt would keep the one of a machine that does not exist)
+            option("Dir::Cache::pkgcache=".into());
+            option("Dir::Cache::srcpkgcache=".into());
+        }
+        all.extend(args.iter().cloned());
+        let conf = self.other_etc.then(|| ("APT_CONFIG".to_string(), self.dir.join("apt.conf").display().to_string()));
+        run_program(program, &all, conf.as_slice())
+    }
+
+    fn stanza(&self, name: &str, version: &str) -> Option<String> {
+        let all = self.ask("apt-cache", &["show".into(), "--".into(), format!("{name}={version}")]).ok()?;
+        all.split("\n\n").find(|b| !b.trim().is_empty()).map(str::to_string)
+    }
+
+    /// What apt-get says `args` changes. A command that may not remove (`--no-remove`) and would have to is refused naming
+    /// what it would remove.
+    fn changes(&self, args: &[String]) -> Result<Vec<Change>, String> {
+        let mut all = vec!["-s".to_string()];
+        all.extend(args.iter().filter(|a| *a != "--no-remove").cloned());
+        let mut changes = parse(&self.ask("apt-get", &all)?);
+        let gone: Vec<&str> = changes.iter().filter(|c| c.new.is_none()).map(|c| c.name.as_str()).collect();
+        if args.iter().any(|a| a == "--no-remove") && !gone.is_empty() {
+            return Err(trf("refused: it would remove {packages}; ask to remove them first", &[("packages", gone.join(", "))]));
+        }
+        if changes.iter().any(Change::installs) {
+            all[0] = "--print-uris".into();
+            add_sources(&mut changes, &self.ask("apt-get", &all)?);
+        }
+        Ok(changes)
+    }
+
+    fn step(&self, args: Vec<String>) -> Step {
+        let told = self.changes(&args).and_then(|changes| {
+            // (what will run is the same with every version written: asked too, so that it does not fail after the approval)
+            let exact = exact(&args, &changes)?;
+            if exact != args && self.changes(&exact)? != changes {
+                return Err(tr("apt cannot do exactly what it says it would: ask for fewer packages at a time").into());
+            }
+            Ok((self.replaced(&changes)?, changes))
+        });
+        match told {
+            Ok((replaced, changes)) => Step { others: others(&args, &changes, &native()), args, changes, replaced, error: None },
+            Err(e) => Step { args, error: Some(e), ..Step::default() },
+        }
+    }
+
+    /// The installed packages whose files a new one may take whole: it says it replaces them, in the version they will have.
+    fn replaced(&self, changes: &[Change]) -> Result<Vec<String>, String> {
+        let new: Vec<String> = changes.iter().filter(|c| c.installs()).map(|c| format!("{}={}", c.name, c.new.as_deref().unwrap_or(""))).collect();
+        if new.is_empty() {
+            return Ok(vec![]);
+        }
+        let about = self.ask("apt-cache", &[&["show".to_string(), "--".to_string()][..], &new].concat())?;
+        let satisfied = |v: &str, op: &str, than: &str| run_program("dpkg", &["--compare-versions".into(), v.into(), op.into(), than.into()], &[]).is_ok();
+        Ok(replaced_by(&about, &self.status()?, changes, &native(), &satisfied))
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A field of a package's description.
+fn field<'t>(block: &'t str, key: &str) -> &'t str {
+    block.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':')).map(str::trim).unwrap_or("")
+}
+
+/// Whether apt's `name` (without the architecture when it is this machine's) is the package of this description.
+fn describes(block: &str, name: &str, native: &str) -> bool {
+    let (name, arch) = name.split_once(':').map_or((name, None), |(n, a)| (n, Some(a)));
+    let of = field(block, "Architecture");
+    field(block, "Package") == name && arch.map_or(of == native || of == "all", |a| of == a)
+}
+
+fn replaced_by(about: &str, status: &str, changes: &[Change], native: &str, satisfied: &dyn Fn(&str, &str, &str) -> bool) -> Vec<String> {
+    let installed: Vec<&str> = status.split("\n\n").filter(|b| !matches!(field(b, "Status").rsplit(' ').next(), None | Some("" | "not-installed" | "config-files"))).collect();
+    let mut found = Vec::new();
+    for new in about.split("\n\n") {
+        let by = field(new, "Package");
+        for relation in field(new, "Replaces").split(',').map(str::trim).filter(|r| !r.is_empty()) {
+            let (name, version) = relation.split_once('(').map_or((relation, None), |(n, v)| (n.trim(), v.trim_end_matches(')').trim().split_once(' ')));
+            let name = name.split(':').next().unwrap_or(name);
+            for old in installed.iter().filter(|b| field(b, "Package") == name && name != by) {
+                // (the version it will have: an update often takes files that its other half has just let go of)
+                let will_be = changes.iter().find(|c| describes(old, &c.name, native)).map_or(Some(field(old, "Version")), |c| c.new.as_deref());
+                if let Some(v) = will_be.filter(|v| version.is_none_or(|(op, than)| satisfied(v, op, than.trim()))) {
+                    found.push(format!("{name} {v} ({by})"));
+                }
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Whether `changes` touches packages besides the ones named in `args`; when none is named (update everything), whether it
+/// brings new ones.
+fn others(args: &[String], changes: &[Change], native: &str) -> bool {
+    let asked: Vec<&str> = args.iter().skip_while(|a| *a != "--").skip(1).map(|a| a.split('=').next().unwrap_or(a)).collect();
+    if asked.is_empty() {
+        return changes.iter().any(|c| c.old.is_none());
+    }
+    let same = |asked: &str, name: &str| asked == name || asked.split_once(':').is_some_and(|(n, arch)| n == name && (arch == native || arch == "all"));
+    changes.iter().any(|c| !asked.iter().any(|a| same(a, &c.name)))
+}
+
+/// The command that does exactly `changes` and nothing else: what is asked for, with every version written, also those of
+/// the packages that come along. A package list refreshed in between, by us or by another program, then changes nothing.
+fn exact(args: &[String], changes: &[Change]) -> Result<Vec<String>, String> {
+    let new: Vec<String> = changes.iter().filter(|c| c.installs()).map(|c| format!("{}={}", c.name, c.new.as_deref().unwrap_or(""))).collect();
+    let gone = changes.iter().filter(|c| c.new.is_none());
+    if let Some(v) = new.iter().find(|v| v.ends_with(['+', '-'])) {
+        return Err(trf("invalid version: {v}", &[("v", format!("{v:?}"))]));
+    }
+    let mut out: Vec<String> = if !new.is_empty() {
+        let kept = args.iter().skip(1).take_while(|a| *a != "--").filter(|a| *a != "--only-upgrade" && *a != "--no-install-recommends");
+        ["install".to_string(), "--no-install-recommends".into()].into_iter().chain(kept.cloned()).collect()
+    } else if changes.iter().any(|c| c.new.is_none()) {
+        ["remove", "-y", "-q"].map(String::from).to_vec()
+    } else {
+        return Ok(args.to_vec());
+    };
+    out.push("--".into());
+    // (in an installation, the sign at the end is how apt-get is told to remove one)
+    let sign = if new.is_empty() { "" } else { "-" };
+    out.extend(gone.map(|c| format!("{}{sign}", c.name)));
+    out.extend(new);
+    Ok(out)
 }
 
 fn parse(out: &str) -> Vec<Change> {
-    let mut found = Vec::new();
+    let mut found: Vec<Change> = Vec::new();
+    let mut set_up = Vec::new();
     for l in out.lines() {
         let mut w = l.split_whitespace();
         let (Some(what), Some(name)) = (w.next(), w.next()) else { continue };
         let rest: Vec<&str> = w.collect();
         let old = rest.first().and_then(|o| o.strip_prefix('[')).map(|o| o.trim_end_matches(']').to_string());
+        let version = || Some(rest.iter().find_map(|n| n.strip_prefix('(')).unwrap_or("?").trim_end_matches(')').to_string());
         let new = match what {
-            "Inst" => Some(rest.iter().find_map(|n| n.strip_prefix('(')).unwrap_or("?").trim_end_matches(')').to_string()),
+            "Inst" => version(),
             "Remv" | "Purg" => None,
+            "Conf" => {
+                set_up.push(Change { name: name.into(), old: version(), new: version(), ..Change::default() });
+                continue;
+            }
             _ => continue,
         };
-        found.push(Change { name: name.into(), old, new });
+        found.push(Change { name: name.into(), old, new, ..Change::default() });
     }
+    // (what is installed now is also set up now; the rest was left half done by someone before)
+    set_up.retain(|c| !found.iter().any(|f| f.name == c.name && f.new.is_some()));
+    found.extend(set_up);
     // (the order is not part of what is approved; and one that leaves and comes back is told twice)
     found.sort();
     found.dedup();
     found
 }
 
+/// Where each new version comes from, as `apt-get --print-uris` says: `'URI' name_version_arch.deb size checksum`.
+fn add_sources(changes: &mut [Change], uris: &str) {
+    for l in uris.lines() {
+        let Some((uri, rest)) = l.strip_prefix('\'').and_then(|l| l.split_once('\'')) else { continue };
+        let mut w = rest.split_whitespace();
+        let (Some(file), _, sum) = (w.next(), w.next(), w.next()) else { continue };
+        let mut part = file.trim_end_matches(".deb").split('_');
+        let (Some(name), Some(version), Some(arch)) = (part.next(), part.next(), part.next()) else { continue };
+        let version = version.replace("%3a", ":").replace("%3A", ":");
+        for c in changes.iter_mut().filter(|c| c.installs() && c.new.as_deref() == Some(&version)) {
+            let (n, a) = c.name.split_once(':').map_or((c.name.as_str(), None), |(n, a)| (n, Some(a)));
+            if n == name && a.is_none_or(|a| a == arch) {
+                c.source = Some(repository(uri));
+                c.sum = sum.map(str::to_string);
+            }
+        }
+    }
+    for c in changes.iter_mut().filter(|c| c.installs() && c.source.is_none()) {
+        c.source = Some("?".into());
+    }
+}
+
+/// The repository of a package's address, for a person to read: no protocol, no password, no path inside it.
+fn repository(uri: &str) -> String {
+    let rest = uri.split_once("://").map_or_else(|| uri.split_once(':').map_or(uri, |(_, r)| r), |(_, r)| r);
+    let rest = match rest.split_once('/') {
+        Some((host, path)) => format!("{}/{path}", host.rsplit('@').next().unwrap_or(host)),
+        None => rest.to_string(),
+    };
+    let end = rest.find("/pool/").or_else(|| rest.rfind('/')).unwrap_or(rest.len());
+    rest[..end].trim_end_matches("/.").to_string()
+}
+
+fn from_ubuntu(source: &str) -> bool {
+    let host = source.split('/').next().unwrap_or("");
+    host == "ubuntu.com" || host.ends_with(".ubuntu.com")
+}
+
 /// dpkg's status file as it would be after `changes`. `stanza`: the description of a package at a version.
 fn status_after(status: &str, changes: &[Change], native: &str, stanza: &dyn Fn(&str, &str) -> Option<String>) -> String {
-    let same = |block: &str, c: &Change| {
-        let field = |k: &str| block.lines().find_map(|l| l.strip_prefix(k)).map(str::trim).unwrap_or("");
-        let (name, arch) = c.name.split_once(':').map_or((c.name.as_str(), None), |(n, a)| (n, Some(a)));
-        let of = field("Architecture:");
-        field("Package:") == name && arch.map_or(of == native || of == "all", |a| of == a)
-    };
-    let mut blocks: Vec<String> = status.split("\n\n").map(str::trim).filter(|b| !b.is_empty() && !changes.iter().any(|c| same(b, c))).map(str::to_string).collect();
+    let mut blocks: Vec<String> = status.split("\n\n").map(str::trim).filter(|b| !b.is_empty() && !changes.iter().any(|c| describes(b, &c.name, native))).map(str::to_string).collect();
     blocks.extend(changes.iter().filter_map(|c| stanza(&c.name, c.new.as_deref()?)).map(|b| {
         let rest: Vec<&str> = b.trim().lines().filter(|l| !l.starts_with("Status:")).collect();
         let (first, rest) = rest.split_first().map(|(f, r)| (*f, r.join("\n"))).unwrap_or_default();
@@ -281,17 +534,12 @@ fn status_after(status: &str, changes: &[Change], native: &str, stanza: &dyn Fn(
     blocks.join("\n\n") + "\n\n"
 }
 
-fn stanza(name: &str, version: &str) -> Option<String> {
-    let all = run_program("apt-cache", &["show".into(), "--".into(), format!("{name}={version}")]).ok()?;
-    all.split("\n\n").find(|b| !b.trim().is_empty()).map(str::to_string)
-}
-
 fn native() -> String {
-    run_program("dpkg", &["--print-architecture".into()]).unwrap_or_default().trim().to_string()
+    run_program("dpkg", &["--print-architecture".into()], &[]).unwrap_or_default().trim().to_string()
 }
 
-fn run_program(program: &str, args: &[String]) -> Result<String, String> {
-    let o = kalango_proc::command(program).args(args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| format!("{program}: {e}"))?;
+fn run_program(program: &str, args: &[String], env: &[(String, String)]) -> Result<String, String> {
+    let o = kalango_proc::command(program).args(args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").envs(env.iter().cloned()).output().map_err(|e| format!("{program}: {e}"))?;
     if !o.status.success() {
         let verb = args.iter().find(|a| ["install", "remove", "upgrade", "update", "policy", "show"].contains(&a.as_str())).map(String::as_str).unwrap_or_default();
         return Err(format!("{program} {verb}: {}", String::from_utf8_lossy(&o.stderr).trim()));
@@ -299,36 +547,179 @@ fn run_program(program: &str, args: &[String]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
-/// Changes the machine's packages: the only place that does. Right before, with no other change of ours in the way, apt
-/// says again what this command does; unless it is exactly what `approved` holds, nothing runs.
-pub fn run(approved: Option<&AptPlan>, args: &[String], scratch: &Path) -> Result<String, String> {
+/// Our turn with the machine's packages and package lists: whoever holds it knows that nothing else of kalangod changes
+/// them meanwhile.
+pub struct Turn(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+pub fn turn() -> Turn {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    if !approved.is_some_and(|p| p.steps.iter().any(|s| s.args == args)) {
-        return Err(changed_since());
-    }
-    let now = simulate(args, None, scratch)?;
-    if !approved.is_some_and(|p| p.covers(args, &now)) {
-        return Err(changed_since());
-    }
-    run_program("apt-get", args)
+    Turn(ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Runs a tool's command, as approved.
-pub fn run_tool(c: &crate::tools::Ctx, tool: &str, args: &Value) -> Result<String, String> {
-    let cmd = command(tool, args, c.cfg.dry_run)?;
+/// The packages on the machine (`name:arch`), also the half installed ones, and their versions.
+type Installed = BTreeMap<String, String>;
+
+fn installed() -> Installed {
+    let all = run_program("dpkg-query", &["-W".into(), "-f".into(), "${db:Status-Status}\t${Package}:${Architecture}\t${Version}\n".into()], &[]).unwrap_or_default();
+    all.lines().filter_map(|l| {
+        let mut f = l.split('\t');
+        let (status, name, version) = (f.next()?, f.next()?, f.next()?);
+        (!matches!(status, "not-installed" | "config-files")).then(|| (name.to_string(), version.to_string()))
+    }).collect()
+}
+
+/// What commands did: what dpkg had before and has after, whatever apt said.
+#[derive(Debug, Default)]
+pub struct Ran {
+    pub output: String,
+    /// why it stopped, with part of it maybe done
+    pub error: Option<String>,
+    /// what left the machine without being among the removals approved (a package another one took the place of)
+    pub vanished: Vec<String>,
+    simulated: bool,
+    before: Installed,
+    after: Installed,
+}
+
+impl Ran {
+    /// The packages of `asked` that were not there before and are now.
+    pub fn came(&self, asked: &[String]) -> Vec<String> {
+        let name = |k: &str| k.split(':').next().unwrap_or(k).to_string();
+        let came: Vec<&String> = self.after.keys().filter(|k| !self.before.contains_key(*k)).collect();
+        asked.iter().filter(|a| self.simulated || came.iter().any(|k| k == a || name(k) == **a)).cloned().collect()
+    }
+
+    /// What left: `name:arch=version`.
+    pub fn gone(&self) -> Vec<String> {
+        self.before.iter().filter(|(k, _)| !self.after.contains_key(*k)).map(|(k, v)| format!("{k}={v}")).collect()
+    }
+
+    /// What was not there before, asked for or not: `name:arch`.
+    pub fn arrived(&self) -> Vec<String> {
+        self.after.keys().filter(|k| !self.before.contains_key(*k)).cloned().collect()
+    }
+
+    /// The call that puts everything back as it was, versions too; None when nothing changed.
+    pub fn back(&self) -> Option<Value> {
+        let versions: Vec<String> = self.gone().into_iter().chain(self.changed().into_iter().map(|(k, old, _)| format!("{k}={old}"))).collect();
+        let arguments = match (versions.is_empty(), self.arrived()) {
+            (true, a) if a.is_empty() => return None,
+            (true, a) => return Some(json!({"ferramenta": "pacotes.remover", "argumentos": {"nomes": a}})),
+            (false, a) if a.is_empty() => json!({"versoes": versions}),
+            (false, a) => json!({"versoes": versions, "remover": a}),
+        };
+        Some(json!({"ferramenta": "pacotes.versoes", "argumentos": arguments}))
+    }
+
+    /// Whether it did something else than what was asked for: it stopped in the middle, or a package vanished.
+    pub fn odd(&self) -> bool {
+        self.error.is_some() || !self.vanished.is_empty()
+    }
+
+    /// Adds to a tool's result what the person has to know about it.
+    pub fn tell(&self, value: &mut Value) {
+        if !self.vanished.is_empty() {
+            value["sumiram"] = json!(self.vanished);
+        }
+        if let Some(e) = &self.error {
+            value["falhou"] = json!(e);
+        }
+    }
+
+    /// What is there in another version: name, before, now.
+    pub fn changed(&self) -> Vec<(&str, &str, &str)> {
+        self.before.iter().filter_map(|(k, old)| self.after.get(k).filter(|n| *n != old).map(|n| (k.as_str(), old.as_str(), n.as_str()))).collect()
+    }
+
+    pub fn nothing_changed(&self) -> bool {
+        self.before == self.after
+    }
+
+    fn then(mut self, next: Ran) -> Ran {
+        self.output += &next.output;
+        self.error = next.error;
+        self.vanished.extend(next.vanished);
+        self.after = next.after;
+        self
+    }
+}
+
+/// Changes the machine's packages: the only place that does. Right before, with no other change of ours in the way, apt
+/// says again what this command does; unless it is exactly what `approved` holds, nothing runs. An error: nothing ran.
+pub fn run(_turn: &Turn, approved: &AptPlan, args: &[String], scratch: &Path) -> Result<Ran, String> {
+    let machine = Machine::new(scratch, None)?;
+    run_with(approved, args, &|a| machine.changes(a), &|a, step| {
+        let before = installed();
+        let marks = run_program("apt-mark", &["showauto".into()], &[]).unwrap_or_default();
+        // (a settings file the person changed stays as it is: asking about it, with nobody to answer, would leave the
+        // package half installed)
+        let keep = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"].map(String::from);
+        let r = run_program("apt-get", &[&keep[..], a].concat(), &[]);
+        let auto = came_along(&step.changes, args, &marks);
+        if !auto.is_empty() {
+            let _ = run_program("apt-mark", &[&["auto".to_string(), "--".to_string()][..], &auto].concat(), &[]);
+        }
+        let after = installed();
+        let planned = |name: &str| step.changes.iter().any(|c| c.new.is_none() && (c.name == name || name.split(':').next() == Some(&c.name)));
+        let vanished = before.iter().filter(|(k, _)| !after.contains_key(*k) && !planned(k)).map(|(k, v)| format!("{k} {v}")).collect();
+        let (output, error) = r.map_or_else(|e| (String::new(), Some(e)), |o| (o, None));
+        Ran { output, error, vanished, simulated: false, before, after }
+    })
+}
+
+/// The check of [`run`]: `ask` says what a command changes now, `act` runs it.
+fn run_with<T>(approved: &AptPlan, args: &[String], ask: &dyn Fn(&[String]) -> Result<Vec<Change>, String>, act: &dyn Fn(&[String], &Step) -> T) -> Result<T, String> {
+    for step in approved.steps.iter().filter(|s| s.error.is_none() && s.args == args) {
+        let exact = exact(args, &step.changes)?;
+        if ask(&exact)? == step.changes {
+            return Ok(act(&exact, step));
+        }
+    }
+    Err(changed_since())
+}
+
+/// The packages apt has to go on knowing as "came along with another" (it takes them away when nothing needs them), though
+/// the command named them: those that were so, and the new ones nobody asked for.
+fn came_along(changes: &[Change], args: &[String], marks: &str) -> Vec<String> {
+    let asked_for = args.first().is_some_and(|a| a == "install") && !args.iter().any(|a| a == "--only-upgrade" || a == "--allow-downgrades");
+    let named = |c: &Change| args.iter().skip_while(|a| *a != "--").skip(1).any(|a| a.split(['=', ':']).next() == c.name.split(':').next());
+    let was = |c: &Change| marks.lines().any(|m| m == c.name);
+    changes.iter().filter(|c| c.new.is_some()).filter(|c| if c.old.is_some() { was(c) && !(asked_for && named(c)) } else { !named(c) }).map(|c| c.name.clone()).collect()
+}
+
+/// Runs a tool's commands, as approved.
+pub fn run_tool(c: &crate::tools::Ctx, tool: &str, args: &Value) -> Result<Ran, String> {
+    let all = commands(tool, args, c.cfg.dry_run).into_iter().collect::<Result<Vec<_>, _>>()?;
     if c.cfg.dry_run {
-        return Ok(format!("[simulado] apt-get {}", cmd.join(" ")));
+        let output = all.iter().map(|cmd| format!("[simulado] apt-get {}", cmd.join(" "))).collect::<Vec<_>>().join("\n");
+        return Ok(Ran { output, simulated: true, ..Ran::default() });
     }
-    run(c.apt, &cmd, &c.cfg.state_dir)
+    let turn = turn();
+    let approved = c.apt.ok_or_else(changed_since)?;
+    let mut done: Option<Ran> = None;
+    for cmd in &all {
+        done = Some(match (done.take(), run(&turn, approved, cmd, &c.cfg.state_dir)) {
+            (None, r) => r?,
+            (Some(d), Ok(next)) => d.then(next),
+            (Some(d), Err(e)) => Ran { error: Some(e), ..d },
+        });
+        if done.as_ref().is_some_and(|d| d.error.is_some()) {
+            break;
+        }
+    }
+    match done.ok_or_else(changed_since)? {
+        Ran { error: Some(e), before, after, .. } if before == after => Err(e),
+        r => Ok(r),
+    }
 }
 
-/// Fetches the package lists: no package changes.
+/// Fetches the package lists: no package changes, but what a plan says may (so it waits for its turn).
 pub fn refresh(dry_run: bool) -> Result<String, String> {
     if dry_run {
         return Ok("[simulado] apt-get update -q".into());
     }
-    run_program("apt-get", &["update".into(), "-q".into()])
+    let _turn = turn();
+    run_program("apt-get", &["update".into(), "-q".into()], &[])
 }
 
 #[cfg(test)]
@@ -414,11 +805,15 @@ mail-transport-agent:
     }
 
     fn change(name: &str, old: Option<&str>, new: Option<&str>) -> Change {
-        Change { name: name.into(), old: old.map(str::to_string), new: new.map(str::to_string) }
+        Change { name: name.into(), old: old.map(str::to_string), new: new.map(str::to_string), ..Change::default() }
     }
 
     fn step(args: &[&str], changes: Vec<Change>, error: Option<&str>) -> Step {
-        Step { args: args.iter().map(|a| a.to_string()).collect(), changes, error: error.map(str::to_string) }
+        Step { args: args.iter().map(|a| a.to_string()).collect(), changes, error: error.map(str::to_string), ..Step::default() }
+    }
+
+    fn plan(steps: Vec<Step>) -> AptPlan {
+        AptPlan { steps, files: None }
     }
 
     #[test]
@@ -426,30 +821,122 @@ mail-transport-agent:
         let p = parse("NOTE: This is only a simulation!\nReading package lists...\nRemv nano [7.2-2]\nInst sl (5.02-1 Ubuntu:24.04/noble [amd64])\n\
             Inst vim [2:9.1-1] (2:9.1-2 Ubuntu:24.04/noble [amd64]) []\nConf sl (5.02-1 Ubuntu:24.04/noble [amd64])\nPurg x:i386 [1]\n");
         assert_eq!(p, [change("nano", Some("7.2-2"), None), change("sl", None, Some("5.02-1")), change("vim", Some("2:9.1-1"), Some("2:9.1-2")), change("x:i386", Some("1"), None)]);
-        let card = AptPlan { steps: vec![step(&["remove"], p, None)] }.card();
+        let card = plan(vec![step(&["remove"], p, None)]).card();
         assert_eq!((&card["remove"], &card["instala"], &card["muda"], &card["erros"]), (&json!(["nano 7.2-2", "x:i386 1"]), &json!(["sl 5.02-1"]), &json!(["vim 2:9.1-1 → 2:9.1-2"]), &json!([])));
     }
 
     #[test]
     fn only_the_approved_command_with_the_approved_changes_runs() {
-        let args: Vec<String> = ["install", "--", "a"].map(String::from).to_vec();
-        let a = change("a", None, Some("1"));
-        let plan = AptPlan { steps: vec![step(&["remove", "--", "b"], vec![change("b", Some("1"), None)], None), step(&["install", "--", "a"], vec![a.clone()], None)] };
-        assert!(plan.covers(&args, std::slice::from_ref(&a)));
-        for other in [vec![], vec![change("a", None, Some("2"))], vec![a.clone(), change("c", None, Some("1"))], vec![a.clone(), change("b", Some("1"), None)]] {
-            assert!(!plan.covers(&args, &other), "{other:?}");
+        let args: Vec<String> = ["install", "-y", "--", "a"].map(String::from).to_vec();
+        let a = Change { source: Some("archive.ubuntu.com/ubuntu".into()), sum: Some("SHA256:1".into()), ..change("a", None, Some("1")) };
+        let approved = plan(vec![step(&["remove", "--", "b"], vec![change("b", Some("1"), None)], None), step(&["install", "-y", "--", "a"], vec![a.clone()], None)]);
+        let ran = std::cell::RefCell::new(Vec::new());
+        let go = |p: &AptPlan, args: &[String], now: Vec<Change>| run_with(p, args, &|_| Ok(now.clone()), &|a, _| ran.borrow_mut().push(a.join(" ")));
+        go(&approved, &args, vec![a.clone()]).unwrap();
+        assert_eq!(ran.take(), ["install --no-install-recommends -y -- a=1"], "with the version written");
+        // (apt answers something else now: the final comparison, right before the command, is what refuses)
+        for now in [vec![], vec![change("a", None, Some("1"))], vec![Change { new: Some("2".into()), ..a.clone() }], vec![Change { sum: Some("SHA256:2".into()), ..a.clone() }],
+            vec![Change { source: Some("example.invalid".into()), ..a.clone() }], vec![a.clone(), change("c", None, Some("1"))], vec![a.clone(), change("b", Some("1"), None)]] {
+            assert_eq!(go(&approved, &args, now.clone()).unwrap_err(), changed_since(), "{now:?}");
         }
-        assert!(!plan.covers(&["install".into(), "--".into(), "c".into()], std::slice::from_ref(&a)), "another command");
-        let refused = AptPlan { steps: vec![step(&["install", "--", "a"], vec![], Some("no"))] };
-        assert!(!refused.covers(&args, &[]), "a step apt refused in the plan never runs");
-        // (neither without a plan: this is before any apt)
-        assert_eq!(run(None, &args, Path::new("/nonexistent")).unwrap_err(), changed_since());
-        assert_eq!(run(Some(&AptPlan::default()), &args, Path::new("/nonexistent")).unwrap_err(), changed_since());
+        go(&approved, &["install".into(), "--".into(), "c".into()], vec![a.clone()]).expect_err("another command");
+        go(&plan(vec![step(&["install", "-y", "--", "a"], vec![], Some("no"))]), &args, vec![]).expect_err("a step apt refused in the plan never runs");
+        go(&AptPlan::default(), &args, vec![]).expect_err("without a plan");
+        assert!(ran.take().is_empty());
+        assert!(run_with(&approved, &args, &|_| Err("no".into()), &|_, _| ()).is_err());
+    }
+
+    #[test]
+    fn what_runs_has_every_version_written() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let changes = [change("lib", Some("1"), Some("2")), change("old", Some("1"), None), change("x", None, Some("3")), change("half", Some("1"), Some("1"))];
+        assert_eq!(exact(&l(&["upgrade", "-y", "--no-remove"]), &changes[..1]).unwrap(), l(&["install", "--no-install-recommends", "-y", "--no-remove", "--", "lib=2"]));
+        assert_eq!(exact(&l(&["install", "-y", "--only-upgrade", "--", "x"]), &changes).unwrap(), l(&["install", "--no-install-recommends", "-y", "--", "old-", "lib=2", "x=3"]));
+        assert_eq!(exact(&l(&["remove", "-y", "-q", "--", "old"]), &changes[1..2]).unwrap(), l(&["remove", "-y", "-q", "--", "old"]));
+        assert_eq!(exact(&l(&["upgrade", "-y"]), &changes[3..]).unwrap(), l(&["upgrade", "-y"]), "only left to set up");
+        assert!(exact(&l(&["install", "--", "x"]), &[change("x", None, Some("1+"))]).is_err(), "apt-get would take the sign for itself");
+    }
+
+    #[test]
+    fn a_package_left_half_installed_is_told() {
+        let p = parse("Inst sl (5.02-1 Ubuntu:24.04/noble [amd64])\nConf half (2 Ubuntu:24.04/noble [amd64])\nConf sl (5.02-1 Ubuntu:24.04/noble [amd64])\n");
+        assert_eq!(p, [change("half", Some("2"), Some("2")), change("sl", None, Some("5.02-1"))]);
+        assert_eq!(plan(vec![step(&["install"], p, None)]).card()["termina"], json!(["half 2"]));
+    }
+
+    #[test]
+    fn the_card_says_where_a_version_comes_from_when_it_is_not_ubuntu() {
+        let mut c = vec![change("sl", None, Some("5.02-1")), change("tool", None, Some("1:2.0-1")), change("gone", Some("1"), None), change("odd", None, Some("9"))];
+        add_sources(&mut c, "'http://br.archive.ubuntu.com/ubuntu/pool/universe/s/sl/sl_5.02-1_amd64.deb' sl_5.02-1_amd64.deb 12 SHA256:aa\n\
+            'https://ana:pw@repo.example.invalid/deb/pool/main/t/tool_2.0-1_amd64.deb' tool_1%3a2.0-1_amd64.deb 12 SHA256:bb\nnot a package\n");
+        assert_eq!(c.iter().map(|c| c.source.as_deref()).collect::<Vec<_>>(), [Some("br.archive.ubuntu.com/ubuntu"), Some("repo.example.invalid/deb"), None, Some("?")]);
+        assert_eq!(c[0].sum.as_deref(), Some("SHA256:aa"));
+        assert_eq!(plan(vec![step(&["install"], c, None)]).card()["de_fora"], json!(["tool (repo.example.invalid/deb)", "odd (?)"]), "no password on the screen");
+        assert_eq!(repository("file:/srv/debs/./x_1_all.deb"), "/srv/debs");
+        assert!(from_ubuntu("ubuntu.com") && !from_ubuntu("ubuntu.com.example.invalid/x") && !from_ubuntu("notubuntu.com"));
+    }
+
+    #[test]
+    fn what_a_new_package_takes_the_place_of_is_a_removal() {
+        let status = "Package: old\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1\n\nPackage: left\nStatus: deinstall ok config-files\nArchitecture: amd64\nVersion: 1\n\n\
+            Package: half\nStatus: install ok unpacked\nArchitecture: amd64\nVersion: 5\n\n";
+        let older = |v: &str, op: &str, than: &str| if op == "<<" { v < than } else { v <= than };
+        let by = |r: &str, changes: &[Change]| replaced_by(&format!("Package: new\nVersion: 2\nReplaces: {r}\n\n"), status, changes, "amd64", &older);
+        assert_eq!(by("other, old, left", &[]), ["old 1 (new)"]);
+        assert_eq!(by("old (<< 2), half (<< 4)", &[]), ["old 1 (new)"]);
+        assert!(by("old (<< 2)", &[change("old", Some("1"), Some("3"))]).is_empty(), "its new version no longer has them");
+        assert!(by("old", &[change("old", Some("1"), None)]).is_empty(), "already among the removals");
+        assert!(by("new", &[]).is_empty());
+        let p = plan(vec![Step { replaced: vec!["old 1 (new)".into()], ..step(&["install", "--", "new"], vec![change("new", None, Some("2"))], None) }]);
+        assert!(p.always_asks() && p.card()["substitui"] == json!(["old 1 (new)"]));
+    }
+
+    #[test]
+    fn an_always_is_for_the_packages_named_and_no_others() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let a = change("a", None, Some("1"));
+        assert!(!others(&l(&["install", "--", "a"]), std::slice::from_ref(&a), "amd64") && !others(&l(&["install", "--", "a:amd64=1"]), std::slice::from_ref(&a), "amd64"));
+        assert!(others(&l(&["install", "--", "a"]), &[a.clone(), change("dep", None, Some("1"))], "amd64"));
+        assert!(others(&l(&["install", "--", "a:i386"]), std::slice::from_ref(&a), "amd64"));
+        assert!(!others(&l(&["upgrade", "-y"]), &[change("a", Some("1"), Some("2"))], "amd64") && others(&l(&["upgrade", "-y"]), &[a], "amd64"));
+    }
+
+    #[test]
+    fn the_mark_of_what_came_along_stays() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let changes = [change("app", None, Some("1")), change("dep", None, Some("1")), change("lib", Some("1"), Some("2")), change("mine", Some("1"), Some("2"))];
+        assert_eq!(came_along(&changes, &l(&["install", "--", "app"]), "lib\nzzz\n"), ["dep", "lib"]);
+        assert_eq!(came_along(&changes[2..], &l(&["upgrade", "-y"]), "lib\n"), ["lib"]);
+        assert!(came_along(&changes[2..3], &l(&["install", "--", "lib"]), "lib\n").is_empty(), "asked for by name: it is hers now");
+    }
+
+    #[test]
+    fn what_was_done_and_how_to_put_it_back() {
+        let has = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Installed>();
+        let r = Ran { before: has(&[("a:amd64", "1"), ("b:all", "1")]), after: has(&[("a:amd64", "2"), ("n:amd64", "1")]), ..Ran::default() };
+        assert_eq!(r.back().unwrap(), json!({"ferramenta": "pacotes.versoes", "argumentos": {"versoes": ["b:all=1", "a:amd64=1"], "remover": ["n:amd64"]}}));
+        assert_eq!((r.came(&["n".into(), "a".into()]), r.gone()), (vec!["n".to_string()], vec!["b:all=1".to_string()]));
+        let same = Ran { before: has(&[("a:amd64", "1")]), after: has(&[("a:amd64", "1")]), ..Ran::default() };
+        assert!(same.back().is_none() && same.nothing_changed() && !same.odd());
+        let arrived = Ran { after: has(&[("n:amd64", "1")]), vanished: vec!["b:all 1".into()], error: Some("x".into()), ..Ran::default() };
+        assert_eq!(arrived.back().unwrap(), json!({"ferramenta": "pacotes.remover", "argumentos": {"nomes": ["n:amd64"]}}));
+        let mut v = json!({});
+        arrived.tell(&mut v);
+        assert!(arrived.odd() && v == json!({"sumiram": ["b:all 1"], "falhou": "x"}));
+    }
+
+    #[test]
+    fn a_long_list_of_files_stays_readable() {
+        let f = |v: &[&str]| shortened(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(f(&["a", "a/b", "a/b/c", "ab", "x/y"]), ["/etc/a", "/etc/ab", "/etc/x/y"]);
+        let many: Vec<String> = (0..500).map(|n| format!("f{n:03}")).collect();
+        let s = shortened(&many);
+        assert!(s.len() == 301 && s[300].contains("200"), "{:?}", s.last());
     }
 
     #[test]
     fn the_hash_is_of_everything_and_a_removal_or_an_error_always_asks() {
-        let of = |s: Step| AptPlan { steps: vec![s] };
+        let of = |s: Step| plan(vec![s]);
         let base = of(step(&["install", "--", "a"], vec![change("a", None, Some("1"))], None));
         assert!(!base.always_asks() && base.hash().len() == 64 && base.hash() == base.clone().hash() && base.card()["plano"] == json!(base.hash()));
         let removes = of(step(&["install", "--", "a"], vec![change("a", Some("1"), None)], None));
@@ -457,6 +944,8 @@ mail-transport-agent:
         let later = of(step(&["install", "--", "a"], vec![change("a", None, Some("2"))], None));
         let wider = of(step(&["install", "--allow-downgrades", "--", "a"], vec![change("a", None, Some("1"))], None));
         assert!(removes.always_asks() && fails.always_asks() && !later.always_asks());
+        let files = base.clone().with_files(Files { erase: vec!["x".into()], ..Files::default() });
+        assert!(files.always_asks() && files.hash() != base.hash() && files.card()["etc"]["apaga"] == json!(["/etc/x"]));
         for p in [&removes, &fails, &later, &wider, &AptPlan::default()] {
             assert_ne!(p.hash(), base.hash());
         }

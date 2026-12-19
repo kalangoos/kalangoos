@@ -6478,5 +6478,17 @@
  "apt refuses: {error}": "apt lehnt ab: {error}",
  "refused: it would remove {packages}; ask to remove them first": "abgelehnt: Dabei würde {packages} entfernt; bitte zuerst um die Entfernung",
  "the packages this would change are no longer the ones approved: ask again": "die Pakete, die sich ändern würden, sind nicht mehr die erlaubten: bitte erneut fragen",
- "the files of /etc went back, but not all the packages: {e}": "die Dateien in /etc sind zurück, aber nicht alle Pakete: {e}"
+ "installed packages that may disappear, because a new one takes their place: {list}": "installierte Pakete, die verschwinden können, weil ein neues ihren Platz einnimmt: {list}",
+ "from a repository that is not Ubuntu's: {list}": "aus einer Paketquelle, die nicht von Ubuntu ist: {list}",
+ "packages whose interrupted installation will be finished: {list}": "Pakete, deren unterbrochene Installation abgeschlossen wird: {list}",
+ "files that will be deleted: {list}": "Dateien, die gelöscht werden: {list}",
+ "files that will go back to what they were: {list}": "Dateien, die auf ihren früheren Stand zurückgesetzt werden: {list}",
+ "files that will be created again: {list}": "Dateien, die wieder angelegt werden: {list}",
+ "apt cannot do exactly what it says it would: ask for fewer packages at a time": "apt kann nicht genau das tun, was es ankündigt: weniger Pakete auf einmal anfordern",
+ "this puts back a restore point together with other changes to the system: undo them in parts, newest first": "dies setzt einen Wiederherstellungspunkt zusammen mit anderen Systemänderungen zurück: in Teilen rückgängig machen, die neueste zuerst",
+ "{error} (part of it was done: undo #{id} to go back)": "{error} (ein Teil wurde ausgeführt: #{id} rückgängig machen, um zurückzukehren)",
+ "going back to the point failed, and everything is as it was: {error}": "Die Rückkehr zum Punkt ist fehlgeschlagen, alles ist wie vorher: {error}",
+ "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "Die Rückkehr zum Punkt ist fehlgeschlagen: {error}. Die Dateien in /etc sind wie vorher, aber einige Pakete haben sich geändert",
+ "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "Die Rückkehr zum Punkt ist fehlgeschlagen: {error}. Die Dateien in /etc konnten nicht zurückgesetzt werden: {other}",
+ "these packages left, because a new one took their place: {packages}": "diese Pakete sind weg, weil ein neues ihren Platz eingenommen hat: {packages}"
 }

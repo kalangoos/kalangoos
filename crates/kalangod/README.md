@@ -48,7 +48,8 @@ Antes de toda ação do nível sistema, um ponto guarda o `/etc` e a lista exata
 
 `pontos.restaurar` devolve o `/etc` ao estado do ponto, apagando também o que foi criado depois, e reinstala ou
 remove pacotes até a lista bater. Antes de restaurar, ele cria um ponto novo, então a restauração também se desfaz.
-Com `so_plano`, só mostra o que mudaria. Ficam os `pontos_max` pontos mais recentes.
+Com `so_plano`, só mostra o que mudaria. Quando o apt não consegue levar os pacotes de volta (uma versão que nenhum
+repositório do ponto tem mais, por exemplo), a restauração é recusada inteira, antes de mudar o `/etc`. Ficam os `pontos_max` pontos mais recentes.
 
 ### Tela de aprovação
 
@@ -181,7 +182,7 @@ Três camadas, todas passando:
      no cofre, sessão, SSE, renovação automática, ferramenta bloqueada que não chega ao servidor, revogação e recusa de
      http fora de localhost;
    - cofre (permissões 0600/0700, só nomes na listagem) e segredo entregue só ao conector, que não alcança o cofre.
-2. `sudo vm/run.sh`: 89 verificações como root numa VM descartável (QEMU/KVM). A VM usa o kernel do host com `lsm=…,bpf`
+2. `sudo vm/run.sh`: 108 verificações como root numa VM descartável (QEMU/KVM). A VM usa o kernel do host com `lsm=…,bpf`
    e a raiz do host só para leitura, com uma camada em memória por cima. Cobre:
    - a guarda eBPF bloqueando `~/.ssh` e o `/etc/shadow` até para um agente root, com auditoria de execução e escrita;
    - os limites em cgroup direto;

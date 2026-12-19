@@ -6478,5 +6478,17 @@
  "apt refuses: {error}": "apt が拒否しました：{error}",
  "refused: it would remove {packages}; ask to remove them first": "拒否しました：{packages} が削除されます。先にその削除を依頼してください",
  "the packages this would change are no longer the ones approved: ask again": "変更されるパッケージが承認時と異なります。もう一度依頼してください",
- "the files of /etc went back, but not all the packages: {e}": "/etc のファイルは元に戻りましたが、一部のパッケージは戻っていません: {e}"
+ "installed packages that may disappear, because a new one takes their place: {list}": "新しいパッケージに置き換えられて消える可能性があるインストール済みパッケージ：{list}",
+ "from a repository that is not Ubuntu's: {list}": "Ubuntu 以外のリポジトリから：{list}",
+ "packages whose interrupted installation will be finished: {list}": "中断されたインストールを完了するパッケージ：{list}",
+ "files that will be deleted: {list}": "削除されるファイル：{list}",
+ "files that will go back to what they were: {list}": "以前の内容に戻るファイル：{list}",
+ "files that will be created again: {list}": "再作成されるファイル：{list}",
+ "apt cannot do exactly what it says it would: ask for fewer packages at a time": "apt は予告どおりの変更を正確に実行できません。一度に指定するパッケージを減らしてください",
+ "this puts back a restore point together with other changes to the system: undo them in parts, newest first": "復元ポイントへの復帰と他のシステム変更が混在しています。新しいものから順に分けて取り消してください",
+ "{error} (part of it was done: undo #{id} to go back)": "{error}（一部は実行されました。元に戻すには #{id} を取り消してください）",
+ "going back to the point failed, and everything is as it was: {error}": "ポイントに戻せませんでした。すべて元のままです：{error}",
+ "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "ポイントに戻せませんでした：{error}。/etc のファイルは元のままですが、一部のパッケージが変わりました",
+ "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "ポイントに戻せませんでした：{error}。/etc のファイルも元に戻せませんでした：{other}",
+ "these packages left, because a new one took their place: {packages}": "新しいパッケージに置き換えられて、次のパッケージがなくなりました：{packages}"
 }

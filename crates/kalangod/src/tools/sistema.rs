@@ -31,26 +31,35 @@ fn run_or_simulate(c: &Ctx, prog: &str, args: &[&str]) -> Result<String, String>
     exec(prog, args)
 }
 
-fn apt(c: &Ctx, tool: &str, a: &Value) -> Result<String, String> {
-    let out = crate::apt::run_tool(c, tool, a)?;
-    if c.cfg.dry_run {
-        return Ok(out);
-    }
-    Ok(out.lines().filter(|l| l.starts_with("Setting up") || l.starts_with("Removing")).collect::<Vec<_>>().join("\n"))
+/// What came of a command on the packages. `inverse`: how to undo what was asked for, when that is all that happened.
+fn packages(c: &Ctx, r: crate::apt::Ran, names: Vec<String>, summary: String, inverse: Option<Value>) -> Out {
+    let said = if c.cfg.dry_run { r.output.clone() } else { r.output.lines().filter(|l| l.starts_with("Setting up") || l.starts_with("Removing")).collect::<Vec<_>>().join("\n") };
+    let mut value = json!({"pacotes": names, "saida": said});
+    r.tell(&mut value);
+    Out { value, summary, inverse: if r.odd() { r.back() } else { inverse } }
 }
 
 fn pkg_install(c: &Ctx, a: &Value) -> Result<Out, String> {
     let p = strings(a, "nomes");
-    let r = apt(c, "pacotes.instalar", a)?;
-    Ok(Out { value: json!({"pacotes": p, "saida": r}), summary: trf("installed {packages}", &[("packages", p.join(", "))]),
-        inverse: Some(json!({"ferramenta": "pacotes.remover", "argumentos": {"nomes": p}})) })
+    let r = crate::apt::run_tool(c, "pacotes.instalar", a)?;
+    // (what was already there does not leave when this is undone)
+    let came = r.came(&p);
+    let inverse = (!came.is_empty()).then(|| json!({"ferramenta": "pacotes.remover", "argumentos": {"nomes": came}}));
+    let mut summary = trf("installed {packages}", &[("packages", p.join(", "))]);
+    if !r.vanished.is_empty() {
+        summary = format!("{summary}; {}", trf("these packages left, because a new one took their place: {packages}", &[("packages", r.vanished.join(", "))]));
+    }
+    Ok(packages(c, r, p, summary, inverse))
 }
 
 fn pkg_remove(c: &Ctx, a: &Value) -> Result<Out, String> {
     let p = strings(a, "nomes");
-    let r = apt(c, "pacotes.remover", a)?;
-    Ok(Out { value: json!({"pacotes": p, "saida": r}), summary: trf("removed {packages}", &[("packages", p.join(", "))]),
-        inverse: Some(json!({"ferramenta": "pacotes.instalar", "argumentos": {"nomes": p}})) })
+    let r = crate::apt::run_tool(c, "pacotes.remover", a)?;
+    // (also the ones that went with them)
+    let gone = if c.cfg.dry_run { p.clone() } else { r.gone().iter().filter_map(|g| g.split('=').next()).map(str::to_string).collect() };
+    let inverse = (!gone.is_empty()).then(|| json!({"ferramenta": "pacotes.instalar", "argumentos": {"nomes": gone}}));
+    let summary = trf("removed {packages}", &[("packages", p.join(", "))]);
+    Ok(packages(c, r, p, summary, inverse))
 }
 
 fn svc_action(c: &Ctx, a: &Value) -> Result<Out, String> {

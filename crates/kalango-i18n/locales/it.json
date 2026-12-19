@@ -6478,5 +6478,17 @@
  "apt refuses: {error}": "apt rifiuta: {error}",
  "refused: it would remove {packages}; ask to remove them first": "rifiutato: rimuoverebbe {packages}; chiedi prima di rimuoverli",
  "the packages this would change are no longer the ones approved: ask again": "i pacchetti che cambierebbero non sono più quelli approvati: chiedi di nuovo",
- "the files of /etc went back, but not all the packages: {e}": "i file di /etc sono tornati, ma non tutti i pacchetti: {e}"
+ "installed packages that may disappear, because a new one takes their place: {list}": "pacchetti installati che possono sparire, perché uno nuovo prende il loro posto: {list}",
+ "from a repository that is not Ubuntu's: {list}": "da un repository che non è di Ubuntu: {list}",
+ "packages whose interrupted installation will be finished: {list}": "pacchetti con installazione interrotta, che verrà completata: {list}",
+ "files that will be deleted: {list}": "file che verranno eliminati: {list}",
+ "files that will go back to what they were: {list}": "file che torneranno com’erano: {list}",
+ "files that will be created again: {list}": "file che verranno creati di nuovo: {list}",
+ "apt cannot do exactly what it says it would: ask for fewer packages at a time": "apt non può fare esattamente ciò che dice che farebbe: chiedi meno pacchetti alla volta",
+ "this puts back a restore point together with other changes to the system: undo them in parts, newest first": "questo torna a un punto di ripristino insieme ad altre modifiche al sistema: annullale a parti, dalla più recente",
+ "{error} (part of it was done: undo #{id} to go back)": "{error} (una parte è stata fatta: annulla #{id} per tornare indietro)",
+ "going back to the point failed, and everything is as it was: {error}": "non è stato possibile tornare al punto, e tutto è com’era: {error}",
+ "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "non è stato possibile tornare al punto: {error}. I file di /etc sono com’erano, ma alcuni pacchetti sono cambiati",
+ "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "non è stato possibile tornare al punto: {error}. I file di /etc non sono potuti tornare com’erano: {other}",
+ "these packages left, because a new one took their place: {packages}": "questi pacchetti sono usciti, perché uno nuovo ha preso il loro posto: {packages}"
 }

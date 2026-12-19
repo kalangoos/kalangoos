@@ -6478,5 +6478,17 @@
  "apt refuses: {error}": "apt 拒绝：{error}",
  "refused: it would remove {packages}; ask to remove them first": "已拒绝：这会移除 {packages}；请先请求移除它们",
  "the packages this would change are no longer the ones approved: ask again": "将更改的软件包与已批准的不同：请重新请求",
- "the files of /etc went back, but not all the packages: {e}": "/etc 中的文件已恢复，但并非所有软件包都已恢复：{e}"
+ "installed packages that may disappear, because a new one takes their place: {list}": "可能消失的已安装软件包（会被新的软件包取代）：{list}",
+ "from a repository that is not Ubuntu's: {list}": "来自非 Ubuntu 软件源：{list}",
+ "packages whose interrupted installation will be finished: {list}": "将完成此前中断安装的软件包：{list}",
+ "files that will be deleted: {list}": "将删除的文件：{list}",
+ "files that will go back to what they were: {list}": "将恢复为原样的文件：{list}",
+ "files that will be created again: {list}": "将重新创建的文件：{list}",
+ "apt cannot do exactly what it says it would: ask for fewer packages at a time": "apt 无法完全按其所说执行：请每次少请求一些软件包",
+ "this puts back a restore point together with other changes to the system: undo them in parts, newest first": "这会同时恢复还原点和其他系统更改：请从最新的开始分步撤销",
+ "{error} (part of it was done: undo #{id} to go back)": "{error}（已完成一部分：撤销 #{id} 即可恢复）",
+ "going back to the point failed, and everything is as it was: {error}": "未能恢复到该还原点，一切保持原样：{error}",
+ "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "未能恢复到该还原点：{error}。/etc 中的文件保持原样，但部分软件包已更改",
+ "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "未能恢复到该还原点：{error}。/etc 中的文件也无法恢复原样：{other}",
+ "these packages left, because a new one took their place: {packages}": "这些软件包已移除，因为新的软件包取代了它们：{packages}"
 }
