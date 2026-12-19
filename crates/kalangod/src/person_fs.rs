@@ -187,7 +187,7 @@ mod tests {
         std::fs::rename(&place, real.join("importar/longe")).unwrap();
         symlink(real.join("alvo"), &place).unwrap();
         std::fs::create_dir(st.path().join("novo")).unwrap();
-        let o = std::process::Command::new("pwd").arg("-P").current_dir(st.path()).output().unwrap();
+        let o = kalango_proc::command("pwd").arg("-P").current_dir(st.path()).output().unwrap();
         assert!(String::from_utf8_lossy(&o.stdout).trim().ends_with("importar/longe"), "{o:?}");
         assert!(real.join("importar/longe/novo").is_dir());
         drop(st);

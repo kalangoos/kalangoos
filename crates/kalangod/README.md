@@ -188,7 +188,9 @@ Três camadas, todas passando:
    - contas e grupos com desfazer, firewall (ufw) com desfazer;
    - `apt-get update` e uma atualização real desfeita até a versão anterior;
    - um ponto do `/etc` real com pacote removido e reinstalado pela rede, mais o desfazer;
-   - um snapshot btrfs somente leitura restaurado.
+   - um snapshot btrfs somente leitura restaurado;
+   - pastas e links que a pessoa deixou no caminho (`/tmp`, a casa) e um disco de outro sistema: nada é criado, gravado ou
+     dado como root fora do lugar.
 
    As verificações passam também com o kernel 7.3.4 do KalangoOS (`kernel/build.sh`), sem passar `lsm=`: o `bpf` já vem
    ligado no kernel.

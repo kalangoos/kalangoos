@@ -346,7 +346,7 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
                 use std::io::Read;
                 // progress2 rewrites one line with \r: "  1,234,567  12%  ..."
                 let mut buf = Vec::new();
-                for b in out.bytes().map_while(Result::ok) {
+                for b in std::io::BufReader::new(out).bytes().map_while(Result::ok) {
                     if b == b'\r' || b == b'\n' {
                         let line = String::from_utf8_lossy(&buf).to_string();
                         if let Some(n) = line.split_whitespace().next().and_then(|n| n.replace(',', "").parse::<u64>().ok()) {
