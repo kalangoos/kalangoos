@@ -764,12 +764,13 @@ mod tests {
     /// A login shell that takes too long is cut at the limit, with everything it started, and adds nothing.
     #[test]
     fn a_slow_login_shell_is_cut_at_the_limit() {
-        use std::os::unix::fs::PermissionsExt;
         let _spawn = crate::peer::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
-        let shell = d.path().join("shell");
-        std::fs::write(&shell, "#!/bin/sh\n[ -e slow ] && { sleep 600 & echo $! > child; sleep 600; }\nprintf '__KALANGO_PATH__/from/it\\n'\n").unwrap();
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (text, shell) = (d.path().join("text"), d.path().join("shell"));
+        std::fs::write(&text, "#!/bin/sh\n[ -e slow ] && { sleep 600 & echo $! > child; sleep 600; }\nprintf '__KALANGO_PATH__/from/it\\n'\n").unwrap();
+        // (put there by another process: a child of a test running beside this one would inherit the file open for writing,
+        // and the script could not be run: "text file busy")
+        assert!(kalango_proc::command("install").args(["-m", "755"]).args([&text, &shell]).status().unwrap().success());
         let peer = Peer { pid: 1, uid: nix::unistd::getuid().as_raw(), gid: nix::unistd::getgid().as_raw(), exe: "/x".into(), cgroup: String::new(),
             passwd_home: d.path().into(), home: d.path().into(), user: "t".into(), has_tty: false };
         let within = |s| shell_path_within(std::time::Duration::from_secs(s), &shell, &["-lic"], &peer);

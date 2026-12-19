@@ -798,10 +798,15 @@ mod decision_tests {
         let who = Asker::connected(&mine, me).unwrap();
         assert!(who.there());
         drop(theirs);
-        assert!(!who.there(), "hung up");
+        // (a child that a test beside this one is starting has a copy of it until it runs its program)
+        assert!((0..1000).any(|_| { std::thread::sleep(Duration::from_millis(5)); !who.there() }), "hung up");
         // the connection is open, held by someone else: the process that made it is gone
         let (mine, _theirs) = UnixStream::pair().unwrap();
         let mut c = kalango_proc::command("sleep").arg("60").spawn().unwrap();
+        // (`spawn` may return a moment before the child is the new program)
+        while crate::peer::program(c.id() as i32) == crate::peer::program(me) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let who = Asker::connected(&mine, c.id() as i32).unwrap();
         assert!(who.there());
         c.kill().unwrap();
@@ -838,8 +843,11 @@ mod decision_tests {
         let _spawn = crate::peer::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
         let (agent, new) = (d.path().join("agent"), d.path().join("new"));
-        std::fs::copy("/bin/sleep", &agent).unwrap();
-        std::fs::copy("/bin/sleep", &new).unwrap();
+        // copied by another process: a child of a test running beside this one would inherit the file open for writing,
+        // and the copy could not be run ("text file busy")
+        for to in [&agent, &new] {
+            assert!(kalango_proc::command("cp").arg("/bin/sleep").arg(to).status().unwrap().success());
+        }
         let (mine, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
         let mut c = kalango_proc::command(&agent).arg("60").spawn().unwrap();
         let exe = || std::fs::read_link(format!("/proc/{}/exe", c.id())).unwrap().display().to_string();
