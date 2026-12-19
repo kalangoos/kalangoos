@@ -24,6 +24,8 @@ with tempfile.TemporaryDirectory() as t:
         with open(f"{tree}/usr/bin/f{i:02}", "wb") as f:
             f.write(random.randbytes(random.choice([0, 1, 511, 512, 513, 3000])))
         os.symlink(f"f{i:02}", f"{tree}/usr/bin/f{i:02}-link")
+    for d in ("proc", "run", "var/cache/apt/archives"):
+        os.makedirs(f"{tree}/{d}")
     os.link(tree + "/usr/bin/f03", tree + "/usr/bin/outro-nome")
     os.symlink("x" * 180, tree + "/usr/" + "n" * 150)
     open(tree + "/usr/café", "w").close()
@@ -61,7 +63,10 @@ with tempfile.TemporaryDirectory() as t:
         at = m.offset_data + random.randrange(m.size)
         n += bytes_accepted(data[:at] + bytes([data[at] ^ 1]) + data[at + 1:])
     say(n == 0, f"um byte trocado em cada um dos {len(files)} arquivos com conteúdo: {n} aceitos")
-    for what, args in (("sem um arquivo", ["--exclude=./usr/bin/f07"]), ("sem um link", ["--exclude=./usr/bin/f07-link"]),
+    pack(bad, "--exclude=./var/cache/apt/archives")
+    say(accepts(bad), "sem o que o mmdebstrap limpa dentro de uma pasta: aceito")
+    for what, args in (("sem a pasta /proc", ["--exclude=./proc"]), ("sem a pasta /run", ["--exclude=./run"]),
+                       ("sem um arquivo", ["--exclude=./usr/bin/f07"]), ("sem um link", ["--exclude=./usr/bin/f07-link"]),
                        ("sem uma pasta inteira", ["--exclude=./usr/bin"]), ("com outro dono", ["--owner=1234"]), ("com outro modo", ["--mode=0777"])):
         pack(bad, *args)
         say(not accepts(bad), what)
