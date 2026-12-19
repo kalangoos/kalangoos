@@ -427,9 +427,10 @@ pub fn record_verified_at(dir: &Path, f: &ModelFile, before: &Stamp) -> bool {
         return false;
     }
     let path = dir.join(LEDGER);
+    let Ok(_lock) = kalango_files::lock(&path) else { return false };
     let mut m: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     m.insert(f.nome.clone(), serde_json::json!({"sha256": f.sha256, "bytes": before.bytes, "mtime": before.mtime}));
-    std::fs::write(&path, serde_json::Value::Object(m).to_string()).is_ok()
+    kalango_files::replace_state(&path, serde_json::Value::Object(m).to_string()).is_ok()
 }
 
 /// [`record_verified_at`] for a file that was just written by the engine (its stamp is now).

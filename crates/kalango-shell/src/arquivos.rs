@@ -4055,6 +4055,7 @@ fn preferencias() -> Value {
 }
 
 fn salvar_preferencia(chave: &str, v: Value) {
+    let _lock = kalango_files::lock(glib::user_config_dir().join("kalango/arquivos.json")).ok();
     let mut p = preferencias();
     p[chave] = v;
     let d = glib::user_config_dir().join("kalango");

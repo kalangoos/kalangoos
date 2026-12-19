@@ -1210,6 +1210,7 @@ version = "0.1.2"
 dependencies = [
  "gtk4",
  "gtk4-layer-shell",
+ "kalango-files",
  "kalango-i18n",
  "kalango-movimento",
  "kalango-sons",
@@ -1221,6 +1222,7 @@ name = "kalango-files"
 version = "0.1.2"
 dependencies = [
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -1250,6 +1252,7 @@ dependencies = [
 name = "kalango-modelos"
 version = "0.1.2"
 dependencies = [
+ "kalango-files",
  "kalango-i18n",
  "libc",
  "serde",

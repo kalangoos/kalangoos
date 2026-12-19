@@ -161,6 +161,7 @@ fn guardadas() -> Value {
 }
 
 fn guardar(f: impl FnOnce(&mut Value)) {
+    let _lock = kalango_files::lock(telas_path()).ok();
     let mut v = guardadas();
     f(&mut v);
     if let Some(d) = telas_path().parent() {
@@ -621,6 +622,7 @@ impl Tela {
             glib::Propagation::Proceed
         });
         let w = Rc::downgrade(self);
+        crate::kept::slider(&self.n_temp);
         self.n_temp.connect_value_changed(move |s| {
             let Some(t) = w.upgrade() else { return };
             let v = s.value() as u32;

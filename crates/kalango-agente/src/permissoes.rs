@@ -338,24 +338,14 @@ fn load_at(p: &std::path::Path) -> Settings {
 
 thread_local! {
     /// the lock this thread holds between `load_for_update` and `save` (or `release`)
-    static HELD: std::cell::RefCell<Option<std::fs::File>> = const { std::cell::RefCell::new(None) };
-}
-
-extern "C" {
-    fn flock(fd: i32, op: i32) -> i32;
+    static HELD: std::cell::RefCell<Option<kalango_files::Lock>> = const { std::cell::RefCell::new(None) };
 }
 
 /// An exclusive lock on the settings (a file beside them), waiting for whoever has it: the engines and the settings
 /// screen change this file by reading it, changing a part and writing it all, and two of them at once would lose
 /// one's change (the person's "ligada", the denials counted, a permission set to "never").
-fn lock_at(p: &std::path::Path) -> Option<std::fs::File> {
-    use std::os::unix::io::AsRawFd;
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d).ok()?;
-    }
-    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(p.with_extension("json.lock")).ok()?;
-    // (LOCK_EX = 2)
-    (unsafe { flock(f.as_raw_fd(), 2) } == 0).then_some(f)
+fn lock_at(p: &std::path::Path) -> Option<kalango_files::Lock> {
+    kalango_files::lock(p).ok()
 }
 
 /// Writes the settings whole: a reader sees the old file or the new one.
@@ -518,6 +508,7 @@ pub fn record_use(c: Category) {
         return;
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let _lock = kalango_files::lock(use_path()).ok();
     let mut v = uses();
     if v["desde"].as_u64().is_none() {
         v["desde"] = json!(now);
@@ -556,6 +547,7 @@ pub fn profile(tools: &[Tool], protected: &[String]) -> Value {
 
 fn record_since() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let _lock = kalango_files::lock(use_path()).ok();
     let mut v = uses();
     v["desde"] = json!(now);
     let p = use_path();

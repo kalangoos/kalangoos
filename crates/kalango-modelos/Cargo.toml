@@ -7,6 +7,7 @@ license.workspace = true
 description = "KalangoOS · where the AI models come from: catalog with checksums, the chosen source, and a verifying download engine"
 
 [dependencies]
+kalango-files = { path = "../kalango-files" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

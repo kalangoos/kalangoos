@@ -120,8 +120,11 @@ fn ajustes_path() -> PathBuf {
     glib::user_config_dir().join("kalango/configuracoes.json")
 }
 
+static SETTINGS: crate::kept::Store =
+    crate::kept::Store { path: ajustes_path, read: settings_at, write: |p, t| kalango_files::replace_read(p, t), after: None };
+
 pub(crate) fn ajustes() -> Value {
-    settings_at(&ajustes_path())
+    SETTINGS.now()
 }
 
 /// The settings in a file. With no file, nothing was chosen: each reader's default. With one that cannot be read, what she
@@ -144,29 +147,14 @@ fn settings_at(path: &std::path::Path) -> Value {
 }
 
 pub(crate) fn salvar_ajuste(chave: &str, v: Value) {
-    save_at(&ajustes_path(), chave, v, false);
+    if let Err(e) = SETTINGS.set(serde_json::Map::from_iter([(chave.to_string(), v)])) {
+        eprintln!("kalango-shell: {}: {e}", ajustes_path().display());
+    }
 }
 
-/// For a slider, at each step of the drag: the screen does not wait for the disk.
+/// For a slider, at each step of the drag (kept.rs: with `kept::slider` on it).
 pub(crate) fn save_while_dragging(key: &str, v: Value) {
-    save_at(&ajustes_path(), key, v, true);
-}
-
-fn save_at(p: &std::path::Path, chave: &str, v: Value, dragging: bool) {
-    let mut a = settings_at(p);
-    a[chave] = v;
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let text = serde_json::to_string_pretty(&a).unwrap_or_default();
-    let r = if dragging && kalango_files::read_json(p).is_ok() {
-        kalango_files::replace_state(p, text)
-    } else {
-        kalango_files::replace_read(p, text)
-    };
-    if let Err(e) = r {
-        eprintln!("kalango-shell: {}: {e}", p.display());
-    }
+    SETTINGS.later(serde_json::Map::from_iter([(key.to_string(), v)]));
 }
 
 /// The night light's schedule: on from 20h to 6h, when the person asked for it.
@@ -1935,9 +1923,10 @@ mod tests {
     fn settings_that_cannot_be_read_fall_to_the_private_side() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("kalango/configuracoes.json");
+        let save = |k: &str, v: Value| SETTINGS.write_at(&file, serde_json::Map::from_iter([(k.to_string(), v)])).unwrap();
         assert_eq!(settings_at(&file), json!({}), "no file: the defaults");
-        save_at(&file, "modo_agentes", json!("nuvem"), false);
-        save_at(&file, "fonte", json!(12), true);
+        save("modo_agentes", json!("nuvem"));
+        save("fonte", json!(12));
         assert_eq!(settings_at(&file), json!({"modo_agentes": "nuvem", "fonte": 12}));
         let half = r#"{"modo_agentes": "local", "rastros": {"gra"#;
         std::fs::write(&file, half).unwrap();
@@ -1950,7 +1939,7 @@ mod tests {
         };
         safe(&settings_at(&file));
         // a change of something else does not bring the defaults back, and what was there is kept beside
-        save_at(&file, "fonte", json!(14), true);
+        save("fonte", json!(14));
         let a = settings_at(&file);
         safe(&a);
         assert_eq!(a["fonte"], 14);

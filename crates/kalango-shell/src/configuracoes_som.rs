@@ -654,6 +654,7 @@ impl Som {
             glib::Propagation::Proceed
         });
         let w = Rc::downgrade(self);
+        crate::kept::slider(&self.sistema);
         self.sistema.connect_value_changed(move |sc| {
             if w.upgrade().is_some_and(|s| !s.lendo.get()) {
                 crate::configuracoes::save_while_dragging("sons_do_sistema", json!((sc.value() * 100.0).round() / 100.0));

@@ -225,6 +225,7 @@ fn read_visits() -> Vec<(String, i64)> {
 }
 
 fn record_visit(k: &str) {
+    let _lock = kalango_files::lock(visits_file()).ok();
     let mut v = read_visits();
     v.push((k.to_string(), now()));
     let start = v.len().saturating_sub(500);

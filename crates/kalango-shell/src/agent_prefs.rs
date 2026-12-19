@@ -91,28 +91,42 @@ pub fn path() -> PathBuf {
     gtk::glib::user_config_dir().join("kalango/agente-ajustes.json")
 }
 
-pub fn load() -> AgentPrefs {
-    std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
-}
+static PREFS: crate::kept::Store = crate::kept::Store {
+    path,
+    read: |p| {
+        let v: AgentPrefs = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        serde_json::to_value(v).unwrap_or_else(|_| serde_json::json!({}))
+    },
+    write: |p, t| kalango_files::replace_read_as::<AgentPrefs>(p, t),
+    after: None,
+};
 
-pub fn save(p: &AgentPrefs) -> Result<(), String> {
-    let f = path();
-    if let Some(d) = f.parent() {
-        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
-    kalango_files::replace_read(&f, serde_json::to_string_pretty(p).unwrap_or_default()).map_err(|e| e.to_string())
+pub fn load() -> AgentPrefs {
+    serde_json::from_value(PREFS.now()).unwrap_or_default()
 }
 
 /// Changes one setting and keeps it (logged for the session test).
 pub fn update(f: impl FnOnce(&mut AgentPrefs)) {
-    let mut p = load();
+    update_with(f, |changes| {
+        if let Err(e) = PREFS.set(changes) {
+            eprintln!("kalango-shell: {}: {e}", path().display());
+        }
+    });
+}
+
+/// A step of a slider (kept.rs).
+pub fn update_sliding(f: impl FnOnce(&mut AgentPrefs)) {
+    update_with(f, |changes| PREFS.later(changes));
+}
+
+fn update_with(f: impl FnOnce(&mut AgentPrefs), keep: impl FnOnce(serde_json::Map<String, serde_json::Value>)) {
+    let before = load();
+    let mut p = before.clone();
     f(&mut p);
     p.steps_per_request = p.steps_per_request.clamp(MIN_STEPS, MAX_STEPS);
     p.keep_exchanges = p.keep_exchanges.clamp(KEEP_RANGE.0, KEEP_RANGE.1);
     p.compact_every = p.compact_every.clamp(COMPACT_RANGE.0, COMPACT_RANGE.1);
-    if let Err(e) = save(&p) {
-        eprintln!("kalango-shell: {}: {e}", path().display());
-    }
+    keep(crate::kept::changed(&before, &p));
     if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
         eprintln!("debug agente-ajustes: {}", serde_json::to_string(&p).unwrap_or_default());
     }
@@ -192,11 +206,13 @@ pub fn import_bundle(v: &serde_json::Value) -> Result<Vec<&'static str>, String>
     std::fs::create_dir_all(&cfg).map_err(|e| e.to_string())?;
     let mut done = Vec::new();
     if let Ok(p) = serde_json::from_value::<AgentPrefs>(v["ajustes"].clone()) {
-        save(&p)?;
+        PREFS.set(crate::kept::changed(&serde_json::Value::Null, &p)).map_err(|e| e.to_string())?;
         done.push("ajustes");
     }
     for (key, file) in [("permissoes", "agente-permissoes.json"), ("rotinas", "rotinas.json")] {
         if v[key].is_object() || v[key].is_array() {
+            // (an agent may be changing its permissions now)
+            let _lock = kalango_files::lock(cfg.join(file)).map_err(|e| e.to_string())?;
             kalango_files::replace(cfg.join(file), serde_json::to_string_pretty(&imported_part(key, &v[key])).unwrap_or_default()).map_err(|e| e.to_string())?;
             done.push(key);
         }

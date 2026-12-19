@@ -35,6 +35,8 @@ pub fn definir(state_dir: &Path, uid: u32, rede: &str, permitir: bool) -> Result
     if rede.is_empty() || rede.len() > 256 || rede.contains('\n') {
         return Err(kalango_i18n::tr("invalid network name").into());
     }
+    // (two changes at once, hers and another account's: none is lost)
+    let _lock = kalango_files::lock(arquivo(state_dir)).map_err(|e| e.to_string())?;
     let mut v = tudo(state_dir)?;
     let mut l = of(&v, uid);
     l.retain(|x| x != rede);

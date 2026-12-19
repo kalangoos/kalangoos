@@ -331,10 +331,11 @@ impl NotificationsPage {
             }
         });
         let w = Rc::downgrade(self);
+        crate::kept::slider(&self.volume);
         self.volume.connect_value_changed(move |s| {
             if w.upgrade().is_some_and(|p| !p.loading.get()) {
                 let v = (s.value() * 100.0).round() / 100.0;
-                policy::update(|x| x.volume = v);
+                policy::slide_volume(v);
             }
         });
         // a sample at the volume chosen, when the slider is let go

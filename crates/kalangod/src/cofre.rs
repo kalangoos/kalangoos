@@ -2,7 +2,8 @@
 //!
 //! Guarda no chaveiro do sistema (Secret Service, o mesmo do GNOME, via `secret-tool`), que fica criptografado e
 //! destrancado com a sessão. Sem chaveiro (servidor, VM, teste), usa um arquivo 0600 em
-//! `~/.local/share/kalango/cofre.json`, que é pasta protegida: nenhum agente nem conector o alcança.
+//! `~/.local/share/kalango/cofre.json`, protegido: nenhum agente nem conector o alcança, nem a pasta `cofre.json.d` ao lado,
+//! onde ficam a trava e o arquivo temporário de cada gravação (que tem todos os segredos).
 //! `KALANGO_COFRE=arquivo|chaveiro` força o modo.
 //!
 //! Os manifestos de conector citam segredos como `cofre:NOME`; o valor só é lido na hora de subir o conector e só
@@ -50,12 +51,17 @@ fn read_file(f: &Path) -> Result<Map<String, Value>, String> {
 }
 
 fn change_file(f: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
-    let mut m = read_file(f)?;
-    change(&mut m);
     let dir = f.parent().unwrap();
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-    kalango_files::replace_private(f, serde_json::to_string_pretty(&m).unwrap()).map_err(|e| e.to_string())
+    kalango_files::Secrets::at(f).change(change).map_err(|e| format!("{}: {e}", f.display()))
+}
+
+/// Takes away the temporary file a killed process may have left.
+pub fn sweep() {
+    if let Err(e) = kalango_files::Secrets::at(file()).sweep() {
+        eprintln!("kalangod: {}: {e}", file().display());
+    }
 }
 
 fn secret_tool(args: &[&str], input: Option<&str>) -> Result<String, String> {
@@ -117,17 +123,17 @@ pub fn delete(nome: &str) -> Result<bool, String> {
 }
 
 /// Nomes dos segredos guardados (nunca os valores).
-pub fn list() -> Vec<String> {
+pub fn list() -> Result<Vec<String>, String> {
     let mut v: Vec<String> = match modo() {
         // o secret-tool põe os atributos na saída de erro (e os valores na padrão, que são descartados)
         Modo::Chaveiro => kalango_proc::command("secret-tool").args(["search", "--all", "app", "kalango"]).stdin(Stdio::null()).output()
             .map(|o| String::from_utf8_lossy(&o.stderr).lines().filter_map(|l| l.strip_prefix("attribute.nome = ").map(str::to_string)).collect())
-            .unwrap_or_default(),
-        Modo::Arquivo => read_file(&file()).unwrap_or_default().keys().cloned().collect(),
+            .map_err(|e| format!("secret-tool: {e}"))?,
+        Modo::Arquivo => read_file(&file())?.keys().cloned().collect(),
     };
     v.sort();
     v.dedup();
-    v
+    Ok(v)
 }
 
 /// Troca `cofre:NOME` pelo valor guardado; outros valores passam como estão.

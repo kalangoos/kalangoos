@@ -532,6 +532,7 @@ pub fn emit(out: &Saida, line: &str) -> bool {
 
 /// `kalangod conector rodar`: ponte stdio entre o motor de agentes e o conector (local isolado, ou remoto).
 pub fn run(path: &Path) -> Result<i32, String> {
+    crate::cofre::sweep();
     let m = Manifesto::load(path)?;
     if m.url.is_some() {
         return crate::remoto::run(&m);

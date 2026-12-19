@@ -71,6 +71,7 @@ fn set_ligado(nome: &str, on: bool) {
 }
 
 fn set_on_at(dir: &std::path::Path, nome: &str, on: bool) {
+    let _lock = kalango_files::lock(dir.with_extension("json")).ok();
     // (not readable: the others stay off, written down one by one, until she turns each on)
     let mut v = state_at(dir).unwrap_or_else(|| {
         let names = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());

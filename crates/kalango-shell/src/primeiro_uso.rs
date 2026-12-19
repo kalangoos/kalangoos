@@ -37,6 +37,7 @@ pub fn pendente() -> Option<Value> {
 }
 
 fn marcar_feito() {
+    let _lock = kalango_files::lock(arquivo()).ok();
     let mut v: Value = std::fs::read(arquivo()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
     v["feito"] = json!(true);
     if let Some(d) = arquivo().parent() {

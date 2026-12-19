@@ -253,6 +253,9 @@ pub const KALANGO_PROTECTED: &[&str] = &[
     "~/.local/share/kalango/conversas",
     "~/.local/share/kalango/modelos",
     "~/.local/share/kalango/cofre.json",
+    // (the temporary file of each write, with every secret, and what an earlier version left)
+    "~/.local/share/kalango/cofre.json.d",
+    "~/.local/share/kalango/cofre.tmp",
     // the agent's memory: read only by the agent runtime itself, never through a tool
     "~/.local/share/kalango/memoria.json",
     "~/.local/share/kalango/memoria.bin",

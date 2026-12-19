@@ -676,6 +676,7 @@ fn espacos_dos_apps() -> serde_json::Map<String, Value> {
 }
 
 fn salvar_espaco_do_app(app: &str, idx: Option<u64>) {
+    let _lock = kalango_files::lock(glib::user_config_dir().join("kalango/espacos-dos-apps.json")).ok();
     let mut m = espacos_dos_apps();
     match idx {
         Some(i) => m.insert(app.to_string(), json!(i)),

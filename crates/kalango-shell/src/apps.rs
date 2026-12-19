@@ -113,7 +113,7 @@ pub fn save_pins(pins: &[App]) {
         let _ = std::fs::create_dir_all(dir);
     }
     let ids: Vec<&str> = pins.iter().map(|a| a.id.as_str()).collect();
-    if let Err(e) = kalango_files::replace(&path, serde_json::to_string_pretty(&ids).unwrap_or_default()) {
+    if let Err(e) = kalango_files::replace_read_as::<Vec<String>>(&path, serde_json::to_string_pretty(&ids).unwrap_or_default()) {
         eprintln!("kalango-shell: {}: {e}", path.display());
     }
 }
