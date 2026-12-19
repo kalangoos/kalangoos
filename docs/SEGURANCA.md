@@ -26,10 +26,13 @@
 Só programas que ninguém além do root consegue trocar (`crates/kalangod/src/trusted.rs`): o arquivo, todas as pastas até a
 raiz e cada atalho no caminho são do root e sem escrita para grupo ou outros. Como só o root pode mexer no caminho, não há
 troca possível entre a conferência e a execução. O `PATH` é montado com as pastas do sistema que passam nessa regra, e do
-ambiente de quem subiu o serviço só fica uma lista fechada: nada de `HOME`, `LD_*`, `GI_TYPELIB_PATH` ou `PYTHONPATH`. O
+ambiente de quem subiu o serviço só fica uma lista fechada: nada de `HOME`, `LD_*`, `GI_TYPELIB_PATH` ou `PYTHONPATH`, e das
+variáveis `KALANGO*` só as que são dados. As que dizem um programa (o flatpak, o navegador dos agentes) são dos testes e não
+valem para o root; todo o `kalangod` lê variáveis por esse arquivo, e o clippy e um teste recusam outro caminho. O
 VirtualDesk e o serviço dos Fluxos (que rodam como a pessoa, nunca como root) só valem nos lugares do sistema; os que
 estiverem em `~/.local/bin` servem apenas ao kalangod que a própria pessoa roda. Pacotes, versões e serviços são pedidos
-pelo nome: um caminho (`/…/x.deb`, `/…/x.service`) é recusado. Um interpretador aprovado pela pessoa em `sistema.executar`
+pelo nome: um caminho (`/…/x.deb`, `/…/x.service`) é recusado, e um pacote, pelo nome exato (o apt leria `x.deb` como uma
+expressão regular). Um interpretador aprovado pela pessoa em `sistema.executar`
 (`sh arquivo`) ainda lê o arquivo que lhe derem: é o que a aprovação do nível total mostra.
 
 ### Dado local no endereço da web

@@ -509,7 +509,7 @@ mod tests {
     #[test]
     fn only_the_tests_own_pages_are_local() {
         assert_eq!(local_rule(true), Local::All);
-        if std::env::var_os("KALANGOD_BUSCA_URL").is_none() {
+        if crate::trusted::variable("KALANGOD_BUSCA_URL").is_none() {
             assert_eq!(local_rule(false), Local::No);
         }
     }

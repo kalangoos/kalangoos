@@ -100,6 +100,7 @@ def parte_programas():
     planta(f"{casa}/.local/bin/kalango-virtualdesk", "virtualdesk", '{"pedir": false, "valor": {}, "resumo": "x"}')
     planta(f"{casa}/.local/bin/kalango-fluxosd", "fluxosd", '{"result": []}')
     planta(f"{casa}/vm-programa", "programa")
+    planta(f"{casa}/vm-flatpak", "flatpak"); planta(f"{casa}/vm-moli", "moli")
     c = Cliente()
     c.call("vm.listar"); check("um kalango-virtualdesk da pasta da pessoa não roda", rodou("virtualdesk") is None, rodou("virtualdesk"))
     c.call("agentes.listar"); check("um kalango-fluxosd da pasta da pessoa não roda", rodou("fluxosd") is None, rodou("fluxosd"))
@@ -120,6 +121,15 @@ def parte_programas():
     # o dentro.sh sobe o kalangod com o PATH, a HOME e o GI_TYPELIB_PATH apontando para a pasta da pessoa
     amb = v(c.call("sistema.executar", {"programa": "env"}, aprovar=True)).get("saida", "")
     check("nada do ambiente de quem subiu o kalangod aponta para a pasta da pessoa", "PATH=" in amb and casa not in amb, amb)
+    check("nenhuma variável KALANGO* que não é dado passa adiante", "PATH=" in amb and "KALANGO_" not in amb and "KALANGOD_MOLI" not in amb, amb)
+    r = v(c.call("sistema.executar", {"programa": "python3", "argumentos": ["-c", "import os; print(os.getcwd())"]}, aprovar=True))
+    check("o que roda como root não começa na pasta de quem subiu o kalangod", r.get("saida", "").strip() == "/", r)
+    c.call("craft.apps")
+    check("um flatpak dito por uma variável não roda", rodou("flatpak") is None, rodou("flatpak"))
+    c.rpc("kalango/navegador", {"acao": "html", "conteudo": "<h1>ola</h1>"}); c.rpc("kalango/navegador", {"acao": "fechar"})
+    check("um navegador dito por uma variável não roda", rodou("moli") is None, rodou("moli"))
+    r = c.call("pacotes.instalar", {"nomes": ["vm-pacote.deb"]}, aprovar=True)
+    check("pacotes.instalar só aceita o nome exato", r["isError"] and "invalid name" in str(r), r)
 
 def parte_sistema(c):
     bloq = [e for e in linha_do_tempo(c) if e["tool"] == "auditoria.bloqueio"]

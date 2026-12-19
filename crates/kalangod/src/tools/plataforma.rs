@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 /// model's server turns into a grammar, so that a block type that does not exist or an agent block without its agent
 /// cannot be written at all.
 fn flow_param() -> Value {
-    let mut p = if std::env::var("KALANGOD_FLUXOS_SCHEMA").is_ok_and(|v| v == "0") { json!({"type": "object"}) } else { contract::flow_json_schema() };
+    let mut p = if crate::trusted::text("KALANGOD_FLUXOS_SCHEMA").is_some_and(|v| v == "0") { json!({"type": "object"}) } else { contract::flow_json_schema() };
     p["description"] = json!(contract::flow_schema_text());
     p
 }
@@ -31,7 +31,7 @@ fn flow_param() -> Value {
 /// How the model may author flows: "so-etapas" (the default: only the draft tools, which read the steps with the decision
 /// model), "etapas" (the draft tools and the one JSON of fluxos.criar) or "classico" (only the JSON). Set by `KALANGOD_FLUXOS_AUTORIA`; used to measure the draft tools against the JSON alone.
 fn authoring() -> String {
-    std::env::var("KALANGOD_FLUXOS_AUTORIA").unwrap_or_else(|_| "so-etapas".into())
+    crate::trusted::text("KALANGOD_FLUXOS_AUTORIA").unwrap_or_else(|| "so-etapas".into())
 }
 
 pub fn tools() -> Vec<Tool> {
@@ -91,7 +91,7 @@ pub fn program(peer: &Peer) -> Option<std::path::PathBuf> {
 }
 
 fn socket(peer: &Peer) -> String {
-    std::env::var("KALANGO_FLUXOS_SOCKET").unwrap_or_else(|_| format!("/run/user/{}/kalango/fluxos.sock", peer.uid))
+    crate::trusted::text("KALANGO_FLUXOS_SOCKET").unwrap_or_else(|| format!("/run/user/{}/kalango/fluxos.sock", peer.uid))
 }
 
 /// One call to the service, as the caller.
@@ -599,7 +599,7 @@ fn registrar_mcp(c: &Ctx, a: &Value) -> Result<Out, String> {
     }
     toml.push_str("sob_demanda = true\n");
     // (KALANGO_CONECTORES_DIR: the tests' folder — kalangod resolves the home by passwd, never the test's $HOME)
-    let dir = std::env::var_os("KALANGO_CONECTORES_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| c.peer.passwd_home.join(".config/kalango/conectores"));
+    let dir = crate::trusted::variable("KALANGO_CONECTORES_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| c.peer.passwd_home.join(".config/kalango/conectores"));
     let p = dir.join(format!("{nome}.toml"));
     if p.exists() {
         return Err(trf("a connector named {name} already exists", &[("name", nome.to_string())]));
@@ -705,7 +705,7 @@ mod tests {
         fn set(vars: &[(&'static str, &std::path::Path)]) -> ServiceEnv {
             let lock = SERVICE_ENV.lock().unwrap_or_else(|e| e.into_inner());
             let saved = vars.iter().map(|(k, v)| {
-                let before = std::env::var_os(k);
+                let before = crate::trusted::variable(k);
                 std::env::set_var(k, v);
                 (*k, before)
             }).collect();
@@ -960,7 +960,7 @@ else:
     /// prompt and the grammar the model's server builds from them.
     #[test]
     fn dump_the_tools_for_study() {
-        if let Some(path) = std::env::var_os("KALANGOD_DUMP_TOOLS") {
+        if let Some(path) = crate::trusted::variable("KALANGOD_DUMP_TOOLS") {
             let v: Vec<Value> = tools().iter().map(|t| json!({"name": t.name.replace('.', "__"), "description": t.description, "parameters": (t.schema)()})).collect();
             std::fs::write(path, serde_json::to_string(&v).unwrap()).unwrap();
         }

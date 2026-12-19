@@ -199,7 +199,7 @@ fn gpu_mode(c: &Ctx, a: &Value) -> Result<Out, String> {
 
 /// The batteries' charge thresholds (sysfs; KALANGO_POWER_SUPPLY points elsewhere in the session test).
 fn thresholds() -> Vec<std::path::PathBuf> {
-    let base = std::env::var("KALANGO_POWER_SUPPLY").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/sys/class/power_supply".into());
+    let base = crate::trusted::text("KALANGO_POWER_SUPPLY").filter(|s| !s.is_empty()).unwrap_or_else(|| "/sys/class/power_supply".into());
     let mut v: Vec<_> = std::fs::read_dir(base).map(|d| d.flatten().map(|e| e.path().join("charge_control_end_threshold")).filter(|p| p.exists()).collect()).unwrap_or_default();
     v.sort();
     v
@@ -657,7 +657,7 @@ fn version_change(before: &std::collections::BTreeMap<String, String>) -> (Vec<V
 }
 
 fn upd_apply(c: &Ctx, a: &Value) -> Result<Out, String> {
-    let pkgs: Vec<String> = strings(a, "pacotes").iter().map(|p| repository_name(p).map(str::to_string)).collect::<Result<_, _>>()?;
+    let pkgs: Vec<String> = strings(a, "pacotes").iter().map(|p| package_name(p).map(str::to_string)).collect::<Result<_, _>>()?;
     let before = versions();
     let mut args = vec!["-y", "-q"];
     if pkgs.is_empty() {
@@ -678,7 +678,7 @@ fn pkg_versions(c: &Ctx, a: &Value) -> Result<Out, String> {
     let list = strings(a, "versoes");
     for v in &list {
         let (p, ver) = v.split_once('=').ok_or(kalango_i18n::trf("use package=version: {v}", &[("v", format!("{v:?}"))]))?;
-        repository_name(p)?;
+        package_name(p)?;
         if ver.is_empty() || ver.starts_with('-') || !ver.chars().all(|ch| ch.is_ascii_alphanumeric() || ".+-:~_".contains(ch)) {
             return Err(kalango_i18n::trf("invalid version: {v}", &[("v", format!("{v:?}"))]));
         }

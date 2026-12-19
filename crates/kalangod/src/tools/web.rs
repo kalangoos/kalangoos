@@ -275,7 +275,7 @@ fn convert(html: &str, images: bool) -> Page {
 
 /// The session test's own pages (`KALANGOD_BUSCA_URL`): the one local origin they may reach.
 pub(crate) fn test_origin() -> Option<(String, u16)> {
-    let u = Url::parse(&std::env::var("KALANGOD_BUSCA_URL").ok()?).ok()?;
+    let u = Url::parse(&crate::trusted::text("KALANGOD_BUSCA_URL")?).ok()?;
     Some((u.host_str()?.to_string(), u.port_or_known_default()?))
 }
 
@@ -455,7 +455,7 @@ fn search(c: &Ctx, a: &Value) -> Result<Out, String> {
     let (lang, country) = loc.split_once('_').map(|(l, c)| (l.to_string(), c.to_string())).unwrap_or((loc.to_string(), String::new()));
     // Bing answers without scripts; Google needs the browser; DuckDuckGo's page without scripts last (it often asks
     // for a puzzle). (The session test gives its own results page — Bing's markup, or Google's through the browser.)
-    let pages: Vec<(String, bool, bool)> = match std::env::var("KALANGOD_BUSCA_URL").ok().filter(|u| !u.is_empty()) {
+    let pages: Vec<(String, bool, bool)> = match crate::trusted::text("KALANGOD_BUSCA_URL").filter(|u| !u.is_empty()) {
         Some(base) => vec![(format!("{base}?q={q}"), true, base.contains("google"))],
         None => vec![
             (format!("https://www.bing.com/search?q={q}&setlang={lang}-{country}&cc={country}"), false, false),

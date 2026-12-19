@@ -143,7 +143,7 @@ fn virtualdesk_on(peer: &Peer, args: &[&str], blocked: Option<&str>) -> Result<V
         // as the person, with only what VirtualDesk needs from the environment: their home (the machines) and their
         // runtime folder (the machines' sockets)
         cmd.uid(peer.uid).gid(peer.gid).env_clear().env("HOME", &peer.passwd_home).env("USER", &peer.user)
-            .env("XDG_RUNTIME_DIR", format!("/run/user/{}", peer.uid)).env("PATH", "/usr/local/bin:/usr/bin:/bin").env("LANG", std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()))
+            .env("XDG_RUNTIME_DIR", format!("/run/user/{}", peer.uid)).env("PATH", "/usr/local/bin:/usr/bin:/bin").env("LANG", crate::trusted::text("LANG").unwrap_or_else(|| "C.UTF-8".into()))
             .env("KALANGO_CHAMADOR", &peer.exe)
             .current_dir(&peer.passwd_home);
     }

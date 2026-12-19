@@ -74,7 +74,7 @@ fn criar_schema() -> Value {
 // ------------------------------------------------------------------ o serviço
 
 fn socket(peer: &Peer) -> String {
-    std::env::var("KALANGO_FLUXOS_SOCKET").unwrap_or_else(|_| format!("/run/user/{}/kalango/fluxos.sock", peer.uid))
+    crate::trusted::text("KALANGO_FLUXOS_SOCKET").unwrap_or_else(|| format!("/run/user/{}/kalango/fluxos.sock", peer.uid))
 }
 
 /// Whether the process on the other end of the connected socket runs as `uid` (SO_PEERCRED).

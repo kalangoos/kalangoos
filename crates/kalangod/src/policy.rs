@@ -426,7 +426,7 @@ pub fn expand(p: &str, home: &Path) -> PathBuf {
 /// is `KALANGOD_RUNTIME_BASE` for the test sessions (kalangod's own environment: an agent never sets it).
 pub fn runtime_dir(uid: u32) -> PathBuf {
     static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BASE.get_or_init(|| std::env::var_os("KALANGOD_RUNTIME_BASE").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| "/run/user".into()))
+    BASE.get_or_init(|| crate::trusted::variable("KALANGOD_RUNTIME_BASE").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| "/run/user".into()))
         .join(uid.to_string())
 }
 

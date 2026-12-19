@@ -180,7 +180,7 @@ fn from_override(path: &Path, service_uid: u32) -> Result<PathBuf, String> {
 /// `KALANGO_REMOTE` is read from kalangod's own environment (set by whoever starts the service, never by an agent:
 /// tests use it for their stand-in); otherwise only the system places above.
 fn program() -> Result<PathBuf, String> {
-    match std::env::var_os("KALANGO_REMOTE") {
+    match crate::trusted::variable("KALANGO_REMOTE") {
         Some(p) => from_override(Path::new(&p), nix::unistd::geteuid().as_raw()),
         None => pick(&SYSTEM_REMOTE.map(PathBuf::from)),
     }
@@ -262,7 +262,7 @@ fn remote_confined(peer: &Peer, args: &[&str], exe: &Path, deadline: Duration, c
             .env("XDG_RUNTIME_DIR", &run)
             .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={run}/bus"))
             .env("PATH", REMOTE_PATH)
-            .env("LANG", std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()))
+            .env("LANG", crate::trusted::text("LANG").unwrap_or_else(|| "C.UTF-8".into()))
             .current_dir(&peer.passwd_home);
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
@@ -658,7 +658,7 @@ mod tests {
     /// Remote's checkout, or its `kalangoos/app/src/ssh` folder): the two gates must never drift apart.
     #[test]
     fn the_allowlist_matches_kalango_remotes_copy() {
-        let Some(root) = std::env::var_os("KALANGO_REMOTE_REPO").map(std::path::PathBuf::from) else { return };
+        let Some(root) = crate::trusted::variable("KALANGO_REMOTE_REPO").map(std::path::PathBuf::from) else { return };
         let dir = if root.join("kalangoos").is_dir() { root.join("kalangoos/app/src/ssh") } else { root };
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tools");
         for (theirs, ours) in [("allowlist.rs", "suporte_remoto_allowlist.rs"), ("allowlist-cases.json", "allowlist-cases.json")] {

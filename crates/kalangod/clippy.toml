@@ -6,4 +6,8 @@ type-complexity-threshold = 500
 too-many-arguments-threshold = 10
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "use kalango_proc::command: the child must not inherit what this process was started with" },
+    { path = "std::env::var", reason = "use trusted::text: as root, only the variables that are data" },
+    { path = "std::env::var_os", reason = "use trusted::variable: as root, only the variables that are data" },
+    { path = "std::env::vars", reason = "use trusted::variable" },
+    { path = "std::env::vars_os", reason = "use trusted::variable" },
 ]

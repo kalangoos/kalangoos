@@ -71,7 +71,7 @@ pub fn serve(cfg: Config) -> std::io::Result<()> {
     // a network the person keeps the agents off, joined while sandbox copies run: they are turned off
     {
         let st = state.clone();
-        let every = std::env::var("KALANGOD_VIGIA_REDE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
+        let every = crate::trusted::text("KALANGOD_VIGIA_REDE_MS").and_then(|v| v.parse().ok()).unwrap_or(2000);
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(every));
             crate::tools::maquinas::stop_copies_on_blocked_networks(&st.cfg.state_dir, &st.timeline);

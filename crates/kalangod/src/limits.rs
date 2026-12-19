@@ -291,7 +291,7 @@ pub fn prepare_command(p: Pedido, prefixo: &str) -> Result<Preparado, String> {
         c.args(["--user", "--scope", "--quiet", "--collect", "--slice=kalango-agentes.slice"]).arg(format!("--unit={unit}"));
         // the person's user manager is on the user bus; a nested session (dbus-run-session: development, tests) has its
         // own session bus, where there is no systemd
-        if let Some(bus) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("bus")).filter(|b| b.exists()) {
+        if let Some(bus) = crate::trusted::variable("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("bus")).filter(|b| b.exists()) {
             c.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", bus.display()));
         }
         props(&mut c, lim);
@@ -391,7 +391,7 @@ fn end_scope(dir: Option<&Path>, modo: &str, unit: &str) {
         let mut c = kalango_proc::command("systemctl");
         if modo == "systemd --user" {
             c.arg("--user");
-            if let Some(bus) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("bus")).filter(|b| b.exists()) {
+            if let Some(bus) = crate::trusted::variable("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("bus")).filter(|b| b.exists()) {
                 c.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", bus.display()));
             }
         }
@@ -489,6 +489,8 @@ pub fn task_main(arg: &str) -> ! {
     }
     if let Some(env) = &plano.ambiente {
         // nada do ambiente de quem chamou (tokens, chaves) passa adiante sem estar declarado
+        // (read here only to be removed)
+        #[allow(clippy::disallowed_methods)]
         for (k, _) in std::env::vars_os() {
             std::env::remove_var(k);
         }

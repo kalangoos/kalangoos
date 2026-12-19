@@ -86,16 +86,37 @@ fn system_path() -> OsString {
     std::env::join_paths(ok).unwrap_or_else(|_| "/usr/sbin:/usr/bin".into())
 }
 
+/// The variables of KalangoOS's own that reach kalangod as root: each is data, never a program, a folder of programs or a
+/// file kalangod trusts. Every other `KALANGO*` is for development and test sessions, which are not root.
+const DATA: [&str; 3] = ["KALANGOD_SOCKET", "KALANGOD_FLUXOS_SCHEMA", "KALANGOD_FLUXOS_AUTORIA"];
+
 /// The variables the system's service keeps from whoever started it. Everything else goes: `LD_*`, `GIO_*`, `GCONV_PATH`,
 /// `PYTHONPATH`, `BASH_ENV`, `PERL5LIB` and their like name code that apt, its scripts and the other programs run here
 /// would load as root, and `HOME` a folder whose `.dpkg.cfg` may hold commands. As a systemd service none of them is set;
 /// this is for a kalangod started from somebody's terminal.
 fn kept(name: &str) -> bool {
-    name.starts_with("KALANGO") || name.starts_with("LC_")
+    DATA.contains(&name) || name.starts_with("LC_")
         || ["LANG", "LANGUAGE", "TZ", "TERM", "NOTIFY_SOCKET", "INVOCATION_ID", "JOURNAL_STREAM", "RUNTIME_DIRECTORY", "STATE_DIRECTORY", "RUST_BACKTRACE"].contains(&name)
 }
 
-/// As root, leaves only [`kept`] variables and the system's PATH. Called before kalangod starts any thread.
+/// One of kalangod's own variables. The only way they are read here (`clippy.toml`): as root, one of KalangoOS's that is
+/// not [`DATA`] is not there, also in the commands that do not go through [`clean_environment`].
+#[allow(clippy::disallowed_methods)]
+pub fn variable(name: &str) -> Option<OsString> {
+    readable(name, is_root()).then(|| std::env::var_os(name)).flatten()
+}
+
+pub fn text(name: &str) -> Option<String> {
+    variable(name)?.into_string().ok()
+}
+
+fn readable(name: &str, root: bool) -> bool {
+    !root || !name.starts_with("KALANGO") || DATA.contains(&name)
+}
+
+/// As root, leaves only [`kept`] variables and the system's PATH, and the folder kalangod was started in: a program run
+/// from the person's home may look for its own files there (Python does). Called before kalangod starts any thread.
+#[allow(clippy::disallowed_methods)]
 pub fn clean_environment() {
     if !is_root() {
         return;
@@ -106,12 +127,16 @@ pub fn clean_environment() {
         }
     }
     std::env::set_var("PATH", system_path());
+    if let Err(e) = std::env::set_current_dir("/") {
+        eprintln!("kalangod: /: {e}");
+        std::process::exit(1);
+    }
 }
 
 /// A program named by one of kalangod's own variables (the tests' stand-ins). As root only one that passes [`check`]: no
 /// variable turns the system's service into a development one.
 pub fn from_variable(name: &str) -> Option<PathBuf> {
-    chosen(std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from), is_root())
+    chosen(variable(name).filter(|v| !v.is_empty()).map(PathBuf::from), is_root())
 }
 
 fn chosen(p: Option<PathBuf>, root: bool) -> Option<PathBuf> {
@@ -120,6 +145,29 @@ fn chosen(p: Option<PathBuf>, root: bool) -> Option<PathBuf> {
 
 fn safe(p: &Path) -> bool {
     check(p).map_err(|why| eprintln!("kalangod: {}: not run: {} can be changed by someone other than root", p.display(), why.display())).is_ok()
+}
+
+/// What to run for a program of the system that the tests replace: without root the variable's value as it is (a name is
+/// looked for on the PATH), else `program`.
+pub fn stand_in(name: &str, program: &str) -> PathBuf {
+    if is_root() {
+        return from_variable(name).unwrap_or_else(|| program.into());
+    }
+    variable(name).filter(|v| !v.is_empty()).map_or_else(|| program.into(), PathBuf::from)
+}
+
+/// The first of `places` that is a file; as root it must pass [`check`] too.
+pub fn first(places: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    first_as(places, is_root())
+}
+
+fn first_as(places: impl IntoIterator<Item = PathBuf>, root: bool) -> Option<PathBuf> {
+    places.into_iter().find(|p| p.is_file()).filter(|p| !root || safe(p))
+}
+
+/// Where a program called `name` would be in each folder of the PATH.
+pub fn on_path(name: &str) -> Vec<PathBuf> {
+    variable("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join(name)).collect()).unwrap_or_default()
 }
 
 /// One of KalangoOS's optional programs: `variable`, then its `system` places, then, only without root, the person's own
@@ -137,7 +185,7 @@ fn installed(system: &[&str], name: &str, home: &Path, root: bool) -> Option<Pat
         return found.filter(|p| safe(p));
     }
     found.or_else(|| Some(home.join(".local/bin").join(name)).filter(|p| p.is_file()))
-        .or_else(|| std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file()))
+        .or_else(|| on_path(name).into_iter().find(|p| p.is_file()))
 }
 
 /// The program an agent asked to run as root (`sistema.executar`), as a full path that passes [`check`]. What the person
@@ -245,6 +293,43 @@ mod tests {
         assert_eq!(chosen(Some("/usr/bin/true".into()), true), Some("/usr/bin/true".into()));
     }
 
+    /// Found next to kalangod or on the PATH: the same rule (`navegador::moli`).
+    #[test]
+    fn the_first_one_found_must_be_root_s_too() {
+        let (_d, prog, _) = tree();
+        let places = || vec!["/nao/existe".into(), prog.clone(), "/usr/bin/true".into()];
+        assert_eq!(first_as(places(), false), Some(prog.clone()));
+        assert_eq!(first_as(places(), true), None, "not the next one: something is wrong there");
+        assert_eq!(first_as(vec!["/usr/bin/true".into()], true), Some("/usr/bin/true".into()));
+    }
+
+    /// No file of kalangod but this one reads a variable or takes a program from one. (`clippy.toml` refuses the calls;
+    /// this one also sees a program built from what [`variable`] gives.)
+    #[test]
+    fn no_other_file_takes_a_program_from_a_variable() {
+        fn files(d: &Path, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() { files(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
+            }
+        }
+        let (mut all, mut wrong) = (Vec::new(), Vec::new());
+        files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        assert!(all.len() > 30, "{}", all.len());
+        for f in all.iter().filter(|f| !f.ends_with("trusted.rs")) {
+            let text = std::fs::read_to_string(f).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, l) in lines.iter().enumerate() {
+                let reads = (l.contains("env::var(") || l.contains("env::var_os(") || l.contains("env::vars")) && !(i > 0 && lines[i - 1].contains("allow(clippy::disallowed_methods)"));
+                let runs = l.contains("command(") && (l.contains("trusted::variable(") || l.contains("trusted::text("));
+                if reads || runs {
+                    wrong.push(format!("{}:{}: {}", f.display(), i + 1, l.trim()));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "use trusted::from_variable, stand_in or optional_program:\n{}", wrong.join("\n"));
+    }
+
     #[test]
     fn what_an_agent_runs_as_root_is_a_program_of_the_system() {
         assert!(for_root("sh").unwrap().is_absolute());
@@ -261,6 +346,10 @@ mod tests {
         for bad in ["LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "GI_TYPELIB_PATH", "GIO_EXTRA_MODULES", "GCONV_PATH", "PYTHONPATH", "PERL5LIB", "BASH_ENV", "ENV",
             "HOME", "PATH", "XDG_CONFIG_HOME", "DBUS_SYSTEM_BUS_ADDRESS", "APT_CONFIG", "DPKG_ROOT"] {
             assert!(!kept(bad), "{bad}");
+        }
+        for bad in ["KALANGO_FLATPAK", "KALANGOD_MOLI", "KALANGO_VIRTUALDESK", "KALANGO_FLUXOSD", "KALANGO_REMOTE", "KALANGO_GPGV", "KALANGO_CRAFT_CATALOGO",
+            "KALANGO_POWER_SUPPLY", "KALANGOD_IMPORTAR_RAIZ", "KALANGOD_RUNTIME_BASE", "KALANGO_QUALQUER"] {
+            assert!(!kept(bad) && !readable(bad, true) && readable(bad, false), "{bad}");
         }
         for good in ["LANG", "LC_ALL", "KALANGOD_SOCKET", "NOTIFY_SOCKET"] {
             assert!(kept(good), "{good}");
