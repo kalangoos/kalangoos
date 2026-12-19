@@ -2131,7 +2131,7 @@ impl Agent {
         self.pasted.settle(request, &self.offered_options);
         let pasted = self.pasted.start(request);
         self.trace = crate::traces::Turn::begin_default(crate::traces::Begin {
-            session: &self.trace_conv.session, agent: &self.agent_name_id(), index: self.trace_conv.turns, request, tools: &self.tools, local_tools,
+            session: &self.trace_conv.session, began_ms: self.trace_conv.began_ms, agent: &self.agent_name_id(), index: self.trace_conv.turns, request, tools: &self.tools, local_tools,
             connectors: self.conectores.iter().map(|c| c.nome.clone()).collect(), taint: self.trace_conv.taint.clone(), secret: self.trace_conv.secret, pasted,
         });
         self.trace.set_prompt(&self.prompt_template);
@@ -2493,6 +2493,12 @@ impl Agent {
             }
             self.trace_conv.secret |= p.conv.secret;
         }
+        // (an id that does not say when, with something kept in it: older than any choice of the person's)
+        let empty = self.messages.len() <= 1 && !dir.join("contexto.json").exists();
+        self.trace_conv.began_ms = match crate::traces::began_of_id(id) {
+            0 if empty => self.trace_conv.began_ms,
+            at => at,
+        };
         if let Some(v) = std::fs::read_to_string(dir.join("contexto.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
             self.context = context::State::from_json(&v).checked(&self.messages[1..]);
         }
