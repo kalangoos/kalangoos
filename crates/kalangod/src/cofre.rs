@@ -27,17 +27,17 @@ enum Modo {
 }
 
 fn modo() -> Modo {
-    match std::env::var("KALANGO_COFRE").as_deref() {
-        Ok("arquivo") => Modo::Arquivo,
-        Ok("chaveiro") => Modo::Chaveiro,
-        _ if crate::restore::which("secret-tool") && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() => Modo::Chaveiro,
+    match crate::trusted::text("KALANGO_COFRE").as_deref() {
+        Some("arquivo") => Modo::Arquivo,
+        Some("chaveiro") => Modo::Chaveiro,
+        _ if crate::restore::which("secret-tool") && crate::trusted::variable("DBUS_SESSION_BUS_ADDRESS").is_some() => Modo::Chaveiro,
         _ => Modo::Arquivo,
     }
 }
 
 pub fn file() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
+    let base = crate::trusted::variable("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(crate::trusted::variable("HOME").unwrap_or_default()).join(".local/share"));
     base.join("kalango/cofre.json")
 }
 

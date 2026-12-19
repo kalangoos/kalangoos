@@ -147,18 +147,12 @@ fn check_executable(file: &std::fs::File, owner: u32) -> Result<(), String> {
     }
 }
 
-/// The folder above must belong to root and not be writable by group or others either: the program is started by path
-/// (std cannot exec an open descriptor), so nobody but root may be able to swap the file between this check and the exec.
-fn parent_is_root_only(path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    path.parent().and_then(|d| std::fs::metadata(d).ok()).is_some_and(|m| m.is_dir() && m.uid() == 0 && m.mode() & 0o022 == 0)
-}
-
 fn unsafe_to_run(path: &Path) -> String {
     trf("Kalango Remote at {path} is not safe to run: it must belong to root and not be writable by anyone else", &[("path", path.display().to_string())])
 }
 
-/// The first of `candidates` that exists; it and its folder must pass the checks (owner root) or the call is refused.
+/// The first of `candidates` that exists; it must pass the checks (owner root), and everything on the way to it too
+/// (`trusted::check`: the program is started by path, so nobody but root may be able to swap it before the exec).
 fn pick(candidates: &[PathBuf]) -> Result<PathBuf, String> {
     pick_as(candidates, 0)
 }
@@ -167,23 +161,26 @@ fn pick(candidates: &[PathBuf]) -> Result<PathBuf, String> {
 fn pick_as(candidates: &[PathBuf], owner: u32) -> Result<PathBuf, String> {
     for c in candidates {
         let Ok(file) = std::fs::File::open(c) else { continue };
-        return if check_executable(&file, owner).is_ok() && parent_is_root_only(c) { Ok(c.clone()) } else { Err(unsafe_to_run(c)) };
+        return if check_executable(&file, owner).is_ok() && crate::trusted::check(c).is_ok() { Ok(c.clone()) } else { Err(unsafe_to_run(c)) };
     }
     Err(tr("Kalango Remote is not installed").to_string())
 }
 
 /// An override from kalangod's own environment: the file must belong to whoever runs kalangod (root, in production) and
-/// nobody else can write it.
+/// nobody else can write it; as root, every folder on the way to it too.
 fn from_override(path: &Path, service_uid: u32) -> Result<PathBuf, String> {
     let file = std::fs::File::open(path).map_err(|_| tr("Kalango Remote is not installed").to_string())?;
     check_executable(&file, service_uid).map_err(|_| unsafe_to_run(path))?;
+    if service_uid == 0 {
+        crate::trusted::check(path).map_err(|_| unsafe_to_run(path))?;
+    }
     Ok(path.to_path_buf())
 }
 
 /// `KALANGO_REMOTE` is read from kalangod's own environment (set by whoever starts the service, never by an agent:
 /// tests use it for their stand-in); otherwise only the system places above.
 fn program() -> Result<PathBuf, String> {
-    match std::env::var_os("KALANGO_REMOTE") {
+    match crate::trusted::variable("KALANGO_REMOTE") {
         Some(p) => from_override(Path::new(&p), nix::unistd::geteuid().as_raw()),
         None => pick(&SYSTEM_REMOTE.map(PathBuf::from)),
     }
@@ -265,7 +262,7 @@ fn remote_confined(peer: &Peer, args: &[&str], exe: &Path, deadline: Duration, c
             .env("XDG_RUNTIME_DIR", &run)
             .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={run}/bus"))
             .env("PATH", REMOTE_PATH)
-            .env("LANG", std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()))
+            .env("LANG", crate::trusted::text("LANG").unwrap_or_else(|| "C.UTF-8".into()))
             .current_dir(&peer.passwd_home);
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
@@ -661,7 +658,7 @@ mod tests {
     /// Remote's checkout, or its `kalangoos/app/src/ssh` folder): the two gates must never drift apart.
     #[test]
     fn the_allowlist_matches_kalango_remotes_copy() {
-        let Some(root) = std::env::var_os("KALANGO_REMOTE_REPO").map(std::path::PathBuf::from) else { return };
+        let Some(root) = crate::trusted::variable("KALANGO_REMOTE_REPO").map(std::path::PathBuf::from) else { return };
         let dir = if root.join("kalangoos").is_dir() { root.join("kalangoos/app/src/ssh") } else { root };
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tools");
         for (theirs, ours) in [("allowlist.rs", "suporte_remoto_allowlist.rs"), ("allowlist-cases.json", "allowlist-cases.json")] {
@@ -728,8 +725,8 @@ mod tests {
             assert!(from_override(&f, me).is_err(), "{mode:o}");
         }
         // a system place is judged with its folder too: a root file in a folder anyone can write is not trusted
-        assert!(parent_is_root_only(Path::new("/usr/bin/true")));
-        assert!(!parent_is_root_only(&f));
+        assert!(from_override(Path::new("/usr/bin/true"), 0).is_ok());
+        assert!(pick(std::slice::from_ref(&f)).is_err());
     }
 
     #[test]

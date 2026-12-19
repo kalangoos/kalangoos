@@ -864,6 +864,7 @@ mod tests {
         // loader checks pass for both and the one thing left that can refuse the permission is the dumpable check
         // (from the process's own variables, not /proc/self/environ: another test makes this process non-dumpable for a moment,
         // and then that file cannot be read)
+        #[allow(clippy::disallowed_methods)]
         let mut env: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
         env.push("LD_LIBRARY_PATH=/usr/lib/kalango/remote".into());
         let libs = vec!["/usr/lib/".to_string()];

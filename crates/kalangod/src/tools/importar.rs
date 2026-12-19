@@ -50,7 +50,7 @@ const BROWSERS: &[(&str, &str, &str)] = &[
 ];
 
 fn test_root() -> Option<PathBuf> {
-    std::env::var_os("KALANGOD_IMPORTAR_RAIZ").map(PathBuf::from).filter(|p| p.is_dir())
+    crate::trusted::variable("KALANGOD_IMPORTAR_RAIZ").map(PathBuf::from).filter(|p| p.is_dir())
 }
 
 /// A partition of another system: ext4/btrfs/xfs (Linux) or NTFS (Windows), not this system's own.

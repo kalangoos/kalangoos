@@ -15,7 +15,6 @@ use super::{n_, obj, s, tr, trf, Ctx, Out, Tool};
 use crate::peer::Peer;
 use crate::policy::{Effect, Level};
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 pub fn tools() -> Vec<Tool> {
     use Effect::*;
@@ -74,19 +73,8 @@ fn criar_schema() -> Value {
 
 // ------------------------------------------------------------------ o serviço
 
-fn program(peer: &Peer) -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("KALANGO_FLUXOSD").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(p);
-    }
-    let fixed = [PathBuf::from("/usr/lib/kalango/kalango-fluxosd"), peer.passwd_home.join(".local/bin/kalango-fluxosd")];
-    if let Some(p) = fixed.into_iter().find(|p| p.is_file()) {
-        return Some(p);
-    }
-    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("kalango-fluxosd")).find(|p| p.is_file()))
-}
-
 fn socket(peer: &Peer) -> String {
-    std::env::var("KALANGO_FLUXOS_SOCKET").unwrap_or_else(|_| format!("/run/user/{}/kalango/fluxos.sock", peer.uid))
+    crate::trusted::text("KALANGO_FLUXOS_SOCKET").unwrap_or_else(|| format!("/run/user/{}/kalango/fluxos.sock", peer.uid))
 }
 
 /// Whether the process on the other end of the connected socket runs as `uid` (SO_PEERCRED).
@@ -201,7 +189,7 @@ fn service(peer: &Peer, method: &str, params: &Value) -> Result<Value, String> {
     if nix::unistd::geteuid().is_root() && peer.uid != 0 {
         return call_socket(&socket(peer), Some(peer.uid), method, params);
     }
-    let exe = program(peer).ok_or_else(|| tr("the agents platform (kalango-fluxos) is not installed").to_string())?;
+    let exe = super::plataforma::program(peer).ok_or_else(|| tr("the agents platform (kalango-fluxos) is not installed").to_string())?;
     let mut cmd = kalango_proc::command(exe);
     cmd.args(["chamar", method, &params.to_string(), "--socket", &socket(peer)]);
     // (not root here: a development session, where the service is this user's own: nothing to drop)
