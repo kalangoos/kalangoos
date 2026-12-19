@@ -6496,5 +6496,8 @@
  "the package lists took too long to arrive: the ones that were here stay": "as listas de pacotes demoraram demais para chegar: ficam as que já estavam aqui",
  "the search for updates gave way to a change that was waiting: try again in a moment": "a busca de atualizações deu a vez a uma mudança que esperava: tente de novo daqui a pouco",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "saiu do sistema algo que não tinha sido mostrado a você: {packages}. Permita para pôr tudo de volta como estava",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "a volta ao ponto {id} parou no meio, porque o serviço do sistema terminou: parte do /etc e dos pacotes pode ter mudado"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "a volta ao ponto {id} parou no meio, porque o serviço do sistema terminou: parte do /etc e dos pacotes pode ter mudado",
+ "it takes files of these installed packages, which may disappear: {list}": "pega arquivos destes pacotes instalados, que podem sumir: {list}",
+ "these stay as they are now, because no repository has the earlier version any more: {list}": "estes ficam como estão agora, porque nenhum repositório tem mais a versão anterior: {list}",
+ "only the files of /etc go back, and no package, because apt refuses: {error}": "só os arquivos do /etc voltam, e nenhum pacote, porque o apt recusa: {error}"
 }

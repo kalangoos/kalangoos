@@ -912,7 +912,9 @@ fn points_restore(c: &Ctx, a: &Value) -> Result<Out, String> {
     }
     let v = store.restore(id, c.apt.ok_or_else(crate::apt::changed_since)?, &json!({"uid": c.peer.uid, "pid": c.peer.pid, "quem": format!("{} ({})", c.rule.name, c.peer.exe)}))?;
     let before = v["ponto_anterior"].as_str().unwrap_or("").to_string();
-    Ok(Out { value: v, summary: trf("went back to point {id} (the previous state is in point {previous})", &[("id", id.to_string()), ("previous", before.clone())]),
+    let back = trf("went back to point {id} (the previous state is in point {previous})", &[("id", id.to_string()), ("previous", before.clone())]);
+    let summary = v["nao_volta"].as_str().map_or(back.clone(), |t| format!("{back}; {t}"));
+    Ok(Out { value: v, summary,
         inverse: Some(json!({"ferramenta": "pontos.restaurar", "argumentos": {"id": before}})) })
 }
 

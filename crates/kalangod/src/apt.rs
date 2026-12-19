@@ -8,7 +8,7 @@
 //! asks apt again right before and refuses anything else.
 
 use kalango_i18n::{tr, trf};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use crate::deb822::{paragraphs, Paragraph};
 use std::collections::{BTreeMap, BTreeSet};
@@ -168,6 +168,8 @@ pub struct Step {
     /// installed packages that a new one says it takes the place of: dpkg makes one disappear, without apt saying it, when
     /// all of its files are the new one's
     replaced: Vec<String>,
+    /// installed packages it was found to take files of, by looking in the package (the repository did not say so)
+    takes: Vec<String>,
     /// why apt, or kalangod, will not do it
     error: Option<String>,
 }
@@ -186,12 +188,23 @@ impl Files {
     }
 }
 
+/// What going back to a restore point leaves as it is now, and why.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum NotBack {
+    /// these packages (`name:arch=version`): no repository has the earlier version any more
+    Versions(Vec<String>),
+    /// every package: what apt said
+    Packages(String),
+}
+
 /// What a call does to the machine's packages, whole: the commands in the order they run, each simulated on what the ones
 /// before it leave; and, for a restore point, what it does to /etc.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct AptPlan {
     steps: Vec<Step>,
     files: Option<Files>,
+    /// what of a restore point cannot come back
+    not_back: Option<NotBack>,
     /// an "always" given before answers for the person, who sees nothing this time
     #[serde(skip)]
     unseen: bool,
@@ -230,6 +243,27 @@ impl AptPlan {
         AptPlan { files: Some(files), ..self }
     }
 
+    pub fn without(self, not_back: NotBack) -> AptPlan {
+        AptPlan { not_back: Some(not_back), ..self }
+    }
+
+    pub fn files(&self) -> Option<&Files> {
+        self.files.as_ref()
+    }
+
+    /// What does not come back, for a person to read.
+    pub fn told_not_back(&self) -> Option<String> {
+        self.not_back.as_ref().map(|n| match n {
+            NotBack::Versions(v) => trf("these stay as they are now, because no repository has the earlier version any more: {list}", &[("list", v.join(", "))]),
+            NotBack::Packages(e) => trf("only the files of /etc go back, and no package, because apt refuses: {error}", &[("error", e.clone())]),
+        })
+    }
+
+    /// Whether it takes one of these packages away.
+    pub fn removes(&self, packages: &BTreeSet<String>) -> bool {
+        self.steps.iter().flat_map(|s| &s.changes).any(|c| c.new.is_none() && packages.contains(&plain(&c.name)))
+    }
+
     pub fn unseen(self) -> AptPlan {
         AptPlan { unseen: true, ..self }
     }
@@ -253,7 +287,7 @@ impl AptPlan {
     /// Whether a standing "always" does not cover it: it takes packages away (what goes with them changes), touches others
     /// besides the ones named in the request, changes files of /etc, or part of it cannot be told now.
     pub fn always_asks(&self) -> bool {
-        self.files.is_some() || self.steps.iter().any(|s| s.error.is_some() || s.others || !s.replaced.is_empty() || s.changes.iter().any(|c| c.new.is_none()))
+        self.files.is_some() || self.steps.iter().any(|s| s.error.is_some() || s.others || !s.replaced.is_empty() || !s.takes.is_empty() || s.changes.iter().any(|c| c.new.is_none()))
     }
 
     /// Names this plan and no other (arguments, packages, versions, where they come from, files, errors).
@@ -271,6 +305,9 @@ impl AptPlan {
             "plano": self.hash(),
             "remove": list(&|c| c.new.is_none().then(|| format!("{} {}", c.name, c.old.as_deref().unwrap_or("")).trim().to_string())),
             "substitui": self.steps.iter().flat_map(|s| s.replaced.clone()).collect::<Vec<_>>(),
+            "toma": self.steps.iter().flat_map(|s| s.takes.clone()).collect::<Vec<_>>(),
+            "ficam": match &self.not_back { Some(NotBack::Versions(v)) => json!(v), _ => json!([]) },
+            "so_etc": match &self.not_back { Some(NotBack::Packages(e)) => json!([e]), _ => json!([]) },
             "instala": list(&|c| match (&c.old, &c.new) { (None, Some(new)) => Some(format!("{} {new}", c.name)), _ => None }),
             "muda": list(&|c| match (&c.old, &c.new) { (Some(old), Some(new)) if old != new => Some(format!("{} {old} → {new}", c.name)), _ => None }),
             "termina": list(&|c| (c.new.is_some() && c.new == c.old).then(|| format!("{} {}", c.name, c.new.as_deref().unwrap_or("")))),
@@ -306,6 +343,7 @@ pub fn changed_since() -> String {
 /// What apt answers questions about: this machine, or as it will be (`etc`, the packages of `set_status`), in a folder of
 /// its own that only root enters and that goes away with it.
 struct Machine {
+    scratch: PathBuf,
     dir: PathBuf,
     other_etc: bool,
     other_status: bool,
@@ -317,7 +355,7 @@ impl Machine {
         let dir = scratch.join(format!("apt-{}", crate::person_fs::random_name()?));
         let io = |e: std::io::Error| format!("{}: {e}", dir.display());
         std::fs::DirBuilder::new().mode(0o700).recursive(true).create(dir.join("archives/partial")).map_err(io)?;
-        let m = Machine { dir: dir.clone(), other_etc: etc.is_some(), other_status: false };
+        let m = Machine { scratch: scratch.to_path_buf(), dir: dir.clone(), other_etc: etc.is_some(), other_status: false };
         if let Some(etc) = etc {
             // (read before the settings, which then come from that /etc and not from today's)
             std::fs::write(dir.join("apt.conf"), format!("Dir::Etc \"{}\";\n", etc.join("apt").display())).map_err(io)?;
@@ -384,10 +422,12 @@ impl Machine {
             if exact != args && self.changes(&exact)? != changes {
                 return Err(tr("apt cannot do exactly what it says it would: ask for fewer packages at a time").into());
             }
-            Ok((self.replaced(&changes)?, changes))
+            let status = paragraphs(&self.status()?);
+            let is_there = |n: &str| status.iter().any(|p| p.get("Package") == n && on_the_machine(p));
+            Ok((self.replaced(&changes)?, known_to_take(&found_out(&self.scratch), &changes, &is_there), changes))
         });
         match told {
-            Ok((replaced, changes)) => Step { others: others(&args, &changes, &native()), args, changes, replaced, error: None },
+            Ok((replaced, takes, changes)) => Step { others: others(&args, &changes, &native()), args, changes, replaced, takes, error: None },
             Err(e) => Step { args, error: Some(e), ..Step::default() },
         }
     }
@@ -427,19 +467,21 @@ impl Machine {
         let all: Vec<PathBuf> = came.filter(|p| p.extension().is_some_and(|x| x == "deb")).chain(local).collect();
         let mut new = Vec::new();
         for deb in &all {
-            let p = deb.display().to_string();
-            let name = run_program("dpkg-deb", &["-f".into(), p.clone(), "Package".into()], &[])?.trim().to_string();
-            new.push((name, files_in(&run_program("dpkg-deb", &["-c".into(), p], &[])?)));
+            let name = run_program("dpkg-deb", &["-f".into(), deb.display().to_string(), "Package".into()], &[])?.trim().to_string();
+            // (a package whose files cannot all be told is one whose files may be anybody's)
+            new.push((name, files_of(deb).map_err(|e| format!("{} ({e})", always_not_enough(&BTreeSet::new())))?));
         }
-        let taken = taken(&new, Path::new(DPKG_INFO), changes);
+        let change_too = changes.iter().map(|c| plain(&c.name)).collect();
+        let taken = crate::deb_files::taken(&new, Path::new(DPKG), &change_too).map_err(|e| format!("{} ({e})", always_not_enough(&BTreeSet::new())))?;
         if all.len() < wanted || !taken.is_empty() {
-            return Err(always_not_enough(&taken));
+            find_out(&self.scratch, &taken, changes)?;
+            return Err(always_not_enough(&taken.into_values().flatten().collect()));
         }
         Ok(())
     }
 }
 
-const DPKG_INFO: &str = "/var/lib/dpkg/info";
+const DPKG: &str = "/var/lib/dpkg";
 
 /// Why an "always" does not cover what it was given for.
 fn always_not_enough(taken: &BTreeSet<String>) -> String {
@@ -455,35 +497,80 @@ pub fn needs_the_person(error: &str) -> bool {
     error.starts_with(&always_not_enough(&BTreeSet::new()))
 }
 
-/// The files (not the folders) of what `dpkg-deb -c` lists: mode owner size date time ./path, and where a link leads.
-fn files_in(list: &str) -> Vec<String> {
-    list.lines().filter(|l| !l.starts_with('d')).filter_map(|l| {
-        let mut rest = l;
-        for _ in 0..5 {
-            rest = rest.trim_start().split_once(char::is_whitespace)?.1;
-        }
-        let path = rest.trim_start();
-        let path = path.split_once(" -> ").or_else(|| path.split_once(" link to ")).map_or(path, |(p, _)| p);
-        Some(one_place(path.trim_start_matches('.')))
-    }).collect()
+/// What [`Machine::takes_nothing`] found out about a package's file (by its checksum), so that the next approval says it: the
+/// repository did not. Kept in the state folder, the last ones.
+#[derive(Serialize, Deserialize)]
+struct Takes {
+    package: String,
+    sum: String,
+    from: BTreeSet<String>,
 }
 
-/// The same file under one name: /bin, /sbin and /lib are in /usr.
-fn one_place(path: &str) -> String {
-    let moved = ["/bin/", "/sbin/", "/lib/", "/lib64/", "/lib32/"].iter().any(|p| path.starts_with(p));
-    if moved { format!("/usr{path}") } else { path.to_string() }
+const FOUND_OUT: &str = "apt-arquivos-tomados.json";
+
+fn found_out(state_dir: &Path) -> Vec<Takes> {
+    std::fs::read(state_dir.join(FOUND_OUT)).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()
 }
 
-/// The installed packages, outside `changes`, that have a file of `new` (name, files), by dpkg's own lists in `info`.
-fn taken(new: &[(String, Vec<String>)], info: &Path, changes: &[Change]) -> BTreeSet<String> {
-    let plain = |n: &str| n.split(':').next().unwrap_or(n).to_string();
-    let touched: BTreeSet<String> = changes.iter().map(|c| plain(&c.name)).chain(new.iter().map(|(n, _)| n.clone())).collect();
-    let files: BTreeSet<&str> = new.iter().flat_map(|(_, f)| f).map(String::as_str).collect();
-    std::fs::read_dir(info).into_iter().flatten().flatten().filter_map(|e| {
-        let name = e.file_name().to_str()?.strip_suffix(".list").map(plain).filter(|n| !touched.contains(n))?;
-        let list = std::fs::read(e.path()).ok()?;
-        String::from_utf8_lossy(&list).lines().any(|l| files.contains(one_place(l).as_str())).then_some(name)
-    }).collect()
+fn find_out(state_dir: &Path, taken: &BTreeMap<String, BTreeSet<String>>, changes: &[Change]) -> Result<(), String> {
+    const KEPT: usize = 200;
+    let mut all = found_out(state_dir);
+    for (package, from) in taken {
+        let Some(sum) = changes.iter().find(|c| c.installs() && plain(&c.name) == *package).and_then(|c| c.sum.clone()) else { continue };
+        all.retain(|t| t.package != *package || t.sum != sum);
+        all.push(Takes { package: package.clone(), sum, from: from.clone() });
+    }
+    let start = all.len().saturating_sub(KEPT);
+    let (f, new) = (state_dir.join(FOUND_OUT), state_dir.join(format!("{FOUND_OUT}.novo")));
+    std::fs::write(&new, serde_json::to_vec(&all[start..]).map_err(|e| e.to_string())?).and_then(|()| std::fs::rename(&new, &f)).map_err(|e| format!("{}: {e}", f.display()))
+}
+
+/// The installed packages that these changes are known to take files of (and that do not change themselves).
+fn known_to_take(known: &[Takes], changes: &[Change], installed: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let of = |c: &Change| known.iter().filter(|t| t.package == plain(&c.name) && Some(&t.sum) == c.sum.as_ref()).flat_map(|t| t.from.iter().cloned()).collect::<Vec<_>>();
+    let all: BTreeSet<String> = changes.iter().filter(|c| c.installs()).flat_map(of).collect();
+    all.into_iter().filter(|n| !changes.iter().any(|c| plain(&c.name) == *n) && installed(n)).collect()
+}
+
+/// The name without the architecture.
+fn plain(name: &str) -> String {
+    name.split(':').next().unwrap_or(name).to_string()
+}
+
+/// The files of a package, as it has them.
+fn files_of(deb: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let mut child = kalango_proc::command("dpkg-deb").arg("--fsys-tarfile").arg(deb).stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| format!("dpkg-deb: {e}"))?;
+    let mut out = std::io::BufReader::with_capacity(1 << 16, child.stdout.take().ok_or("stdout")?);
+    let files = crate::deb_files::in_tar(&mut out);
+    // (to the end, or dpkg-deb would be cut short and say it failed)
+    let rest = std::io::copy(&mut out, &mut std::io::sink());
+    drop(out);
+    let status = child.wait().map_err(|e| format!("dpkg-deb: {e}"))?;
+    match (files, rest) {
+        (Ok(f), Ok(_)) if status.success() => Ok(f),
+        (Err(e), _) => Err(format!("{}: {e}", deb.display())),
+        _ => Err(format!("dpkg-deb: {}", deb.display())),
+    }
+}
+
+/// Of these (`name:arch=version`), the ones whose version apt no longer has anywhere, with the repositories of `etc`.
+pub fn no_longer_there(wanted: &[String], etc: &Path, scratch: &Path) -> Result<Vec<String>, String> {
+    let (machine, native) = (Machine::new(scratch, Some(etc))?, native());
+    let mut gone = Vec::new();
+    for some in wanted.chunks(300) {
+        let names = some.iter().map(|w| w.split('=').next().unwrap_or(w).to_string());
+        let out = machine.ask("apt-cache", &["policy".to_string(), "--".to_string()].into_iter().chain(names).collect::<Vec<_>>())?;
+        gone.extend(some.iter().filter(|w| w.split_once('=').is_some_and(|(n, v)| !policy_versions(&out, n, &native).iter().any(|k| k == v))).cloned());
+    }
+    Ok(gone)
+}
+
+/// The files of /etc (names under it) that dpkg says are of these packages.
+pub fn etc_files_of(packages: &BTreeSet<String>) -> BTreeSet<String> {
+    let lists = std::fs::read_dir(Path::new(DPKG).join("info")).into_iter().flatten().flatten().map(|e| e.path());
+    let theirs = lists.filter(|p| p.extension().is_some_and(|x| x == "list") && p.file_stem().and_then(|n| n.to_str()).is_some_and(|n| packages.contains(&plain(n))));
+    theirs.filter_map(|p| std::fs::read(p).ok()).flat_map(|t| String::from_utf8_lossy(&t).lines().filter_map(|l| l.strip_prefix("/etc/").map(str::to_string)).collect::<Vec<_>>()).collect()
 }
 
 impl Drop for Machine {
@@ -499,9 +586,13 @@ fn describes(package: &Paragraph, name: &str, native: &str) -> bool {
     package.get("Package") == name && arch.map_or(of == native || of == "all", |a| of == a)
 }
 
+fn on_the_machine(p: &Paragraph) -> bool {
+    !matches!(p.get("Status").rsplit(' ').next(), None | Some("" | "not-installed" | "config-files"))
+}
+
 fn replaced_by(about: &str, status: &str, changes: &[Change], native: &str, satisfied: &dyn Fn(&str, &str, &str) -> bool) -> Vec<String> {
     let mut installed = paragraphs(status);
-    installed.retain(|p| !matches!(p.get("Status").rsplit(' ').next(), None | Some("" | "not-installed" | "config-files")));
+    installed.retain(on_the_machine);
     let mut found = Vec::new();
     for new in paragraphs(about) {
         let by = new.get("Package");
@@ -777,7 +868,7 @@ pub fn run(_turn: &Turn, approved: &AptPlan, args: &[String], scratch: &Path) ->
         let after = installed();
         let planned = |name: &str| step.changes.iter().any(|c| c.new.is_none() && (c.name == name || name.split(':').next() == Some(&c.name)));
         let vanished: Vec<String> = before.iter().filter(|(k, _)| !after.contains_key(*k) && !planned(k)).map(|(k, v)| format!("{k} {v}")).collect();
-        let shown = |gone: &str| step.replaced.iter().any(|r| r.split(' ').next() == gone.split(':').next());
+        let shown = |gone: &str| step.takes.iter().any(|t| *t == plain(gone)) || step.replaced.iter().any(|r| r.split(' ').next() == gone.split(':').next());
         let unlisted = vanished.iter().filter(|v| !shown(v)).cloned().collect();
         let (output, error) = r.map_or_else(|e| (String::new(), Some(e)), |o| (o, None));
         Ok(Ran { output, error, vanished, unlisted, simulated: false, before, after })
@@ -1124,20 +1215,28 @@ mail-transport-agent:
     }
 
     #[test]
-    fn the_files_say_what_a_package_takes_whatever_is_said_of_it() {
-        let list = "drwxr-xr-x root/root         0 2026-01-01 10:00 ./usr/bin/\n-rwxr-xr-x root/root  12345 2026-01-01 10:00 ./usr/bin/a tool\n\
-            lrwxrwxrwx root/root         0 2026-01-01 10:00 ./lib/x.so -> y.so\nhrwxr-xr-x root/root         0 2026-01-01 10:00 ./usr/b link to ./usr/bin/a tool\n";
-        assert_eq!(files_in(list), ["/usr/bin/a tool", "/usr/lib/x.so", "/usr/b"]);
+    fn what_was_found_in_a_package_is_on_the_next_approval_with_no_always() {
         let d = tempfile::tempdir().unwrap();
-        for (name, files) in [("old", "/.\n/usr\n/usr/bin\n/usr/bin/a tool\n"), ("libx:amd64", "/lib/x.so\n"), ("other", "/usr\n/usr/bin\n/usr/bin/c\n"), ("new", "/usr/b\n")] {
-            std::fs::write(d.path().join(format!("{name}.list")), files).unwrap();
-        }
-        let new = [("new".to_string(), files_in(list))];
-        let of = |changes: &[Change]| taken(&new, d.path(), changes).into_iter().collect::<Vec<_>>();
-        assert_eq!(of(&[]), ["libx", "old"]);
-        assert_eq!(of(&[change("libx", Some("1"), Some("2"))]), ["old"], "both change: the file may go from one to the other");
+        let new = |sum: &str| Change { sum: Some(sum.into()), source: Some("ubuntu.com/x".into()), ..change("new", None, Some("1")) };
+        let taken: BTreeMap<String, BTreeSet<String>> = [("new".to_string(), ["old".to_string(), "gone".to_string()].into())].into();
+        find_out(d.path(), &taken, &[new("SHA256:a")]).unwrap();
+        let known = found_out(d.path());
+        let there = |n: &str| n != "gone";
+        assert_eq!(known_to_take(&known, &[new("SHA256:a")], &there), ["old"]);
+        assert!(known_to_take(&known, &[new("SHA256:b")], &there).is_empty(), "another file");
+        assert!(known_to_take(&known, &[new("SHA256:a"), change("old", Some("1"), Some("2"))], &there).is_empty());
+        let p = plan(vec![Step { takes: vec!["old".into()], ..step(&["install", "--", "new"], vec![new("SHA256:a")], None) }]);
+        assert!(p.always_asks() && p.card()["toma"] == json!(["old"]));
         let e = always_not_enough(&["old".to_string()].into());
         assert!(needs_the_person(&e) && e.contains("old") && needs_the_person(&always_not_enough(&BTreeSet::new())) && !needs_the_person("apt-get: no"));
+    }
+
+    #[test]
+    fn what_does_not_come_back_is_part_of_what_is_approved() {
+        let whole = plan(vec![]).with_files(Files::default());
+        let part = whole.clone().without(NotBack::Versions(vec!["x:amd64=1".into()]));
+        assert!(whole.hash() != part.hash() && part.always_asks() && part.card()["ficam"] == json!(["x:amd64=1"]) && part.told_not_back().unwrap().contains("x:amd64=1"));
+        assert_eq!(whole.without(NotBack::Packages("no".into())).card()["so_etc"], json!(["no"]));
     }
 
     #[test]

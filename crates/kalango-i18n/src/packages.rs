@@ -14,6 +14,8 @@ pub fn package_changes(card: &Value) -> Option<String> {
     for (k, text) in [
         ("/remove", n_("packages that will be removed: {list}")),
         ("/substitui", n_("installed packages that may disappear, because a new one takes their place: {list}")),
+        ("/toma", n_("it takes files of these installed packages, which may disappear: {list}")),
+        ("/ficam", n_("these stay as they are now, because no repository has the earlier version any more: {list}")),
         ("/de_fora", n_("from a repository that is not Ubuntu's: {list}")),
         ("/instala", n_("packages that will be installed: {list}")),
         ("/muda", n_("packages that change version: {list}")),
@@ -27,6 +29,7 @@ pub fn package_changes(card: &Value) -> Option<String> {
             lines.push(trf(text, &[("list", l.join(", "))]));
         }
     }
+    lines.extend(list("/so_etc").into_iter().map(|e| trf("only the files of /etc go back, and no package, because apt refuses: {error}", &[("error", e)])));
     lines.extend(list("/erros").into_iter().map(|e| trf("apt refuses: {error}", &[("error", e)])));
     if lines.is_empty() {
         lines.push(tr("no package changes").to_string());

@@ -1,5 +1,5 @@
 """Testes do kalangod como root dentro da VM (eBPF LSM ligado, cgroups, usuários, firewall, pontos, btrfs)."""
-import json, os, socket, subprocess, sys, threading, time
+import json, os, socket, subprocess, sys, threading, time, hashlib
 
 K = os.environ["KALANGOD"]
 SOCK = "/run/kalango/mcp.sock"
@@ -288,10 +288,22 @@ def prepara_pacotes():
     faz("vm-conf", "1.0", arquivos={"/etc/vm-conf.conf": "um\n"}); faz("vm-conf", "2.0", arquivos={"/etc/vm-conf.conf": "dois\n"})
     faz("vm-lento", "1.0", depois="sleep 4; date +%s%N > /run/vm-lento"); faz("vm-meio", "1.0", depois="test ! -e /run/vm-falha")
     faz("vm-fora", "1.0", r=r2)
+    # dois com o mesmo arquivo, de nome com acento, e um que um desvio do dpkg leva para cima do arquivo de outro
+    faz("vm-cafe", "1.0", arquivos={"/usr/share/vm-café/á": "a"}); faz("vm-mente-cafe", "1.0", "Replaces: vm-cafe\n", {"/usr/share/vm-café/á": "b"})
+    faz("vm-dono", "1.0", arquivos={"/usr/share/vm-d/b": "b"}); faz("vm-desviado", "1.0", arquivos={"/usr/share/vm-d/a": "a"})
+    faz("vm-mente-logo", "1.0", "Replaces: vm-velho\n", {"/usr/share/vm-velho/a": "e"})
+    # um repositório assinado
+    r3 = "/srv/vm-repo3"; os.makedirs(r3); faz("vm-assinado", "1.0", r=r3); faz("vm-assinado", "2.0", r=r3)
+    indice = subprocess.run(["dpkg-scanpackages", "-m", "."], cwd=r3, capture_output=True, check=True).stdout; open(f"{r3}/Packages", "wb").write(indice)
+    open(f"{r3}/Release", "w").write(f"Origin: vm\nDate: {time.strftime('%a, %d %b %Y %H:%M:%S UTC', time.gmtime())}\nSHA256:\n {hashlib.sha256(indice).hexdigest()} {len(indice)} Packages\n")
+    g = ["gpg", "--homedir", "/srv/vm-gpg", "--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase", ""]; os.makedirs("/srv/vm-gpg", mode=0o700)
+    subprocess.run(g + ["--quick-generate-key", "vm <vm@example.invalid>", "ed25519", "sign", "never"], capture_output=True, check=True)
+    subprocess.run(g + ["--output", f"{r3}/InRelease", "--clearsign", f"{r3}/Release"], capture_output=True, check=True)
+    open("/srv/vm-chave.gpg", "wb").write(subprocess.run(g + ["--export"], capture_output=True, check=True).stdout)
     for x in (r, r2):
         open(f"{x}/Packages", "w").write(subprocess.run(["dpkg-scanpackages", "-m", "."], cwd=x, capture_output=True, text=True, check=True).stdout)
     blocos = open(f"{r}/Packages").read().split("\n\n")
-    open(f"{r}/Packages", "w").write("\n\n".join("\n".join(l for l in b.split("\n") if not l.startswith("Replaces:")) if b.strip().startswith("Package: vm-mente\n") else b for b in blocos))
+    open(f"{r}/Packages", "w").write("\n\n".join("\n".join(l for l in b.split("\n") if not l.startswith("Replaces:")) if b.strip().startswith("Package: vm-mente") else b for b in blocos))
     # (uma versão que o repositório passa a ter durante um teste, escrita por quem testa)
     os.makedirs("/srv/vm-depois"); faz("vm-um", "3.0", r="/srv/vm-depois")
     open("/srv/vm-depois/Packages", "w").write(subprocess.run(["dpkg-scanpackages", "-m", "vm-depois"], cwd="/srv", capture_output=True, text=True, check=True).stdout.replace("vm-depois/", "../vm-depois/"))
@@ -319,6 +331,10 @@ def parte_pacotes():
         visto = {}
         threading.Thread(target=olha_e_aprova, args=(nome, enquanto, sempre, visto), daemon=True).start()
         return Cliente().call(nome, args), visto
+    def espera(pronto):
+        for _ in range(600):
+            if pronto(): return
+            time.sleep(0.05)
     def cartao(visto, o): return sorted((visto.get("cartao") or {}).get(o, []))
     def recusa(nome, args): # (antes de perguntar: ninguém aprova aqui)
         t0 = time.time(); r = c.call(nome, args); return r["isError"] and time.time() - t0 < 30, r
@@ -381,10 +397,31 @@ def parte_pacotes():
     pede("pacotes.remover", {"nomes": ["vm-mente"]}); pede("pacotes.instalar", {"nomes": ["vm-velho"]})
     ok, r = recusa("pacotes.instalar", {"nomes": ["vm-mente"]})
     check("o Sempre não deixa pegar os arquivos de outro pacote, mesmo que o repositório não diga", ok and "vm-velho" in str(r) and versao("vm-velho") == "1.0" and versao("vm-mente") is None, r)
-    aviso = {}; th = threading.Thread(target=lambda: aviso.update(olha_e_aprova("linha_do_tempo.desfazer"))); th.start()
-    r, card = pede("pacotes.instalar", {"nomes": ["vm-mente"]}); th.join()
-    check("depois disso a pessoa é perguntada de novo", bool(card) and v(r).get("fora_do_cartao") == ["vm-velho:all 1.0"], (r, card))
-    check("e o que saiu sem estar no cartão é dito na hora, e volta", "vm-velho" in aviso.get("reason", "") and aviso.get("no_always") is True and v(r).get("posto_de_volta") is True and versao("vm-velho") == "1.0" and versao("vm-mente") is None, (r, aviso))
+    aviso, demora = {}, {}
+    def le_com_calma(): time.sleep(6); demora["ate"] = time.time()
+    th = threading.Thread(target=lambda: aviso.update(olha_e_aprova("linha_do_tempo.desfazer", le_com_calma))); th.start()
+    antes = time.time(); r, card = pede("pacotes.instalar", {"nomes": ["vm-mente-logo"]}); voltou = time.time(); th.join()
+    check("o que sai sem estar no cartão é dito à pessoa na hora, com a volta, e o agente não espera a resposta dela", "vm-velho" in aviso.get("reason", "") and aviso.get("no_always") is True and not r["isError"]
+          and v(r).get("fora_do_cartao") == ["vm-velho:all 1.0"] and v(r).get("desfazer_perguntado") is True and voltou < demora["ate"], (r, aviso, antes, voltou, demora))
+    espera(lambda: versao("vm-velho") == "1.0" and versao("vm-mente-logo") is None)
+    check("e, com a resposta dela, volta", versao("vm-velho") == "1.0" and versao("vm-mente-logo") is None, r)
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-mente"]})
+    check("depois de uma recusa, o cartão diz de quem são os arquivos, sem Sempre", cartao(card, "toma") == ["vm-velho"] and card.get("no_always") is True and v(r).get("sumiram") == ["vm-velho:all 1.0"] and not v(r).get("fora_do_cartao"), (r, card))
+    # nomes com acento, e um desvio do dpkg: o Sempre também não deixa
+    for novo, dono, antes_de_pedir in (("vm-mente-cafe", "vm-cafe", "true"), ("vm-desviado", "vm-dono", "dpkg-divert --local --no-rename --divert /usr/share/vm-d/b --add /usr/share/vm-d/a")):
+        _, card = pede("pacotes.instalar", {"nomes": [novo]}, sempre=True); check(f"({novo}: o Sempre foi oferecido)", card.get("no_always") is False and versao(novo) == "1.0", card)
+        pede("pacotes.remover", {"nomes": [novo]}); pede("pacotes.instalar", {"nomes": [dono]}); raiz(antes_de_pedir)
+        ok, r = recusa("pacotes.instalar", {"nomes": [novo]})
+        check(f"o Sempre não deixa {novo} pegar o arquivo de {dono}", ok and dono in str(r) and versao(dono) == "1.0" and versao(novo) is None, r)
+    raiz("dpkg-divert --local --no-rename --remove /usr/share/vm-d/a")
+    # um repositório assinado: instala, e um arquivo trocado depois da assinatura não entra
+    raiz(f"echo 'deb [signed-by=/srv/vm-chave.gpg] file:/srv/vm-repo3 ./' > /etc/apt/sources.list.d/vm3.list; {atualiza('vm3.list')}")
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-assinado"]}, sempre=True)
+    check("de um repositório assinado, instala o que o cartão diz", not r["isError"] and versao("vm-assinado") == "2.0" and cartao(card, "de_fora") == ["vm-assinado (/srv/vm-repo3)"], (r, card))
+    pede("pacotes.remover", {"nomes": ["vm-assinado"]}); raiz("cp /srv/vm-repo3/vm-assinado_1.0.deb /srv/vm-repo3/vm-assinado_2.0.deb")
+    r = c.call("pacotes.instalar", {"nomes": ["vm-assinado"]})
+    check("um pacote trocado depois da assinatura não entra, nem com o Sempre", r["isError"] and versao("vm-assinado") is None, r)
+    raiz("rm /etc/apt/sources.list.d/vm3.list")
     raiz("touch /run/vm-falha"); r, card = pede("pacotes.instalar", {"nomes": ["vm-meio"]}); raiz("rm /run/vm-falha")
     check("uma instalação que para no meio é um erro, com o registro que volta atrás", r["isError"] and registro(r) > 0, r)
     r, card = pede("pacotes.instalar", {"nomes": ["vm-oferecea"]})
@@ -419,9 +456,15 @@ def parte_pacotes():
     ok, r = recusa("linha_do_tempo.desfazer_desde", {"desde": desde})
     check("um ponto junto com outras mudanças: recusa antes de perguntar, e nada muda", ok and "in parts" in str(r) and versao("vm-fora") == "1.0", r)
     pede("pacotes.remover", {"nomes": ["vm-fora"]}); raiz("rm /etc/apt/sources.list.d/vm2.list; rm -f /var/lib/apt/lists/*vm-repo2*; echo fica > /etc/vm-a-mais")
-    ok, r = recusa("pontos.restaurar", {"id": ponto2})
-    check("um ponto a que os pacotes não podem voltar: recusa antes de perguntar, e o /etc fica", ok and os.path.exists("/etc/vm-a-mais") and not os.path.exists("/etc/apt/sources.list.d/vm2.list"), r)
-    r = c.call("pontos.restaurar", {"id": ponto2, "so_plano": True}, aprovar=True); check("e o plano diz por quê", "vm-fora" in str(v(r).get("impossivel")), r)
+    r = c.call("pontos.restaurar", {"id": ponto2, "so_plano": True}, aprovar=True); check("uma versão que nenhum repositório tem mais: o plano diz qual", "vm-fora" in str(v(r).get("nao_volta")), r)
+    r, card = pede("pontos.restaurar", {"id": ponto2})
+    check("o cartão também, e o resto volta", not r["isError"] and cartao(card, "ficam") == ["vm-fora:all=1.0"] and card.get("no_always") is True and "vm-fora" in str(v(r).get("nao_volta"))
+          and versao("vm-fora") is None and not os.path.exists("/etc/vm-a-mais") and os.path.exists("/etc/apt/sources.list.d/vm2.list"), (r, card))
+    raiz("rm /etc/apt/sources.list.d/vm2.list; dpkg --purge vm-conf"); r = c.call("pontos.criar", {"descricao": "vm4"}, aprovar=True); ponto4 = (v(r).get("ponto") or {}).get("id", "")
+    pede("pacotes.instalar", {"nomes": ["vm-conf"]}); raiz("apt-mark hold vm-conf; echo sai > /etc/vm-a-mais")
+    r, card = pede("pontos.restaurar", {"id": ponto4})
+    check("quando o apt recusa os pacotes, volta só o /etc, e quem fica mantém os arquivos dele", not r["isError"] and bool(cartao(card, "so_etc")) and versao("vm-conf") == "2.0" and os.path.exists("/etc/vm-conf.conf") and not os.path.exists("/etc/vm-a-mais"), (r, card))
+    raiz("apt-mark unhold vm-conf; echo fica > /etc/vm-a-mais")
     # e um que falha no meio
     pede("pacotes.remover", {"nomes": ["vm-meio"]}); pede("pacotes.instalar", {"nomes": ["vm-ofereceb"]})
     pede("pacotes.instalar", {"nomes": ["vm-meio"]}); r = c.call("pontos.criar", {"descricao": "vm3"}, aprovar=True); ponto3 = (v(r).get("ponto") or {}).get("id", "")

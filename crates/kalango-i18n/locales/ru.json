@@ -6496,5 +6496,8 @@
  "the package lists took too long to arrive: the ones that were here stay": "списки пакетов загружались слишком долго: остаются прежние",
  "the search for updates gave way to a change that was waiting: try again in a moment": "поиск обновлений уступил место ожидавшему изменению: повторите попытку чуть позже",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "удалено то, что вам не показывали: {packages}. Разрешите, чтобы вернуть всё как было",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "возврат к точке {id} остановился на полпути, потому что системная служба завершилась: часть /etc и пакетов могла измениться"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "возврат к точке {id} остановился на полпути, потому что системная служба завершилась: часть /etc и пакетов могла измениться",
+ "it takes files of these installed packages, which may disappear: {list}": "забирает файлы этих установленных пакетов, они могут исчезнуть: {list}",
+ "these stay as they are now, because no repository has the earlier version any more: {list}": "эти остаются как есть, потому что прежней версии больше нет ни в одном репозитории: {list}",
+ "only the files of /etc go back, and no package, because apt refuses: {error}": "возвращаются только файлы /etc, ни одного пакета: apt отказывается: {error}"
 }

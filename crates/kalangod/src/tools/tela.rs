@@ -778,6 +778,7 @@ for line in sys.stdin:
             remote_control: crate::remote_control::RemoteControl::new(d.path().join("rc"), vec![]),
             screen: Default::default(),
             d1_marks: Default::default(),
+            later: Default::default(),
             cfg,
         };
         st.screen.insert(Session {

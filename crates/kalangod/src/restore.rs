@@ -7,7 +7,7 @@
 //! Restaurar um ponto devolve o /etc ao estado do ponto (inclusive apagando o que foi criado depois) e reinstala ou
 //! remove pacotes até a lista bater. Antes de restaurar, um novo ponto é criado: a restauração também se desfaz.
 
-use crate::apt::AptPlan;
+use crate::apt::{AptPlan, NotBack};
 use kalango_i18n::trf;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -200,11 +200,35 @@ impl Store<'_> {
     /// What going back to `id` does, whole, for the approval: the files of /etc, and the packages as apt answers with the
     /// /etc of the point (its repositories, not today's).
     pub fn approval_plan(&self, id: &str) -> Result<AptPlan, String> {
-        Ok(self.plan_of(&self.prepare(id)?))
+        Ok(self.plan_of(&self.prepare(id)?).plan)
     }
 
-    fn plan_of(&self, p: &Prepared) -> AptPlan {
-        AptPlan::new(crate::apt::restore_commands(&p.install, &p.remove), Some(&p.src), self.state_dir).with_files(p.files.clone())
+    /// The whole point when that can be; else what can, with the rest said: without the packages whose earlier version no
+    /// repository has any more, or with the files of /etc alone. A package that stays keeps its own files in /etc.
+    fn plan_of(&self, p: &Prepared) -> Planned {
+        let ask = |install: &[String], remove: &[String]| AptPlan::new(crate::apt::restore_commands(install, remove), Some(&p.src), self.state_dir);
+        let whole = ask(&p.install, &p.remove);
+        let Some(error) = whole.error().map(str::to_string) else {
+            return Planned { plan: whole.with_files(p.files.clone()), install: p.install.clone(), remove: p.remove.clone() };
+        };
+        let name = |w: &String| w.split([':', '=']).next().unwrap_or(w).to_string();
+        let files = |stay: &BTreeSet<String>| {
+            let theirs = crate::apt::etc_files_of(stay);
+            crate::apt::Files { erase: p.files.erase.iter().filter(|f| !theirs.contains(*f)).cloned().collect(), ..p.files.clone() }
+        };
+        let gone = crate::apt::no_longer_there(&p.install, &p.src, self.state_dir).unwrap_or_default();
+        if !gone.is_empty() {
+            let install: Vec<String> = p.install.iter().filter(|w| !gone.contains(w)).cloned().collect();
+            let (part, stay) = (ask(&install, &p.remove), gone.iter().map(name).collect());
+            if part.error().is_none() && !part.removes(&stay) {
+                return Planned { plan: part.with_files(files(&stay)).without(NotBack::Versions(gone)), install, remove: p.remove.clone() };
+            }
+        }
+        let files = files(&p.install.iter().chain(&p.remove).map(name).collect());
+        if files.is_empty() {
+            return Planned { plan: whole, install: p.install.clone(), remove: p.remove.clone() };
+        }
+        Planned { plan: AptPlan::default().with_files(files).without(NotBack::Packages(error)), install: vec![], remove: vec![] }
     }
 
     fn package_diff(&self, p: &Point) -> Result<(Vec<String>, Vec<String>), String> {
@@ -224,9 +248,16 @@ impl Store<'_> {
     /// O que restaurar `id` mudaria, sem mudar nada. `simulate`: pergunta ao apt se os pacotes podem mesmo voltar.
     pub fn preview(&self, id: &str, simulate: bool) -> Result<Value, String> {
         let p = self.prepare(id)?;
-        let mut v = json!({"simulado": true, "ponto": p.point, "plano": p.told()});
-        if let Some(e) = simulate.then(|| self.plan_of(&p)).as_ref().and_then(AptPlan::error) {
+        if !simulate {
+            return Ok(json!({"simulado": true, "ponto": p.point, "plano": told(&p.files, &p.install, &p.remove)}));
+        }
+        let planned = self.plan_of(&p);
+        let mut v = json!({"simulado": true, "ponto": p.point, "plano": planned.told()});
+        if let Some(e) = planned.plan.error() {
             v["impossivel"] = json!(e);
+        }
+        if let Some(t) = planned.plan.told_not_back() {
+            v["nao_volta"] = json!(t);
         }
         Ok(v)
     }
@@ -237,7 +268,8 @@ impl Store<'_> {
     pub fn restore(&self, id: &str, approved: &AptPlan, asked_by: &Value) -> Result<Value, String> {
         let turn = crate::apt::turn();
         let p = self.prepare(id)?;
-        let plan = self.plan_of(&p);
+        let planned = self.plan_of(&p);
+        let plan = &planned.plan;
         if let Some(e) = plan.error() {
             return Err(e.to_string());
         }
@@ -246,11 +278,14 @@ impl Store<'_> {
         }
         // a própria restauração vira desfazível: guarda o estado de agora antes
         let before = self.create(&trf("before restoring {id}", &[("id", id.to_string())]), false, &[id])?;
-        let mut v = json!({"ponto": p.point, "plano": p.told(), "ponto_anterior": before.id});
+        let mut v = json!({"ponto": p.point, "plano": planned.told(), "ponto_anterior": before.id});
+        if let Some(t) = plan.told_not_back() {
+            v["nao_volta"] = json!(t);
+        }
         let _under_way = UnderWay::new(self.state_dir, json!({"ponto": id, "anterior": before.id, "pedido": asked_by}))?;
         let (mut output, mut vanished, mut unlisted, mut packages_changed) = (String::new(), Vec::new(), Vec::new(), false);
-        let done = self.put_etc(&p).and_then(|_| plan.commands().iter().try_for_each(|cmd| {
-            let r = crate::apt::run(&turn, &plan, cmd, self.state_dir)?;
+        let done = self.put_etc(&p.src, plan.files().unwrap_or(&p.files)).and_then(|_| plan.commands().iter().try_for_each(|cmd| {
+            let r = crate::apt::run(&turn, plan, cmd, self.state_dir)?;
             packages_changed |= !r.nothing_changed();
             output += &r.output;
             vanished.extend(r.vanished);
@@ -266,7 +301,7 @@ impl Store<'_> {
         v["saida_pacotes"] = json!(output);
         if let Err(e) = done {
             // (what could not be changed, such as an immutable file, could not be put back either, and is as it was)
-            let back = self.prepare(&before.id).and_then(|b| self.put_etc(&b).or_else(|e| self.prepare(&before.id)?.files.is_empty().then_some(()).ok_or(e)));
+            let back = self.prepare(&before.id).and_then(|b| self.put_etc(&b.src, &b.files).or_else(|e| self.prepare(&before.id)?.files.is_empty().then_some(()).ok_or(e)));
             v["falhou"] = json!(match back {
                 Ok(()) if !packages_changed => return Err(trf("going back to the point failed, and everything is as it was: {error}", &[("error", e)])),
                 Ok(()) => trf("going back to the point failed: {error}. The files of /etc are as they were, but some packages changed", &[("error", e)]),
@@ -277,10 +312,10 @@ impl Store<'_> {
     }
 
     /// Makes /etc the one of the point.
-    fn put_etc(&self, p: &Prepared) -> Result<(), String> {
+    fn put_etc(&self, src: &Path, files: &crate::apt::Files) -> Result<(), String> {
         let dst = self.root.join("etc");
         // 1. apaga o que não existia no ponto (mais fundo primeiro)
-        let mut erase = p.files.erase.clone();
+        let mut erase = files.erase.clone();
         erase.sort_by_key(|k| std::cmp::Reverse(k.matches('/').count()));
         for rel in &erase {
             let t = dst.join(rel);
@@ -291,7 +326,7 @@ impl Store<'_> {
             }.map_err(|e| format!("{}: {e}", t.display()))?;
         }
         // 2. copia o conteúdo do ponto por cima, preservando dono, modo, horários e links
-        run("cp", &["-a", "--reflink=auto", "--remove-destination", "-T", &p.src.to_string_lossy(), &dst.to_string_lossy()]).map(|_| ())
+        run("cp", &["-a", "--reflink=auto", "--remove-destination", "-T", &src.to_string_lossy(), &dst.to_string_lossy()]).map(|_| ())
     }
 }
 
@@ -339,13 +374,24 @@ struct Prepared {
     _staging: Staging,
 }
 
-impl Prepared {
+/// What going back does, and the packages it was made from.
+struct Planned {
+    plan: AptPlan,
+    install: Vec<String>,
+    remove: Vec<String>,
+}
+
+impl Planned {
     fn told(&self) -> Value {
-        json!({
-            "etc": {"apagar": self.files.erase, "recriar": self.files.create, "trocar": self.files.change},
-            "pacotes": {"instalar": self.install, "remover": self.remove},
-        })
+        told(self.plan.files().unwrap_or(&crate::apt::Files::default()), &self.install, &self.remove)
     }
+}
+
+fn told(files: &crate::apt::Files, install: &[String], remove: &[String]) -> Value {
+    json!({
+        "etc": {"apagar": files.erase, "recriar": files.create, "trocar": files.change},
+        "pacotes": {"instalar": install, "remover": remove},
+    })
 }
 
 struct Staging(PathBuf);
@@ -430,10 +476,10 @@ mod tests {
         std::fs::write(root.join("etc/closed/new"), "2").unwrap();
         let mode = |m: u32| std::fs::set_permissions(root.join("etc/closed"), std::fs::Permissions::from_mode(m)).unwrap();
         mode(0o555);
-        let r = store.prepare(&point.id).and_then(|p| store.put_etc(&p));
+        let r = store.prepare(&point.id).and_then(|p| store.put_etc(&p.src, &p.files));
         mode(0o755);
         assert!(r.unwrap_err().contains("closed/new") && root.join("etc/closed/new").exists());
-        store.prepare(&point.id).and_then(|p| store.put_etc(&p)).unwrap();
+        store.prepare(&point.id).and_then(|p| store.put_etc(&p.src, &p.files)).unwrap();
         assert!(!root.join("etc/closed/new").exists());
     }
 }

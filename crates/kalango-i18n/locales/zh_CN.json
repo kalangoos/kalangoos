@@ -6496,5 +6496,8 @@
  "the package lists took too long to arrive: the ones that were here stay": "软件包列表下载时间过长：保留原有的列表",
  "the search for updates gave way to a change that was waiting: try again in a moment": "更新检查已让位于等待中的更改：请稍后再试",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "有未向您显示的内容被移除：{packages}。允许后将全部恢复原状",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "由于系统服务终止，恢复到还原点 {id} 的操作中途停止：部分 /etc 和软件包可能已更改"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "由于系统服务终止，恢复到还原点 {id} 的操作中途停止：部分 /etc 和软件包可能已更改",
+ "it takes files of these installed packages, which may disappear: {list}": "它会占用以下已安装软件包的文件，这些软件包可能会消失：{list}",
+ "these stay as they are now, because no repository has the earlier version any more: {list}": "以下内容保持现状，因为已没有软件源提供先前的版本：{list}",
+ "only the files of /etc go back, and no package, because apt refuses: {error}": "只有 /etc 中的文件会恢复，软件包都不会恢复，因为 apt 拒绝：{error}"
 }
