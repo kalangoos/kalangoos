@@ -2636,7 +2636,7 @@ fn a_full_queue_gives_up_its_starts_before_any_finished_span() {
     let _d = begin(&s, Config::default(), "D");
     assert_eq!(queue(), (vec![false, true, false, false], 2), "a new turn is announced however full it is");
     call_tool(&c, "arquivos.listar", json!({}), true, "ok");
-    assert_eq!((queue(), s.sink.counters().dropped), ((vec![true, false, false, false], 0), 1), "only finished spans: the oldest goes");
+    assert_eq!((queue(), s.sink.counters().dropped), ((vec![true, false, false, false], 2), 1), "only finished spans: the oldest goes");
 }
 
 #[test]
