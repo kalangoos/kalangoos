@@ -219,8 +219,8 @@ somas em `SHA256SUMS-fontes.txt` (num arquivo só dele, para o `sha256sum -c SHA
   em outro ramo, o workflow faz a ISO sem ele;
 - o acesso é um token só de leitura, de um só repositório, do GitHub App "KalangoOS Release Reader"
   (`KALANGO_RELEASE_APP_ID`, `KALANGO_RELEASE_APP_KEY`), revogado logo depois de o fonte chegar e antes de qualquer compilação;
-- as mensagens do compilador não vão para o registro (numa falha saem só os códigos de erro), e o fonte é apagado logo
-  depois de a ISO ser montada;
+- as mensagens do compilador não vão para o registro (numa falha saem só os códigos de erro), e o fonte é apagado no
+  próprio passo que o compila, dê certo ou não, antes de a ISO ser montada;
 - fora de uma tag, a ISO com o Fluxos é montada e testada, mas não é oferecida como artefato.
 
 Nos dois casos o `construir.sh` roda com `KALANGO_IMAGEM_PUBLICAVEL=1` (seção 2.2) e `KALANGO_MODELOS=/nenhum`, e o
