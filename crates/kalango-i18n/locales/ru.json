@@ -1978,6 +1978,8 @@
  "Nothing waiting.": "Ничего не ожидает.",
  "Nothing was changed: this is only the preview.": "Ничего не изменено: это только предпросмотр.",
  "Nothing was heard.": "Ничего не услышано.",
+ "What you said is on the clipboard: paste it where you want it.": "Сказанное находится в буфере обмена: вставьте его куда нужно.",
+ "What you said could not be written: {error}": "Не удалось записать сказанное: {error}",
  "Nothing was saved. Click again to keep this choice anyway.": "Ничего не сохранено. Нажмите ещё раз, чтобы всё равно оставить этот выбор.",
  "Nothing will be downloaded now": "Сейчас ничего не будет загружено",
  "Notice": "Уведомление",

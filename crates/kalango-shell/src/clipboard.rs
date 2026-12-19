@@ -130,9 +130,9 @@ fn focused_app() -> (String, String) {
 }
 
 /// A terminal pastes with Ctrl+Shift+V.
-fn is_terminal(app_id: &str) -> bool {
+pub(crate) fn is_terminal(app_id: &str) -> bool {
     let a = app_id.to_lowercase();
-    ["terminal", "console", "kitty", "alacritty", "foot", "ptyxis", "wezterm", "konsole", "tilix"].iter().any(|t| a.contains(t))
+    ["terminal", "console", "kitty", "alacritty", "foot", "ptyxis", "wezterm", "konsole", "tilix", "ghostty", "guake", "yakuake", "terminology", "blackbox"].iter().any(|t| a.contains(t))
 }
 
 /// Puts this on the clipboard (served by a thread of its own until something else is copied).

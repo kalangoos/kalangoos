@@ -136,9 +136,9 @@ pub fn ditar() {
                 Ok(t) if !t.is_empty() => {
                     // (pasted, never typed: no field takes it as hers, whoever spoke)
                     let (t, _) = t.into_parts();
-                    let colado = crate::paste_keys::paste_text(&t);
+                    crate::paste_keys::paste_text(&t);
                     if debug() {
-                        eprintln!("debug acessibilidade: ditado «{}» ({})", t.chars().take(60).collect::<String>(), if colado.is_ok() { "colado" } else { "não colado" });
+                        eprintln!("debug acessibilidade: ditado «{}»", t.chars().take(60).collect::<String>());
                     }
                 }
                 Ok(_) => {

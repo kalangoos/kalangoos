@@ -1978,6 +1978,8 @@
  "Nothing waiting.": "待機中のものはありません。",
  "Nothing was changed: this is only the preview.": "何も変更されていません：これはプレビューです。",
  "Nothing was heard.": "何も聞き取れませんでした。",
+ "What you said is on the clipboard: paste it where you want it.": "話した内容はクリップボードにあります。好きな場所に貼り付けてください。",
+ "What you said could not be written: {error}": "話した内容を書き込めませんでした: {error}",
  "Nothing was saved. Click again to keep this choice anyway.": "何も保存されていません。それでもこの選択を維持するには、もう一度クリックしてください。",
  "Nothing will be downloaded now": "今は何もダウンロードされません",
  "Notice": "お知らせ",

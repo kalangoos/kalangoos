@@ -1978,6 +1978,8 @@
  "Nothing waiting.": "没有等待的内容。",
  "Nothing was changed: this is only the preview.": "未更改任何内容：这只是预览。",
  "Nothing was heard.": "什么也没听到。",
+ "What you said is on the clipboard: paste it where you want it.": "您说的内容在剪贴板中：请粘贴到需要的位置。",
+ "What you said could not be written: {error}": "无法写入您说的内容：{error}",
  "Nothing was saved. Click again to keep this choice anyway.": "未保存任何内容。再次点击可仍然保留此选择。",
  "Nothing will be downloaded now": "现在不会下载任何内容",
  "Notice": "提示",

@@ -239,8 +239,8 @@ fn write_transcript(t: crate::voz::Transcript) {
     let text = format!("{text} ");
     if spoken.is_hers() {
         type_text(&text);
-    } else if let Err(e) = crate::paste_keys::paste_text(&text) {
-        eprintln!("kalango-shell: teclado: {e}");
+    } else {
+        crate::paste_keys::paste_text(&text);
     }
 }
 

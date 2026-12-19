@@ -58,18 +58,51 @@ impl Dispatch<keyboard::ZwpVirtualKeyboardV1, ()> for State {
     fn event(_: &mut Self, _: &keyboard::ZwpVirtualKeyboardV1, _: keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
-/// Puts `text` in the field in use through the clipboard: what is pasted is never taken as typed by her.
-pub fn paste_text(text: &str) -> Result<(), String> {
+/// Puts `text` in the field in use through the clipboard: what is pasted is never taken as typed by her. The clipboard is
+/// lent (`clipboard_lend`): what was on it comes back, and the text enters no history. A program that does not take the paste
+/// leaves the text on the clipboard, and the person is told. Returns at once, whatever the program does.
+pub fn paste_text(text: &str) {
     #[cfg(test)]
-    {
-        SENT.with_borrow_mut(|s| s.push((Sent::Pasted, text.to_string())));
-        Ok(())
+    SENT.with_borrow_mut(|s| s.push((Sent::Pasted, text.to_string())));
+    if cfg!(test) {
+        return;
     }
-    #[cfg(not(test))]
-    crate::clipboard::copy_text(text, false).and_then(|_| {
-        std::thread::sleep(std::time::Duration::from_millis(120));
-        paste(false)
-    })
+    // (a field of the shell itself, over the windows: niri still names the window below as the one in use)
+    let over = shell_field_in_use();
+    let keys = move || paste(!over && crate::clipboard::is_terminal(&window_in_use()));
+    crate::clipboard_lend::lend(text, keys, |r| {
+        if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
+            eprintln!("debug colar: {r:?}");
+        }
+        gtk::glib::idle_add_once(move || tell(r));
+    });
+}
+
+/// A panel of the shell has the keyboard.
+fn shell_field_in_use() -> bool {
+    use gtk::prelude::*;
+    use gtk4_layer_shell::LayerShell;
+    gtk::Window::list_toplevels().iter().filter_map(|w| w.downcast_ref::<gtk::Window>()).any(|w| w.is_active() && w.is_layer_window())
+}
+
+/// The app id of the window in use (empty: none, or not known).
+fn window_in_use() -> String {
+    let v = crate::servicos::niri_pedido(serde_json::json!("FocusedWindow")).unwrap_or_default();
+    v["FocusedWindow"]["app_id"].as_str().unwrap_or("").to_string()
+}
+
+/// Says when the words did not get where she was writing.
+fn tell(r: Result<crate::clipboard_lend::Lent, String>) {
+    use crate::clipboard_lend::Lent;
+    use kalango_i18n::{tr, trf};
+    let body = match r {
+        Ok(Lent::Kept) => tr("What you said is on the clipboard: paste it where you want it.").to_string(),
+        Ok(Lent::Pasted | Lent::Replaced) => return,
+        Err(e) => trf("What you said could not be written: {error}", &[("error", e)]),
+    };
+    if let Some(s) = crate::shell_atual() {
+        s.notificacoes().notify_local(tr("Dictation"), tr("Dictation"), &body);
+    }
 }
 
 /// Test help: what the shell sent to the field in use. The virtual keyboard (`osk::type_text`) says it too.

@@ -1978,6 +1978,8 @@
  "Nothing waiting.": "Nichts wartet.",
  "Nothing was changed: this is only the preview.": "Es wurde nichts geändert: Dies ist nur die Vorschau.",
  "Nothing was heard.": "Es wurde nichts gehört.",
+ "What you said is on the clipboard: paste it where you want it.": "Was Sie gesagt haben, liegt in der Zwischenablage: Fügen Sie es ein, wo Sie möchten.",
+ "What you said could not be written: {error}": "Was Sie gesagt haben, konnte nicht geschrieben werden: {error}",
  "Nothing was saved. Click again to keep this choice anyway.": "Es wurde nichts gespeichert. Klicken Sie erneut, um diese Wahl trotzdem zu behalten.",
  "Nothing will be downloaded now": "Jetzt wird nichts heruntergeladen",
  "Notice": "Hinweis",

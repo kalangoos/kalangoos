@@ -21,14 +21,17 @@ pub enum Copied {
 }
 
 /// The kinds of content taken, in order of preference.
-const TEXT: &[&str] = &["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
+pub(crate) const TEXT: &[&str] = &["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
 
 /// Up to this much of a copy is kept (a bigger one is not history material).
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
 
-/// Which of an offer's kinds to read (None: a secret, or nothing the history keeps).
+/// How a password manager marks a secret.
+pub(crate) const SECRET_MARK: &str = "x-kde-passwordManagerHint";
+
+/// Which of an offer's kinds to read (None: a secret, what the shell put back, or nothing the history keeps).
 pub fn choose(mimes: &[String]) -> Option<String> {
-    if mimes.iter().any(|m| m == "x-kde-passwordManagerHint") {
+    if mimes.iter().any(|m| m == SECRET_MARK || m == crate::clipboard_lend::PUT_BACK_MARK) {
         return None;
     }
     if let Some(m) = mimes.iter().find(|m| *m == "image/png") {
@@ -77,7 +80,7 @@ impl Dispatch<device::ExtDataControlDeviceV1, ()> for State {
             device::Event::Selection { id: Some(o) } => {
                 let mimes = s.offers.get(&o.id().protocol_id()).cloned().unwrap_or_default();
                 let Some(mime) = choose(&mimes) else {
-                    if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() && mimes.iter().any(|m| m == "x-kde-passwordManagerHint") {
+                    if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() && mimes.iter().any(|m| m == SECRET_MARK) {
                         eprintln!("debug transferencia: um segredo ficou fora do histórico");
                     }
                     return;

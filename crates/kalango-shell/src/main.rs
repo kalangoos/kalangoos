@@ -80,6 +80,7 @@ mod configuracoes_notificacoes;
 mod idle;
 mod notification_policy;
 mod clipboard;
+mod clipboard_lend;
 mod clipboard_watch;
 mod criativos;
 mod paste_keys;
