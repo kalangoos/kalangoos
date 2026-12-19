@@ -19,7 +19,11 @@ use std::sync::{Arc, Once};
 /// the whole process (the shell is a large one) instead of using `posix_spawn`. Ask for the command when it is to run, not
 /// long before.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    if !mark_range() {
+    command_with(mark_range, program)
+}
+
+fn command_with(range: impl Fn() -> bool, program: impl AsRef<OsStr>) -> Command {
+    if !range() {
         static SAID: Once = Once::new();
         SAID.call_once(|| eprintln!("kalango-proc: close_range is not available here; the descriptors are marked one by one"));
         mark_one_by_one();
@@ -93,6 +97,9 @@ mod tests {
         }
         let _lock = someones_file(&dir, "SOMEONES-LOCK");
         assert!(!open_in(&mut command("ls")).contains("SOMEONES-LOCK"), "the helper makes the marks");
+        let _lock = someones_file(&dir, "SOMEONES-LOCK");
+        let open = open_in(&mut command_with(|| false, "ls"));
+        assert!(!open.contains("SOMEONES-LOCK"), "and one by one when the kernel does not have close_range: {open}");
         assert!(command("/nonexistent/program").spawn().is_err(), "a program that does not start is still said");
         let _ = std::fs::remove_dir_all(&dir);
     }

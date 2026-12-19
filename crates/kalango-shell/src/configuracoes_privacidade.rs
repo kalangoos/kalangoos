@@ -210,8 +210,26 @@ pub fn rastros_completo() -> bool {
 
 /// Saves the person's choice; the agent reads it at the start of every turn (traces.rs of kalango-agente).
 pub fn definir_rastros(gravar: bool, completo: bool) {
-    crate::configuracoes::salvar_ajuste("rastros", json!({"gravar": gravar, "conteudo": if completo { "completo" } else { "so_metadados" }}));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let before = &crate::configuracoes::ajustes()["rastros"];
+    crate::configuracoes::salvar_ajuste("rastros", traces_choice(before, gravar, completo, now));
     log(&format!("rastros: gravar {gravar}, conteúdo {}", if completo { "completo" } else { "só metadados" }));
+}
+
+/// The choice as it is kept, with when the recording, and the text in it, were last turned on again (ms): what was said while
+/// they were off does not go later either (the agent compares these with when a turn and its conversation began).
+fn traces_choice(before: &Value, record: bool, full: bool, now: u64) -> Value {
+    let recorded = before["gravar"].as_bool().unwrap_or(true);
+    let had_text = recorded && before["conteudo"].as_str().is_none_or(|c| c == "completo");
+    let mut v = json!({"gravar": record, "conteudo": if full { "completo" } else { "so_metadados" }});
+    for (key, again) in [("desde", record && !recorded), ("conteudo_desde", record && full && !had_text)] {
+        let old = before[key].as_u64();
+        // (always another value, whatever happened to the clock)
+        if let Some(t) = if again { Some(now.max(old.unwrap_or(0) + 1)) } else { old } {
+            v[key] = json!(t);
+        }
+    }
+    v
 }
 
 /// Whether the agents ask before using the cloud (the hybrid or local mode; the cloud mode does not).
@@ -731,5 +749,28 @@ impl PrivacyPage {
 fn log(s: &str) {
     if depurando() {
         eprintln!("debug privacidade: {s}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turning_the_traces_on_again_keeps_when() {
+        let off = traces_choice(&Value::Null, false, true, 100);
+        assert_eq!(off, json!({"gravar": false, "conteudo": "completo"}));
+        let on = traces_choice(&off, true, true, 200);
+        assert_eq!(on, json!({"gravar": true, "conteudo": "completo", "desde": 200, "conteudo_desde": 200}));
+        assert_eq!(traces_choice(&on, true, true, 300), on, "nothing was off");
+        let names = traces_choice(&on, true, false, 400);
+        assert_eq!((&names["desde"], &names["conteudo_desde"]), (&json!(200), &json!(200)));
+        // only the text was off; and a clock set back still gives another value
+        let again = traces_choice(&names, true, true, 150);
+        assert_eq!((&again["desde"], &again["conteudo_desde"]), (&json!(200), &json!(201)));
+        // recording again without the text allows no text
+        let half = traces_choice(&off, true, false, 500);
+        assert_eq!((&half["desde"], &half["conteudo_desde"]), (&json!(500), &Value::Null));
+        assert_eq!(traces_choice(&half, true, true, 600)["conteudo_desde"], 600);
     }
 }

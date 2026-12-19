@@ -25,6 +25,7 @@ use crate::modelo::{tool_name, Reply};
 use crate::motor::Event;
 use crate::traces_redact::{Redactor, Stats};
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -51,26 +52,40 @@ pub struct Config {
     pub record: bool,
     /// the text of prompts, answers, arguments and results goes too (`"completo"`), or only the structure
     pub content: bool,
+    /// when the collection was last turned on again (ms): a turn begun under another value had an interval without it
+    pub since: u64,
+    /// when the text was last allowed again (ms): a conversation older than this may hold what was said meanwhile
+    pub content_since: u64,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { record: true, content: true }
+        Config { record: true, content: true, since: 0, content_since: 0 }
     }
 }
 
 impl Config {
-    /// From the settings file's object: `rastros: {"gravar": true|false, "conteudo": "completo"|"so_metadados"}`.
-    /// A missing key is the default; an unknown `conteudo` is the safer one (metadata only).
+    /// From the settings file's object: `rastros: {"gravar": true|false, "conteudo": "completo"|"so_metadados",
+    /// "desde": ms, "conteudo_desde": ms}`. A missing key is the default; an unknown value is the safer one (metadata
+    /// only; an interval that never ended).
     pub fn from_settings(settings: &Value) -> Config {
         let r = &settings["rastros"];
+        let time = |v: &Value| if v.is_null() { 0 } else { v.as_u64().unwrap_or(u64::MAX) };
         Config {
             record: r["gravar"].as_bool().unwrap_or(true),
             content: match r["conteudo"].as_str() {
                 None | Some("completo") => true,
                 Some(_) => false,
             },
+            since: time(&r["desde"]),
+            content_since: time(&r["conteudo_desde"]),
         }
+    }
+
+    /// Whether the text of a conversation begun at `ms` may go. One begun before the text was last allowed may hold (and
+    /// its answers and summaries may repeat) what was said while it was not, so it stays without text to its end.
+    fn content_for(&self, ms: u64) -> bool {
+        self.content && (self.content_since == 0 || ms > self.content_since)
     }
 
     pub fn load() -> Config {
@@ -97,7 +112,7 @@ impl Config {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
-        Config { record: false, content: false }
+        Config { record: false, content: false, ..Config::default() }
     }
 
     /// The contract's `kalango.privacy.mode`: `content` or `metadata` (`none` is never sent: recording off sends nothing).
@@ -129,6 +144,16 @@ struct EventData {
     attrs: Vec<(String, Attr)>,
 }
 
+/// Under which choice of the person's a turn began: compared with the switches as they are when it is sent.
+#[derive(Clone, Copy, Debug, Default)]
+struct TurnStamp {
+    since: u64,
+    conversation_ms: u64,
+}
+
+/// The stamp's `since` of a turn that had the collection turned off in the middle: no switch has this value.
+const CUT: u64 = u64::MAX;
+
 #[derive(Clone, Debug)]
 struct SpanData {
     trace_id: [u8; 16],
@@ -147,6 +172,7 @@ struct SpanData {
     privacy: &'static str,
     /// set on a span whose events have the prompt's text: how far it got, for the calls after it
     prompt_text: Option<Arc<AtomicU8>>,
+    turn: TurnStamp,
 }
 
 fn hex(b: &[u8]) -> String {
@@ -207,6 +233,7 @@ struct StartData {
     what: Began,
     start_ns: u64,
     privacy: &'static str,
+    turn: TurnStamp,
 }
 
 impl StartData {
@@ -275,6 +302,13 @@ impl Queued {
         q
     }
 
+    fn turn(&self) -> TurnStamp {
+        match self {
+            Queued::Start(s) => s.turn,
+            Queued::End(s) => s.turn,
+        }
+    }
+
     /// The prompt's text this span carries, when it was written in the last request.
     fn written_prompt(&self) -> Option<&AtomicU8> {
         match self {
@@ -334,6 +368,88 @@ impl Outgoing for Queued {
                 let _ = p.compare_exchange(PROMPT_NOT_ARRIVED, PROMPT_WRITTEN, Ordering::Relaxed, Ordering::Relaxed);
             }
         }
+    }
+}
+
+/// The end of a span whose start went and whose own end may not: the person turned the collection off in between. It has
+/// what the start had, no time after the last request that went, and for the turn itself what its end says of who it is
+/// and of secrets (the receiver keeps the text sent before only when the turn's end says nothing of a secret).
+struct Closing {
+    start: StartData,
+    root: Option<SpanData>,
+    end_ns: u64,
+}
+
+/// The error of a `Closing`.
+const COLLECTION_OFF: &str = "collection_off";
+
+/// What a turn's `Closing` keeps of the attributes of its end.
+const CLOSING_ATTRS: [&str; 5] =
+    ["kalango.session.id", "kalango.agent.id", "kalango.turn.index", "kalango.privacy.mode", "kalango.secret_in_context"];
+
+impl Outgoing for Closing {
+    fn otlp(&self, red: &Redactor) -> Value {
+        let mut v = match &self.root {
+            Some(r) => {
+                let Queued::End(mut r) = Queued::End(r.clone()).without_content() else { return Value::Null };
+                r.attrs.retain(|(k, _)| CLOSING_ATTRS.contains(&k.as_str()));
+                r.to_otlp(red)
+            }
+            None => self.start.to_otlp(),
+        };
+        v["endTimeUnixNano"] = json!(self.end_ns.max(self.start.start_ns).to_string());
+        v["status"] = json!({"code": 2, "message": COLLECTION_OFF});
+        v
+    }
+    fn privacy(&self) -> &'static str {
+        "metadata"
+    }
+    fn finished(&self) -> bool {
+        false
+    }
+}
+
+/// The starts that arrived and whose end did not pass yet.
+#[derive(Default)]
+struct Opened {
+    starts: VecDeque<StartData>,
+    /// when the last request arrived
+    last_ns: u64,
+}
+
+impl Opened {
+    /// (a start beyond this many is forgotten: the receiver closes by itself what it hears no more of)
+    const MOST: usize = 512;
+
+    fn arrived(&mut self, sent: &[Cow<Queued>]) {
+        self.last_ns = now_ns();
+        for q in sent {
+            if let Queued::Start(s) = q.as_ref() {
+                if self.starts.len() >= Self::MOST {
+                    self.starts.pop_front();
+                }
+                self.starts.push_back(s.clone());
+            }
+        }
+    }
+
+    /// After a batch: the ends to send for the turns `cut` says had the collection turned off (a turn's own only with
+    /// its end, which knows whether a secret came in), and the starts whose end passed are forgotten.
+    fn settle(&mut self, batch: &[Queued], cut: impl Fn(TurnStamp) -> bool) -> Vec<Closing> {
+        let ended: HashMap<[u8; 8], &SpanData> =
+            batch.iter().filter_map(|q| if let Queued::End(s) = q { Some((s.span_id, s)) } else { None }).collect();
+        let mut closing = Vec::new();
+        for start in std::mem::take(&mut self.starts) {
+            let end = ended.get(&start.span_id).copied();
+            let root = start.parent.is_none();
+            if (cut(start.turn) || end.is_some_and(|e| cut(e.turn))) && (!root || end.is_some()) {
+                let end_ns = end.map_or(self.last_ns, |e| e.end_ns.min(self.last_ns));
+                closing.push(Closing { start, root: end.filter(|_| root).cloned(), end_ns });
+            } else if end.is_none() {
+                self.starts.push_back(start);
+            }
+        }
+        closing
     }
 }
 
@@ -649,11 +765,15 @@ impl Sink {
 
     /// A span ended. With the queue full the oldest start makes room (its end says it all); only with no start waiting
     /// is the oldest finished span lost.
-    fn push(&self, span: SpanData, generation: u64) {
+    /// Of a turn cut by the person turning the collection off only its own end is taken, to close what was sent before.
+    fn push(&self, mut span: SpanData, generation: u64) {
         let s = &self.shared;
         let Ok(mut q) = s.q.lock() else { return };
         if q.generation != generation {
-            return;
+            if !span.is_root {
+                return;
+            }
+            span.turn.since = CUT;
         }
         // (a start still waiting has nothing left to say: a short call goes once, as before there were starts)
         if let Some(p) = q.starts.iter().rposition(|x| x.span_id == span.span_id) {
@@ -710,6 +830,7 @@ fn worker_loop(s: &Shared) {
     // (a request with only starts that failed holds back the next ones like it, never a finished span)
     let mut next_start = next_try;
     let mut failures = 0u32;
+    let mut opened = Opened::default();
     loop {
         let batch: Vec<Queued> = {
             let Ok(mut q) = s.q.lock() else { return };
@@ -748,8 +869,17 @@ fn worker_loop(s: &Shared) {
         if Instant::now() < not_before {
             // the daemon failed a moment ago: not tried again yet; these spans are lost
             s.dropped.fetch_add(finished, Ordering::Relaxed);
+            opened.settle(&batch, |_| false);
         } else {
-            let (outcome, tally) = send_batch(s, &batch, &red, &guard);
+            let (outcome, tally) = send_batch(s, &batch, &red, &guard, &mut opened);
+            let (off, since) = (matches!(outcome, Outcome::Off), (s.switches)().since);
+            let closing = opened.settle(&batch, |t| off || t.since != since);
+            if !closing.is_empty() {
+                let refs: Vec<&Closing> = closing.iter().collect();
+                let body = final_body(&refs, &red, &guard, &mut Tally::default(), &|b| guard.scan_value(b));
+                // (once: when it does not arrive, the receiver closes the turn by itself)
+                let _ = body.map(|b| post(&s.path, &b, s.tuning.io_timeout));
+            }
             s.redacted_final.fetch_add(tally.hits, Ordering::Relaxed);
             s.dropped.fetch_add(tally.dropped, Ordering::Relaxed);
             match outcome {
@@ -758,19 +888,23 @@ fn worker_loop(s: &Shared) {
                     s.sent.fetch_add(finished.saturating_sub(tally.dropped), Ordering::Relaxed);
                 }
                 Outcome::Rejected => {
-                    s.dropped.fetch_add(finished, Ordering::Relaxed);
+                    s.dropped.fetch_add(finished.saturating_sub(tally.dropped), Ordering::Relaxed);
                 }
                 Outcome::Off => {
-                    // the person turned the collection off: nothing more goes of the turns that were being recorded
-                    s.dropped.fetch_add(finished, Ordering::Relaxed);
+                    // the person turned the collection off: nothing more goes of the turns that were being recorded, but
+                    // the end of what was already sent (the turns' own ends stay in the queue for that)
+                    s.dropped.fetch_add(finished.saturating_sub(tally.dropped), Ordering::Relaxed);
                     if let Ok(mut q) = s.q.lock() {
-                        s.dropped.fetch_add(q.ended.len() as u64, Ordering::Relaxed);
-                        *q = Queue { generation: q.generation + 1, stop: q.stop, ..Queue::default() };
+                        let (mut roots, others): (VecDeque<_>, VecDeque<_>) = q.ended.drain(..).partition(|x| x.is_root);
+                        s.dropped.fetch_add(others.len() as u64, Ordering::Relaxed);
+                        roots.iter_mut().for_each(|r| r.turn.since = CUT);
+                        let send_now = !roots.is_empty();
+                        *q = Queue { generation: q.generation + 1, stop: q.stop, ended: roots, send_now, ..Queue::default() };
                     }
                 }
                 Outcome::Down if finished == 0 => next_start = Instant::now() + s.tuning.retry_base,
                 Outcome::Down => {
-                    s.dropped.fetch_add(finished, Ordering::Relaxed);
+                    s.dropped.fetch_add(finished.saturating_sub(tally.dropped), Ordering::Relaxed);
                     let wait = s.tuning.retry_base.saturating_mul(1 << failures.min(6)).min(s.tuning.retry_max);
                     failures = failures.saturating_add(1);
                     next_try = Instant::now() + wait;
@@ -808,32 +942,41 @@ fn final_body<S: Outgoing>(chunk: &[&S], red: &Redactor, guard: &Redactor, tally
     Some(body.to_string())
 }
 
-fn send_batch(s: &Shared, batch: &[Queued], red: &Redactor, guard: &Redactor) -> (Outcome, Tally) {
+fn send_batch(s: &Shared, batch: &[Queued], red: &Redactor, guard: &Redactor, opened: &mut Opened) -> (Outcome, Tally) {
     // chunks of at most the body size the contract recommends
     let mut chunk: Vec<&Queued> = Vec::new();
     let mut size = 0usize;
     let mut worst = Outcome::Sent;
     let tally = std::cell::RefCell::new(Tally::default());
-    let flush = |chunk: &mut Vec<&Queued>, worst: &mut Outcome| {
+    let mut flush = |chunk: &mut Vec<&Queued>, worst: &mut Outcome| {
         if chunk.is_empty() {
             return;
         }
         // (the switches are read before the body is written and again when it is ready: the redaction takes a while, and what
         // the person turned off meanwhile does not go)
         let mut on = (s.switches)();
-        let (body, counted) = loop {
+        let (body, counted, live) = loop {
+            // (what an earlier try wrote was not sent)
+            for p in chunk.iter().filter_map(|q| q.written_prompt()) {
+                p.store(PROMPT_NOT_ARRIVED, Ordering::Relaxed);
+            }
             if !on.record {
                 *worst = Outcome::Off;
                 chunk.clear();
                 return;
             }
-            let plain: Vec<Queued> = if on.content { Vec::new() } else { chunk.iter().map(|q| q.without_content()).collect() };
-            let refs: Vec<&Queued> = if on.content { chunk.clone() } else { plain.iter().collect() };
-            let mut counted = Tally::default();
-            let body = final_body(&refs, red, guard, &mut counted, &|b| guard.scan_value(b));
+            // (a turn that had an interval with the collection off: nothing more of it goes)
+            let (live, cut): (Vec<&Queued>, Vec<&Queued>) = chunk.iter().copied().partition(|q| q.turn().since == on.since);
+            let live: Vec<Cow<Queued>> = live
+                .into_iter()
+                .map(|q| if on.content_for(q.turn().conversation_ms) { Cow::Borrowed(q) } else { Cow::Owned(q.without_content()) })
+                .collect();
+            let refs: Vec<&Queued> = live.iter().map(|q| q.as_ref()).collect();
+            let mut counted = Tally { dropped: cut.iter().filter(|q| q.finished()).count() as u64, ..Tally::default() };
+            let body = if refs.is_empty() { None } else { final_body(&refs, red, guard, &mut counted, &|b| guard.scan_value(b)) };
             let now = (s.switches)();
             if now == on {
-                break (body, counted);
+                break (body, counted, live);
             }
             on = now;
         };
@@ -852,7 +995,7 @@ fn send_batch(s: &Shared, batch: &[Queued], red: &Redactor, guard: &Redactor) ->
             p.store(got, Ordering::Relaxed);
         }
         match answer {
-            Ok(200..=299) => {}
+            Ok(200..=299) => opened.arrived(&live),
             Ok(503) | Err(_) => *worst = Outcome::Down,
             Ok(_) => {
                 if matches!(worst, Outcome::Sent) {
@@ -1051,6 +1194,7 @@ struct Inner {
     sink: Sink,
     content: bool,
     privacy: &'static str,
+    stamp: TurnStamp,
     trace_id: [u8; 16],
     root_id: [u8; 8],
     start_ns: u64,
@@ -1090,6 +1234,8 @@ struct ChatBegun {
 
 pub struct Begin<'a> {
     pub session: &'a str,
+    /// when the conversation began (`Conversation::began_ms`)
+    pub began_ms: u64,
     pub agent: &'a str,
     pub index: u32,
     pub request: &'a str,
@@ -1113,6 +1259,8 @@ pub struct Begin<'a> {
 #[derive(Debug, Clone)]
 pub struct Conversation {
     pub session: String,
+    /// when it began (ms; 0: not known, taken as older than any choice of the person's)
+    pub began_ms: u64,
     pub turns: u32,
     pub taint: Vec<String>,
     pub secret: bool,
@@ -1120,7 +1268,7 @@ pub struct Conversation {
 
 impl Conversation {
     pub fn new() -> Conversation {
-        Conversation { session: new_session_id(), turns: 0, taint: Vec::new(), secret: false }
+        Conversation { session: new_session_id(), began_ms: now_ns() / 1_000_000, turns: 0, taint: Vec::new(), secret: false }
     }
 
     /// A kept conversation picked up again: it has the id of its folder, and a secret in its history marks it.
@@ -1174,6 +1322,12 @@ impl Default for Conversation {
 }
 
 /// An id for a conversation that has none kept on disk (random; the kept ones use their folder's name).
+/// When a kept conversation began: its id is the time in milliseconds, in hex, and the process that made it. Another form
+/// of id does not say (0).
+pub fn began_of_id(id: &str) -> u64 {
+    id.split_once('-').and_then(|(t, _)| u64::from_str_radix(t, 16).ok()).unwrap_or(0)
+}
+
 pub fn new_session_id() -> String {
     format!("s-{}", hex(&random_id::<8>()))
 }
@@ -1312,7 +1466,7 @@ impl Inner {
     }
 
     fn began(&self, span_id: [u8; 8], parent: Option<[u8; 8]>, what: Began, start_ns: u64) {
-        self.sink.push_start(StartData { trace_id: self.trace_id, span_id, parent, what, start_ns, privacy: self.privacy }, self.generation);
+        self.sink.push_start(StartData { trace_id: self.trace_id, span_id, parent, what, start_ns, privacy: self.privacy, turn: self.stamp }, self.generation);
     }
 
     /// How a start says this tool. A name is the system's when the turn's tools have it or its family is reserved to the
@@ -1354,11 +1508,13 @@ impl Turn {
         if !cfg.record || !sink.available() {
             return Turn(None);
         }
+        let cfg = Config { content: cfg.content_for(b.began_ms), ..*cfg };
         let meta = b.tools.iter().cloned().chain((b.local_tools)()).map(|t| (t.name.clone(), (t.level.clone(), t.read_only))).collect();
         let turn = Inner {
             sink: sink.clone(),
             content: cfg.content,
             privacy: cfg.privacy_mode(),
+            stamp: TurnStamp { since: cfg.since, conversation_ms: b.began_ms },
             trace_id: random_id(),
             root_id: random_id(),
             start_ns: now_ns(),
@@ -1541,6 +1697,7 @@ impl Turn {
                     is_root: false,
                     privacy: i.privacy,
             prompt_text: None,
+            turn: i.stamp,
                 });
             }
             Event::Stopped { .. } => {
@@ -1660,6 +1817,7 @@ impl Turn {
             is_root: false,
             privacy: i.privacy,
             prompt_text: None,
+            turn: i.stamp,
         });
     }
 
@@ -1810,6 +1968,7 @@ impl Turn {
             is_root: false,
             privacy: i.privacy,
             prompt_text,
+            turn: i.stamp,
         });
     }
 
@@ -1925,6 +2084,7 @@ impl Turn {
             is_root: true,
             privacy: i.privacy,
             prompt_text: None,
+            turn: i.stamp,
         });
     }
 }
