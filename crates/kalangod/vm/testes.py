@@ -97,14 +97,16 @@ def parte_agente():
     return c
 
 def parte_pastas():
-    """Como uid 1000: uma pasta ou um link que a pessoa deixou no caminho não leva o kalangod a gravar, criar ou dar nada como root."""
-    import shutil, struct
+    """Como uid 1000: o que a pessoa deixou no caminho (pasta, link, FIFO, outro nome de um arquivo) não leva o kalangod a gravar, criar ou dar nada como root."""
+    import http.server, shutil, struct
     casa, estado = "/home/home", "/home/home/.local/state/kalango"
     def troca_por_link(nome, alvo):
         os.makedirs(estado, exist_ok=True)
         if os.path.lexists(f"{estado}/{nome}"): shutil.rmtree(f"{estado}/{nome}")
         os.symlink(alvo, f"{estado}/{nome}")
-    c = Cliente()
+    c = Cliente(); c.s.settimeout(90)
+    # (o que uma versão antiga, ou um desligamento no meio, deixou: do root, em pastas dela; o dentro.sh os criou)
+    sobras = [(p, os.lstat(p)) for p in (f"{estado}/{n}/123-1" for n in ("importar", "vm-copias"))]
     # o navegador dos agentes: as pastas com os nomes que ele usava já existem, com um link no lugar do registro de erros
     pid = struct.unpack("3i", c.s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
     for n in range(1, 6):
@@ -118,20 +120,52 @@ def parte_pastas():
         check("a pasta do navegador é da pessoa, 0700, com um nome imprevisível", len(ds) == 1 and st.st_uid == 1000 and st.st_mode & 0o777 == 0o700 and not ds[0].startswith(f"kalango-navegador-vivo-{pid}-"), ds)
         c.rpc("kalango/navegador", {"acao": "fechar"})
         check("a pasta do navegador some ao fechar", not os.path.exists(f"/tmp/{ds[0]}"), ds)
+        # o navegador dos agentes (web.ler), numa página desta máquina
+        class Pagina(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(b"<h1>pagina de prova</h1>")
+            def log_message(self, *a): pass
+        s = http.server.HTTPServer(("127.0.0.1", 0), Pagina); threading.Thread(target=s.serve_forever, daemon=True).start()
+        for n in range(1, 6): os.makedirs(f"/tmp/kalango-navegador-{pid}-{n}", exist_ok=True)
+        r = c.call("web.ler", {"url": f"http://127.0.0.1:{s.server_port}/"}); s.shutdown()
+        check("o navegador dos agentes lê a página", not r["isError"] and "pagina de prova" in str(r), r)
+        sobrou = [d for d in os.listdir("/tmp") if d.startswith("kalango-navegador-") and not d.startswith(("kalango-navegador-vivo-", f"kalango-navegador-{pid}-"))]
+        check("nada sobra do navegador dos agentes", sobrou == [], sobrou)
     # um arquivo que sai de uma máquina virtual
     copiar = lambda nome: c.call("vm.copiar_arquivo", {"id": "x", "de": "/x", "para": f"{casa}/Documentos/{nome}", "sentido": "da_maquina"}, aprovar=True)
     os.makedirs(f"{casa}/Documentos", exist_ok=True)
     r = copiar("vm-copia-1.txt"); p = f"{casa}/Documentos/vm-copia-1.txt"
     check("um arquivo que sai da máquina chega, com o dono certo", os.path.exists(p) and open(p).read() == "copiado" and os.stat(p).st_uid == 1000, r)
-    check("nada sobra da cópia", os.listdir(f"{estado}/vm-copias") == [], os.listdir(f"{estado}/vm-copias"))
+    check("nada sobra da cópia", os.listdir(f"{estado}/vm-copias") == ["123-1"], os.listdir(f"{estado}/vm-copias"))
+    open(f"{casa}/Documentos/vm-outro.txt", "w").write("fica"); os.link(f"{casa}/Documentos/vm-outro.txt", f"{casa}/Documentos/vm-copia-3.txt")
+    r = copiar("vm-copia-3.txt"); check("a cópia não grava por outro nome do mesmo arquivo", open(f"{casa}/Documentos/vm-outro.txt").read() == "fica", r)
+    os.mkfifo(f"{casa}/Documentos/vm-copia-4.txt"); t0 = time.time(); r = copiar("vm-copia-4.txt")
+    check("a cópia não espera por um FIFO no destino", time.time() - t0 < 30, (time.time() - t0, r))
+    # a pasta da cópia trocada por um link enquanto o VirtualDesk grava (o de mentira demora com este nome)
+    trocas = []
+    def troca():
+        for _ in range(600):
+            for d in [d for d in os.listdir(f"{estado}/vm-copias") if d != "123-1"]:
+                os.rename(f"{estado}/vm-copias/{d}", f"{estado}/vm-copias-longe"); os.symlink("/etc/vm-prova-copias", f"{estado}/vm-copias/{d}"); trocas.append(d); return
+            time.sleep(0.01)
+    th = threading.Thread(target=troca); th.start(); r = copiar("vm-lenta.txt"); th.join()
+    check("a pasta da cópia trocada durante o uso não leva a gravar como root", trocas and os.listdir("/etc/vm-prova-copias") == [] and os.stat("/etc/vm-prova-copias").st_uid == 0, (trocas, r))
+    for d in trocas:
+        if os.path.islink(f"{estado}/vm-copias/{d}"): os.remove(f"{estado}/vm-copias/{d}")
+    # uma pasta fora das de trabalho, que a pessoa concedeu
+    g = f"{casa}/vm-concedida"; os.makedirs(g)
+    r = c.call("tarefas.pedir_pasta", {"pasta": g}, aprovar=True); check("a pessoa concede uma pasta", not r["isError"], r)
+    r = c.call("vm.copiar_arquivo", {"id": "x", "de": "/x", "para": f"{g}/a.txt", "sentido": "da_maquina"}, aprovar=True)
+    check("a cópia de uma máquina chega a uma pasta concedida, com o dono certo", os.path.exists(f"{g}/a.txt") and open(f"{g}/a.txt").read() == "copiado" and os.stat(f"{g}/a.txt").st_uid == 1000, r)
     antes = os.stat("/etc/vm-prova-copias").st_mtime_ns
-    troca_por_link("vm-copias", "/etc/vm-prova-copias")
+    os.rename(f"{estado}/vm-copias", f"{estado}/vm-copias-antes"); troca_por_link("vm-copias", "/etc/vm-prova-copias")
     r = copiar("vm-copia-2.txt")
     check("a cópia de uma máquina não cria pastas do root por um link", os.stat("/etc/vm-prova-copias").st_mtime_ns == antes, r)
     # o que vem de outro sistema
-    def importa():
-        r = c.call("importar.copiar", {"dispositivo": os.environ["VM_DISCO"], "usuario": "ana"}, aprovar=True)
-        for _ in range(100):
+    def importa(quem="ana", durante=lambda: None):
+        r = c.call("importar.copiar", {"dispositivo": os.environ["VM_DISCO"], "usuario": quem}, aprovar=True)
+        durante()
+        for _ in range(600):
             e = v(c.call("importar.estado"))
             if e.get("fase") == "terminou": break
             time.sleep(0.1)
@@ -141,7 +175,42 @@ def parte_pastas():
     check("os arquivos de outro sistema chegam, da pessoa", ok and all(os.stat(x).st_uid == 1000 for x in (f"{d}/sub", f"{d}/sub/carta.txt")), r)
     check("um dispositivo do outro disco não é criado na casa", ok and not os.path.lexists(f"{d}/disco"), r)
     check("um link do outro disco para fora dele não traz arquivos deste computador", not os.path.exists(f"{casa}/Imagens/segredo.txt"), r)
-    check("nada sobra da importação", os.listdir(f"{estado}/importar") == [], os.listdir(f"{estado}/importar"))
+    check("nada sobra da importação", os.listdir(f"{estado}/importar") == ["123-1"], os.listdir(f"{estado}/importar"))
+    # a pasta Documentos dela é outra, concedida; e já há lá um FIFO com o nome de um arquivo que vem
+    os.makedirs(f"{casa}/.config", exist_ok=True); open(f"{casa}/.config/user-dirs.dirs", "w").write('XDG_DOCUMENTS_DIR="$HOME/vm-concedida"\n')
+    os.mkfifo(f"{g}/fila.txt"); r = importa()
+    ok = os.path.exists(f"{g}/sub/carta.txt") and os.stat(f"{g}/sub/carta.txt").st_uid == 1000
+    check("a importação chega a uma pasta concedida, com o dono certo, e não espera por um FIFO", ok and r[1].get("fase") == "terminou", r)
+    os.remove(f"{casa}/.config/user-dirs.dirs"); os.mkfifo(f"{casa}/.config/user-dirs.dirs")
+    t0 = time.time(); r = importa(); check("um FIFO no lugar das preferências dela não prende a importação", time.time() - t0 < 30 and r[1].get("fase") == "terminou", r)
+    os.remove(f"{casa}/.config/user-dirs.dirs")
+    # a pasta do root, durante o uso, levada para o lugar em que os comandos dela têm os caches
+    cache = f"{casa}/.cache"; do_root = []
+    if os.path.lexists(cache): os.rename(cache, f"{casa}/vm-cache-antes")
+    def leva():
+        for _ in range(3000):
+            novas = [d for d in os.listdir(f"{estado}/importar") if d != "123-1"]
+            if novas and os.path.isdir(f"{estado}/importar/{novas[0]}"):
+                os.rename(f"{estado}/importar", cache); os.rename(f"{cache}/{novas[0]}", f"{cache}/kalango-agentes")
+                do_root.append(os.stat(f"{cache}/kalango-agentes").st_uid); r = c.call("tarefas.executar", {"programa": "true"})
+                st = os.stat(f"{cache}/kalango-agentes") if os.path.exists(f"{cache}/kalango-agentes") else None
+                do_root.append((st.st_uid, st.st_mode & 0o777) if st else None); do_root.append(r); return
+            time.sleep(0.002)
+    r = importa("bia", leva)
+    check("uma pasta do root nunca passa a ser da pessoa", do_root[:2] == [0, (0, 0o700)], (do_root, r))
+    check("sem uma pasta de cache dela, o comando ainda roda", len(do_root) == 3 and not do_root[2]["isError"], do_root)
+    os.rename(cache, f"{casa}/vm-cache-levado"); os.makedirs(f"{estado}/importar")
+    # FIFO e outro nome de um arquivo no lugar dos que o kalangod grava na pasta de cache
+    c.call("tarefas.executar", {"programa": "true"}); cargos = [f"{cache}/kalango-agentes/{d}/cargo/config.toml" for d in os.listdir(f"{cache}/kalango-agentes")]
+    check("a pasta de cache é feita de novo, dela", len(cargos) == 1 and os.stat(cargos[0]).st_uid == 1000, cargos)
+    for f in cargos: os.remove(f); os.link(f"{casa}/Documentos/vm-outro.txt", f)
+    r = c.call("tarefas.executar", {"programa": "true"}); check("os ajustes do cache não são gravados por outro nome de um arquivo", open(f"{casa}/Documentos/vm-outro.txt").read() == "fica" and not r["isError"], r)
+    for f in cargos: os.remove(f); os.mkfifo(f)
+    t0 = time.time(); r = c.call("tarefas.executar", {"programa": "true"}); check("um FIFO no cache não prende o kalangod", time.time() - t0 < 30 and not r["isError"], r)
+    for f in cargos: os.remove(f)
+    agora = [f"{casa}/vm-cache-levado/123-1", f"{estado}/vm-copias-antes/123-1"]
+    check("o que uma versão antiga deixou continua do root, como estava", all((a.st_uid, a.st_mode, a.st_ino) == (b.st_uid, b.st_mode, b.st_ino) == (0, a.st_mode, a.st_ino) for (_, a), b in zip(sobras, map(os.lstat, agora))), agora)
+    r = importa()
     troca_por_link("importar", "/etc/vm-prova-importar")
     r = importa(); st = os.stat("/etc/vm-prova-importar")
     check("a importação não dá à pessoa uma pasta do root por um link", st.st_uid == 0 and os.listdir("/etc/vm-prova-importar") == [], (st, r))
