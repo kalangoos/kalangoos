@@ -142,11 +142,11 @@ impl Manifesto {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
+    crate::trusted::variable("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
 }
 
 fn xdg(var: &str, fallback: &str) -> PathBuf {
-    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(fallback))
+    crate::trusted::variable(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(fallback))
 }
 
 fn expand(p: &str) -> PathBuf {
@@ -178,7 +178,7 @@ pub fn anotar(nome: &str, linha: &str) {
     let mut linhas: Vec<String> = std::fs::read_to_string(&p).unwrap_or_default().lines().map(str::to_string).collect();
     linhas.push(format!("{}  {linha}", hora_local()));
     let k = linhas.len().saturating_sub(300);
-    let _ = std::fs::write(&p, linhas[k..].join("\n") + "\n");
+    let _ = kalango_files::replace_state(&p, linhas[k..].join("\n") + "\n");
 }
 
 pub fn paths(nome: &str) -> (PathBuf, PathBuf) {
@@ -223,7 +223,7 @@ fn connector_protected(home: &Path, session_runtime: Option<PathBuf>) -> Vec<Pat
         protegidas.push(crate::policy::normalize(&crate::policy::expand(p, home)));
         for (var, prefix) in [("XDG_CONFIG_HOME", "~/.config/"), ("XDG_DATA_HOME", "~/.local/share/"), ("XDG_STATE_HOME", "~/.local/state/")] {
             if let Some(rest) = p.strip_prefix(prefix) {
-                let base = std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(&prefix[2..]));
+                let base = crate::trusted::variable(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(&prefix[2..]));
                 protegidas.push(crate::policy::normalize(&base.join(rest)));
             }
         }
@@ -269,7 +269,7 @@ pub fn spawn(m: &Manifesto) -> Result<Rodando, String> {
     escrita.extend(m.escrita.iter().map(|p| expand(p)));
     // o Landlock não abre exceção dentro de uma permissão: pedir ~ (ou /home, ou /) daria acesso a ~/.ssh — e pedir
     // ~/.config daria a configuração do KalangoOS (as permissões dos agentes, os outros conectores)
-    let session_runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let session_runtime = crate::trusted::variable("XDG_RUNTIME_DIR").map(PathBuf::from);
     let protegidas = connector_protected(&home(), session_runtime.clone());
     for p in leitura.iter().chain(&escrita) {
         if let Some(x) = protegidas.iter().find(|x| crate::policy::is_within(p, x) || crate::policy::is_within(x, p)) {
@@ -296,7 +296,7 @@ pub fn spawn(m: &Manifesto) -> Result<Rodando, String> {
     let portas = if !m.rede { Some(vec![]) } else if m.portas.is_empty() { None } else { Some(m.portas.clone()) };
     let mut ambiente: BTreeMap<String, String> = BTreeMap::new();
     ambiente.insert("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into());
-    ambiente.insert("LANG".into(), std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()));
+    ambiente.insert("LANG".into(), crate::trusted::text("LANG").unwrap_or_else(|| "C.UTF-8".into()));
     ambiente.insert("HOME".into(), dados.display().to_string());
     ambiente.insert("TMPDIR".into(), dados.join("tmp").display().to_string());
     ambiente.insert("KALANGO_CONECTOR".into(), m.nome.clone());
@@ -532,6 +532,7 @@ pub fn emit(out: &Saida, line: &str) -> bool {
 
 /// `kalangod conector rodar`: ponte stdio entre o motor de agentes e o conector (local isolado, ou remoto).
 pub fn run(path: &Path) -> Result<i32, String> {
+    crate::cofre::sweep();
     let m = Manifesto::load(path)?;
     if m.url.is_some() {
         return crate::remoto::run(&m);

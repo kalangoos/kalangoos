@@ -214,7 +214,7 @@ pub fn save_chapters(path: &Path, ch: &[(f64, String)]) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(f, v.to_string());
+    let _ = kalango_files::replace_state(f, v.to_string());
 }
 
 /// Opens the app with a video, from `at` seconds ("Ir para 07:15" in the conversation).
@@ -1164,7 +1164,7 @@ impl VideoPlayer {
         if let Some(d) = f.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(f, v.to_string());
+        let _ = kalango_files::replace_state(f, v.to_string());
     }
 
     /// The chapters: frames taken across the video, the scene changes between them, each scene named by the local

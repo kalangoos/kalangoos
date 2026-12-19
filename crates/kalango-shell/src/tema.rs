@@ -92,7 +92,7 @@ pub fn salvar(t: &Tema) {
     }
     let v = json!({"estilo": t.estilo, "destaque": t.destaque, "cantos": t.cantos, "widgets_transparentes": t.widgets_transparentes,
         "desktop_files": t.desktop_files, "papel": t.papel, "papeis": t.papeis, "texto": t.texto, "contraste": t.contraste});
-    let _ = std::fs::write(p, serde_json::to_string_pretty(&v).unwrap_or_default());
+    let _ = kalango_files::replace_read(p, serde_json::to_string_pretty(&v).unwrap_or_default());
 }
 
 /// Whether this theme is light now ("automático": light from 7h to 19h).

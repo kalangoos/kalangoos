@@ -12,7 +12,11 @@ sed -i 's/^memoria_mb = .*/memoria_mb = 512/; s/^tempo_s = .*/tempo_s = 60/' /et
 modprobe loop 2>/dev/null; modprobe btrfs 2>/dev/null
 # um cofre de arquivo do usuário (a guarda precisa protegê-lo de agentes)
 mkdir -p /home/home/.local/share/kalango && echo '{"x":"segredo"}' > /home/home/.local/share/kalango/cofre.json && chown -R 1000:1000 /home/home/.local/share/kalango && chmod 600 /home/home/.local/share/kalango/cofre.json
-"$K" servir --config /etc/kalango/kalangod.toml > /tmp/kalangod.log 2>&1 &
+# (como quem o subisse do terminal da pessoa, na pasta dela: nada disto pode chegar ao que o kalangod roda como root)
+cd /home/home
+PATH="/home/home/.local/bin:$PATH" HOME=/home/home GI_TYPELIB_PATH=/home/home/tl PYTHONPATH=/home/home/py \
+  KALANGO_FLATPAK=/home/home/vm-flatpak KALANGOD_MOLI=/home/home/vm-moli KALANGO_QUALQUER=/home/home/vm-x "$K" servir --config /etc/kalango/kalangod.toml > /tmp/kalangod.log 2>&1 &
+cd /
 for i in $(seq 100); do [ -S /run/kalango/mcp.sock ] && break; sleep 0.1; done
 sleep 1
 echo "--- kalangod:"; head -5 /tmp/kalangod.log

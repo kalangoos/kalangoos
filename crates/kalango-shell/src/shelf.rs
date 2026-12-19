@@ -254,7 +254,7 @@ impl Shelf {
                 if let Some(d) = seen_file().parent() {
                     let _ = std::fs::create_dir_all(d);
                 }
-                let _ = std::fs::write(seen_file(), s.newest.get().to_string());
+                let _ = kalango_files::replace_state(seen_file(), s.newest.get().to_string());
                 if debug() {
                     eprintln!("debug prateleira: aberta ({} itens: {})", s.items.borrow().len(),
                         s.items.borrow().iter().take(5).map(|i| i.name()).collect::<Vec<_>>().join(", "));

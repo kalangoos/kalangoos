@@ -81,7 +81,7 @@ fn forget_old_names(flow: &str) {
     if o.is_empty() {
         let _ = std::fs::remove_file(&path);
     } else {
-        let _ = std::fs::write(&path, serde_json::to_string_pretty(&all).unwrap_or_default());
+        let _ = kalango_files::replace(&path, serde_json::to_string_pretty(&all).unwrap_or_default());
     }
 }
 

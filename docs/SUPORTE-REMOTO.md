@@ -94,8 +94,9 @@ Até lá, o agente só olha.
 ## Como o `kalangod` chama o Remote
 
 * O `kalangod` só executa o `kalango-remote` de `/usr/bin` ou `/usr/libexec/kalango`, e só se o arquivo aberto for de
-  root e não gravável por grupo ou outros; a pasta de cima também precisa ser de root e não gravável por outros (o
-  programa é iniciado pelo caminho, então só root consegue trocá-lo entre a conferência e a execução). Nunca
+  root e não gravável por grupo ou outros; todas as pastas acima dele, até a raiz, e os atalhos no caminho também precisam
+  ser de root e não graváveis por outros (o programa é iniciado pelo caminho, então só root consegue trocá-lo entre a
+  conferência e a execução; a regra é a do `trusted.rs`, a mesma de todo programa que o kalangod executa como root). Nunca
   `~/.local/bin` nem `/usr/local/bin`: um agente grava ali. `KALANGO_REMOTE` só vale no ambiente do próprio serviço e o
   arquivo precisa ser de quem roda o serviço e sem escrita de outros (usado pelos testes).
 * Quando o `kalangod` é root, o programa roda como a pessoa, com o ambiente limpo (`HOME`, `USER`, `PATH`, `LANG`,

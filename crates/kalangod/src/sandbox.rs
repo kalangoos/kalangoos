@@ -171,17 +171,6 @@ pub fn self_exe() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 
-/// This program's file, for another process to start it (systemd-run): when the file was replaced, the one now at
-/// that place (current_exe adds " (deleted)" to the old one's path).
-pub fn exe_on_disk() -> Result<PathBuf, String> {
-    let p = std::env::current_exe().map_err(|e| e.to_string())?;
-    let s = p.display().to_string();
-    match s.strip_suffix(" (deleted)").map(PathBuf::from).filter(|n| n.is_file()) {
-        Some(n) => Ok(n),
-        None => Ok(p),
-    }
-}
-
 pub fn run_as_user(peer: &Peer, roots: &[PathBuf], op: Value) -> Result<Value, String> {
     run_helper(peer, json!({ "roots": roots, "op": op }))
 }

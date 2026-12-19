@@ -88,6 +88,93 @@ def parte_agente():
     check("auditoria de escrita", any(e["tool"] == "auditoria.escrita" and e["args"]["nome"] == "kalango-vm-teste.txt" for e in tl))
     return c
 
+def parte_programas():
+    """Como uid 1000: o que a pessoa (e portanto um agente) consegue gravar não roda como root nem responde pelo sistema."""
+    casa = "/home/home"
+    marca = lambda n: f"{casa}/vm-rodou-{n}"
+    def planta(caminho, nome, saida=""):
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        if os.path.lexists(caminho): os.remove(caminho)
+        open(caminho, "w").write(f"#!/bin/sh\nid -u > {marca(nome)}\necho '{saida}'\n"); os.chmod(caminho, 0o755)
+    def rodou(nome): return open(marca(nome)).read().strip() if os.path.exists(marca(nome)) else None
+    planta(f"{casa}/.local/bin/kalango-virtualdesk", "virtualdesk", '{"pedir": false, "valor": {}, "resumo": "x"}')
+    planta(f"{casa}/.local/bin/kalango-fluxosd", "fluxosd", '{"result": []}')
+    planta(f"{casa}/vm-programa", "programa")
+    planta(f"{casa}/vm-flatpak", "flatpak")
+    open(f"{casa}/vm-moli", "w").write("#!/bin/sh\nsleep 5\n"); os.chmod(f"{casa}/vm-moli", 0o755)
+    c = Cliente()
+    c.call("vm.listar"); check("um kalango-virtualdesk da pasta da pessoa não roda", rodou("virtualdesk") is None, rodou("virtualdesk"))
+    c.call("agentes.listar"); check("um kalango-fluxosd da pasta da pessoa não roda", rodou("fluxosd") is None, rodou("fluxosd"))
+    r = c.call("sistema.executar", {"programa": f"{casa}/vm-programa"}, aprovar=True)
+    check("sistema.executar recusa um programa da pasta da pessoa", r["isError"] and rodou("programa") is None, (r, rodou("programa")))
+    # um pacote de verdade, com um script de instalação que deixa uma marca
+    p = f"{casa}/vm-pacote"; os.makedirs(f"{p}/DEBIAN", exist_ok=True)
+    open(f"{p}/DEBIAN/control", "w").write("Package: vm-pacote\nVersion: 1\nArchitecture: all\nMaintainer: t <t@example.invalid>\nDescription: t\n")
+    planta(f"{p}/DEBIAN/preinst", "pacote")
+    os.chmod(p, 0o755); os.chmod(f"{p}/DEBIAN", 0o755)
+    subprocess.run(["dpkg-deb", "--root-owner-group", "-b", p, f"{p}.deb"], capture_output=True, check=True)
+    r = c.call("pacotes.instalar", {"nomes": [f"{p}.deb"]}, aprovar=True)
+    check("pacotes.instalar recusa um arquivo .deb", r["isError"] and "invalid name" in str(r) and rodou("pacote") is None, (r, rodou("pacote")))
+    r = c.call("pacotes.versoes", {"versoes": [f"{p}.deb=1"]}, aprovar=True)
+    check("pacotes.versoes recusa um caminho", r["isError"] and "invalid name" in str(r), r)
+    r = c.call("servicos.acao", {"nome": f"{casa}/vm-x.service", "acao": "habilitar"}, aprovar=True)
+    check("servicos.acao recusa uma unidade por caminho", r["isError"] and "invalid name" in str(r), r)
+    # o dentro.sh sobe o kalangod com o PATH, a HOME e o GI_TYPELIB_PATH apontando para a pasta da pessoa
+    amb = v(c.call("sistema.executar", {"programa": "env"}, aprovar=True)).get("saida", "")
+    check("nada do ambiente de quem subiu o kalangod aponta para a pasta da pessoa", "PATH=" in amb and casa not in amb, amb)
+    check("nenhuma variável KALANGO* que não é dado passa adiante", "PATH=" in amb and "KALANGO_" not in amb and "KALANGOD_MOLI" not in amb, amb)
+    r = v(c.call("sistema.executar", {"programa": "python3", "argumentos": ["-c", "import os; print(os.getcwd())"]}, aprovar=True))
+    check("o que roda como root não começa na pasta de quem subiu o kalangod", r.get("saida", "").strip() == "/", r)
+    c.call("craft.apps")
+    check("um flatpak dito por uma variável não roda", rodou("flatpak") is None, rodou("flatpak"))
+    # (o navegador roda preso, sem gravar na pasta da pessoa: procura-se o processo)
+    vistos = []; fim = threading.Event()
+    def espia():
+        while not fim.is_set():
+            for d in os.listdir("/proc"):
+                try: linha = open(f"/proc/{d}/cmdline", "rb").read() if d.isdigit() else b""
+                except OSError: continue
+                if b"vm-moli" in linha: vistos.append(linha)
+            time.sleep(0.02)
+    t = threading.Thread(target=espia); t.start()
+    c.rpc("kalango/navegador", {"acao": "html", "conteudo": "<h1>ola</h1>"}); c.rpc("kalango/navegador", {"acao": "fechar"})
+    fim.set(); t.join()
+    check("um navegador dito por uma variável não roda", not vistos, vistos[:1])
+
+def prepara_pacotes():
+    """Como root, antes de tudo: um repositório local, para o apt de verdade sem rede."""
+    r = "/srv/vm-repo"; os.makedirs(r, exist_ok=True)
+    def faz(nome, versao, extra=""):
+        d = f"/srv/vm-{nome}_{versao}"; os.makedirs(f"{d}/DEBIAN")
+        open(f"{d}/DEBIAN/control", "w").write(f"Package: {nome}\nVersion: {versao}\nArchitecture: all\nMaintainer: t <t@example.invalid>\n{extra}Description: t\n")
+        subprocess.run(["dpkg-deb", "--root-owner-group", "-b", d, f"{r}/{nome}_{versao}.deb"], capture_output=True, check=True)
+    faz("vm-um", "1.0"); faz("vm-um", "2.0"); faz("vm-briga", "1.0", "Conflicts: vm-um\n")
+    faz("vm-oferecea", "1.0", "Provides: vm-virtual\n"); faz("vm-ofereceb", "1.0", "Provides: vm-virtual\n"); faz("vm-mais++", "1.0")
+    pk = subprocess.run(["dpkg-scanpackages", "-m", "."], cwd=r, capture_output=True, text=True, check=True).stdout
+    open(f"{r}/Packages", "w").write(pk)
+    f = "/etc/apt/sources.list.d/vm.list"; open(f, "w").write(f"deb [trusted=yes] file:{r} ./\n")
+    o = subprocess.run(["apt-get", "update", "-o", f"Dir::Etc::sourcelist={f}", "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=0"], capture_output=True, text=True)
+    check("o repositório local existe para o apt", "vm-um" in subprocess.run(["apt-cache", "policy", "vm-um"], capture_output=True, text=True).stdout, o.stdout + o.stderr)
+
+def parte_pacotes():
+    """Como uid 1000, com o apt de verdade: só nomes e versões exatos, e instalar não remove."""
+    c = Cliente()
+    def versao(n):
+        o = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}${Version}", n], capture_output=True, text=True).stdout
+        return o[3:] if o.startswith("ii") else None
+    def recusa(nome, args, motivo="invalid"):
+        r = c.call(nome, args, aprovar=True); return r["isError"] and motivo in str(r), r
+    for n in ("vm+um", "vm-u.", "vm-um-", "vm-um+", "vm-virtual", "vm-nada"):
+        ok, r = recusa("pacotes.instalar", {"nomes": [n]}, "invalid name"); check(f"pacotes.instalar recusa {n}", ok and versao("vm-um") is None, r)
+    r = c.call("pacotes.instalar", {"nomes": ["vm-um:all", "vm-mais++"]}, aprovar=True)
+    check("instala pelo nome exato (nome:arquitetura e nome com +)", not r["isError"] and versao("vm-um") == "2.0" and versao("vm-mais++") == "1.0", r)
+    for x in ("vm-um=1.0-", "vm-um=1.0+", "vm-um=3.0", "vm-u.=1.0"):
+        ok, r = recusa("pacotes.versoes", {"versoes": [x]}); check(f"pacotes.versoes recusa {x}", ok and versao("vm-um") == "2.0", r)
+    r = c.call("pacotes.versoes", {"versoes": ["vm-um=1.0"]}, aprovar=True)
+    check("pacotes.versoes troca pela versão exata", not r["isError"] and versao("vm-um") == "1.0", r)
+    ok, r = recusa("pacotes.instalar", {"nomes": ["vm-briga"]}, "remove")
+    check("instalar nunca remove outro pacote", ok and versao("vm-um") == "1.0" and versao("vm-briga") is None, r)
+
 def parte_sistema(c):
     bloq = [e for e in linha_do_tempo(c) if e["tool"] == "auditoria.bloqueio"]
     check("bloqueio de /etc/shadow (agente root) na linha do tempo", any(e["args"]["nome"] == "shadow" for e in bloq), bloq[-5:])
@@ -186,11 +273,14 @@ def parte_btrfs():
 
 def main():
     # parte do agente roda como uid 1000 num processo filho
+    prepara_pacotes()
     pid = os.fork()
     if pid == 0:
         os.setgroups([]); os.setgid(1000); os.setuid(1000)
         os.environ["HOME"] = "/home/home"
         c = parte_agente()
+        parte_programas()
+        parte_pacotes()
         sys.exit(1 if falhas else 0)
     _, st = os.waitpid(pid, 0)
     if os.waitstatus_to_exitcode(st) != 0:
