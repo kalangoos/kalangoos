@@ -738,7 +738,9 @@ impl Ui {
         if plataforma {
             self.comando.set_markup(&platform_box(tool, p));
         } else {
-            self.comando.set_text(&command_text(tool, &p["args"]));
+            // (packages: what apt says it will do, not only the names asked for)
+            let changes = kalango_i18n::package_changes(&p["cartao"]).map(|c| format!("\n\n{c}")).unwrap_or_default();
+            self.comando.set_text(&format!("{}{changes}", command_text(tool, &p["args"])));
         }
         let descricao = p["descricao"].as_str().unwrap_or("").to_string();
         let mut escopo = vec![descricao];

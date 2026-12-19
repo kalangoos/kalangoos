@@ -7,6 +7,8 @@
 //! Restaurar um ponto devolve o /etc ao estado do ponto (inclusive apagando o que foi criado depois) e reinstala ou
 //! remove pacotes até a lista bater. Antes de restaurar, um novo ponto é criado: a restauração também se desfaz.
 
+use crate::apt::AptPlan;
+use kalango_i18n::trf;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,8 +92,9 @@ impl Store<'_> {
         self.list().into_iter().find(|p| p.id == id)
     }
 
-    /// Cria um ponto. Em simulação, só descreve o que faria.
-    pub fn create(&self, descricao: &str, dry_run: bool) -> Result<Point, String> {
+    /// Cria um ponto. Em simulação, só descreve o que faria. `keep`: pontos que não saem para dar lugar a ele (os que esta
+    /// mesma ação vai usar).
+    pub fn create(&self, descricao: &str, dry_run: bool, keep: &[&str]) -> Result<Point, String> {
         let fs = fs_of(self.root);
         let tipo = if fs == "btrfs" && self.root == Path::new("/") && which("snapper") { "snapper" } else if fs == "btrfs" { "btrfs" } else { "arquivos" };
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -131,7 +134,7 @@ impl Store<'_> {
         match res {
             Ok(p) => {
                 std::fs::write(d.join("ponto.json"), serde_json::to_string_pretty(&p).unwrap()).map_err(|e| e.to_string())?;
-                self.prune();
+                self.prune(keep);
                 Ok(p)
             }
             Err(e) => {
@@ -142,12 +145,12 @@ impl Store<'_> {
     }
 
     /// Mantém só os `max` pontos mais recentes.
-    fn prune(&self) {
+    fn prune(&self, keep: &[&str]) {
         let list = self.list();
         if list.len() <= self.max {
             return;
         }
-        for p in &list[..list.len() - self.max] {
+        for p in list[..list.len() - self.max].iter().filter(|p| !keep.contains(&p.id.as_str())) {
             let _ = self.delete(p);
         }
     }
@@ -178,23 +181,30 @@ impl Store<'_> {
         }
     }
 
-    /// O que restaurar `id` faria: arquivos do /etc a apagar, trocar e recriar; pacotes a instalar e remover.
-    pub fn plan(&self, id: &str) -> Result<(Point, Value, PathBuf, PathBuf), String> {
-        let p = self.get(id).ok_or(kalango_i18n::trf("point {id} does not exist", &[("id", id.to_string())]))?;
-        let staging = self.state_dir.join("restaurando").join(&p.id);
-        let _ = std::fs::remove_dir_all(&staging);
-        let src = self.etc_source(&p, &staging)?;
-        let dst = self.root.join("etc");
-        let (old, new) = (tree(&src), tree(&dst));
-        let apagar: Vec<&String> = new.keys().filter(|k| !old.contains_key(*k)).collect();
-        let recriar: Vec<&String> = old.keys().filter(|k| !new.contains_key(*k)).collect();
-        let trocar: Vec<&String> = old.iter().filter(|(k, v)| new.get(*k).is_some_and(|n| n != *v)).map(|(k, _)| k).collect();
-        let (instalar, remover) = self.package_diff(&p)?;
-        let plano = json!({
-            "etc": {"apagar": apagar, "recriar": recriar, "trocar": trocar},
-            "pacotes": {"instalar": instalar, "remover": remover},
-        });
-        Ok((p, plano, src, staging))
+    /// O que restaurar `id` faria. O /etc do ponto fica à mão até o valor sair de cena.
+    fn prepare(&self, id: &str) -> Result<Prepared, String> {
+        let point = self.get(id).ok_or(kalango_i18n::trf("point {id} does not exist", &[("id", id.to_string())]))?;
+        // (one folder for each: two requests about the same point do not empty each other's)
+        let staging = Staging(self.state_dir.join("restaurando").join(format!("{id}-{}", crate::person_fs::random_name()?)));
+        let src = self.etc_source(&point, &staging.0)?;
+        let (old, new) = (tree(&src), tree(&self.root.join("etc")));
+        let files = crate::apt::Files {
+            erase: new.keys().filter(|k| !old.contains_key(*k)).cloned().collect(),
+            create: old.keys().filter(|k| !new.contains_key(*k)).cloned().collect(),
+            change: old.iter().filter(|(k, v)| new.get(*k).is_some_and(|n| n != *v)).map(|(k, _)| k.clone()).collect(),
+        };
+        let (install, remove) = self.package_diff(&point)?;
+        Ok(Prepared { point, files, install, remove, src, _staging: staging })
+    }
+
+    /// What going back to `id` does, whole, for the approval: the files of /etc, and the packages as apt answers with the
+    /// /etc of the point (its repositories, not today's).
+    pub fn approval_plan(&self, id: &str) -> Result<AptPlan, String> {
+        Ok(self.plan_of(&self.prepare(id)?))
+    }
+
+    fn plan_of(&self, p: &Prepared) -> AptPlan {
+        AptPlan::new(crate::apt::restore_commands(&p.install, &p.remove), Some(&p.src), self.state_dir).with_files(p.files.clone())
     }
 
     fn package_diff(&self, p: &Point) -> Result<(Vec<String>, Vec<String>), String> {
@@ -211,53 +221,139 @@ impl Store<'_> {
         Ok((instalar, remover))
     }
 
-    /// Restaura o ponto `id`. Devolve o plano executado.
-    pub fn restore(&self, id: &str, dry_run: bool) -> Result<Value, String> {
-        let (p, plano, src, staging) = self.plan(id)?;
-        if dry_run {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Ok(json!({"simulado": true, "ponto": p, "plano": plano}));
+    /// O que restaurar `id` mudaria, sem mudar nada. `simulate`: pergunta ao apt se os pacotes podem mesmo voltar.
+    pub fn preview(&self, id: &str, simulate: bool) -> Result<Value, String> {
+        let p = self.prepare(id)?;
+        let mut v = json!({"simulado": true, "ponto": p.point, "plano": p.told()});
+        if let Some(e) = simulate.then(|| self.plan_of(&p)).as_ref().and_then(AptPlan::error) {
+            v["impossivel"] = json!(e);
         }
+        Ok(v)
+    }
+
+    /// Restaura o ponto `id`, se o que isso faz agora ainda é o que foi aprovado; um erro: nada mudou. Se parar no meio, o
+    /// /etc volta a ser o de antes, e o resultado diz (`falhou`) o que aconteceu.
+    /// `asked_by`: who is told if kalangod itself ends before the end.
+    pub fn restore(&self, id: &str, approved: &AptPlan, asked_by: &Value) -> Result<Value, String> {
+        let turn = crate::apt::turn();
+        let p = self.prepare(id)?;
+        let plan = self.plan_of(&p);
+        if let Some(e) = plan.error() {
+            return Err(e.to_string());
+        }
+        if plan.hash() != approved.hash() {
+            return Err(crate::apt::changed_since());
+        }
+        // a própria restauração vira desfazível: guarda o estado de agora antes
+        let before = self.create(&trf("before restoring {id}", &[("id", id.to_string())]), false, &[id])?;
+        let mut v = json!({"ponto": p.point, "plano": p.told(), "ponto_anterior": before.id});
+        let _under_way = UnderWay::new(self.state_dir, json!({"ponto": id, "anterior": before.id, "pedido": asked_by}))?;
+        let (mut output, mut vanished, mut unlisted, mut packages_changed) = (String::new(), Vec::new(), Vec::new(), false);
+        let done = self.put_etc(&p).and_then(|_| plan.commands().iter().try_for_each(|cmd| {
+            let r = crate::apt::run(&turn, &plan, cmd, self.state_dir)?;
+            packages_changed |= !r.nothing_changed();
+            output += &r.output;
+            vanished.extend(r.vanished);
+            unlisted.extend(r.unlisted);
+            r.error.map_or(Ok(()), Err)
+        }));
+        if !vanished.is_empty() {
+            v["sumiram"] = json!(vanished);
+        }
+        if !unlisted.is_empty() {
+            v["fora_do_cartao"] = json!(unlisted);
+        }
+        v["saida_pacotes"] = json!(output);
+        if let Err(e) = done {
+            // (what could not be changed, such as an immutable file, could not be put back either, and is as it was)
+            let back = self.prepare(&before.id).and_then(|b| self.put_etc(&b).or_else(|e| self.prepare(&before.id)?.files.is_empty().then_some(()).ok_or(e)));
+            v["falhou"] = json!(match back {
+                Ok(()) if !packages_changed => return Err(trf("going back to the point failed, and everything is as it was: {error}", &[("error", e)])),
+                Ok(()) => trf("going back to the point failed: {error}. The files of /etc are as they were, but some packages changed", &[("error", e)]),
+                Err(other) => trf("going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}", &[("error", e), ("other", other)]),
+            });
+        }
+        Ok(v)
+    }
+
+    /// Makes /etc the one of the point.
+    fn put_etc(&self, p: &Prepared) -> Result<(), String> {
         let dst = self.root.join("etc");
         // 1. apaga o que não existia no ponto (mais fundo primeiro)
-        let mut apagar: Vec<String> = plano["etc"]["apagar"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
-        apagar.sort_by_key(|k| std::cmp::Reverse(k.matches('/').count()));
-        for rel in &apagar {
+        let mut erase = p.files.erase.clone();
+        erase.sort_by_key(|k| std::cmp::Reverse(k.matches('/').count()));
+        for rel in &erase {
             let t = dst.join(rel);
-            let md = std::fs::symlink_metadata(&t);
-            let _ = match md {
+            match std::fs::symlink_metadata(&t) {
                 Ok(m) if m.is_dir() => std::fs::remove_dir_all(&t),
                 Ok(_) => std::fs::remove_file(&t),
                 Err(_) => Ok(()),
-            };
+            }.map_err(|e| format!("{}: {e}", t.display()))?;
         }
         // 2. copia o conteúdo do ponto por cima, preservando dono, modo, horários e links
-        run("cp", &["-a", "--reflink=auto", "--remove-destination", "-T", &src.to_string_lossy(), &dst.to_string_lossy()])?;
-        let _ = std::fs::remove_dir_all(&staging);
-        // 3. pacotes
-        let mut saida_pacotes = String::new();
-        let rem: Vec<&str> = plano["pacotes"]["remover"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let ins: Vec<&str> = plano["pacotes"]["instalar"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        if !rem.is_empty() {
-            let mut a = vec!["remove", "-y", "-q"];
-            a.extend(&rem);
-            saida_pacotes += &apt(&a)?;
-        }
-        if !ins.is_empty() {
-            let mut a = vec!["install", "-y", "-q", "--allow-downgrades", "--no-install-recommends"];
-            a.extend(&ins);
-            saida_pacotes += &apt(&a)?;
-        }
-        Ok(json!({"ponto": p, "plano": plano, "saida_pacotes": saida_pacotes}))
+        run("cp", &["-a", "--reflink=auto", "--remove-destination", "-T", &p.src.to_string_lossy(), &dst.to_string_lossy()]).map(|_| ())
     }
 }
 
-fn apt(args: &[&str]) -> Result<String, String> {
-    let o = kalango_proc::command("apt-get").args(args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
-    if !o.status.success() {
-        return Err(format!("apt-get {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim()));
+/// A restore under way, written down while it lasts: what is left of one that kalangod did not live to finish.
+struct UnderWay(PathBuf);
+
+const UNDER_WAY: &str = "restauracao-em-andamento.json";
+
+impl UnderWay {
+    fn new(state_dir: &Path, what: Value) -> Result<UnderWay, String> {
+        let f = state_dir.join(UNDER_WAY);
+        let io = |e: std::io::Error| format!("{}: {e}", f.display());
+        std::fs::write(&f, what.to_string()).and_then(|_| std::fs::File::open(&f)?.sync_all()).map_err(io)?;
+        Ok(UnderWay(f))
     }
-    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+impl Drop for UnderWay {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// When kalangod starts: the restore it did not finish, if any (`{ponto, anterior, pedido}`), and the copies of /etc and the
+/// package folders of work that ended with it go away.
+pub fn unfinished(state_dir: &Path) -> Option<Value> {
+    let _ = std::fs::remove_dir_all(state_dir.join("restaurando"));
+    for e in std::fs::read_dir(state_dir).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with("apt-") && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let f = UnderWay(state_dir.join(UNDER_WAY));
+    let text = std::fs::read_to_string(&f.0).ok()?;
+    Some(serde_json::from_str(&text).unwrap_or_default())
+}
+
+/// A restore point ready to be put back.
+struct Prepared {
+    point: Point,
+    files: crate::apt::Files,
+    install: Vec<String>,
+    remove: Vec<String>,
+    src: PathBuf,
+    _staging: Staging,
+}
+
+impl Prepared {
+    fn told(&self) -> Value {
+        json!({
+            "etc": {"apagar": self.files.erase, "recriar": self.files.create, "trocar": self.files.change},
+            "pacotes": {"instalar": self.install, "remover": self.remove},
+        })
+    }
+}
+
+struct Staging(PathBuf);
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Árvore de arquivos relativa a `base`, com uma "assinatura" de cada entrada (tipo, modo, dono, tamanho, conteúdo).
@@ -296,4 +392,48 @@ fn fnv(b: &[u8]) -> u64 {
         h = h.wrapping_mul(0x100000001b3);
     }
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restore_that_did_not_end_is_known_at_the_next_start() {
+        let d = tempfile::tempdir().unwrap();
+        for f in ["restaurando/p1-x/etc", "apt-123/archives", "pontos/p1"] {
+            std::fs::create_dir_all(d.path().join(f)).unwrap();
+        }
+        let left = || ["restaurando", "apt-123", "pontos/p1", UNDER_WAY].map(|f| d.path().join(f).exists());
+        std::mem::forget(UnderWay::new(d.path(), json!({"ponto": "p1", "anterior": "p2", "pedido": {"uid": 1000}})).unwrap());
+        assert_eq!(unfinished(d.path()).unwrap()["anterior"], "p2");
+        assert_eq!(left(), [false, false, true, false]);
+        assert!(unfinished(d.path()).is_none(), "told once");
+        drop(UnderWay::new(d.path(), json!({})).unwrap());
+        assert!(unfinished(d.path()).is_none(), "one that ended leaves nothing");
+    }
+
+    /// A file that cannot be deleted is an error, not an "ok" with it still there.
+    #[test]
+    fn a_file_that_stays_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let (root, state) = (d.path().join("root"), d.path().join("state"));
+        std::fs::create_dir_all(root.join("etc/closed")).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(root.join("etc/kept"), "1").unwrap();
+        let store = Store { root: &root, state_dir: &state, max: 5 };
+        let point = store.create("x", false, &[]).unwrap();
+        std::fs::write(root.join("etc/closed/new"), "2").unwrap();
+        let mode = |m: u32| std::fs::set_permissions(root.join("etc/closed"), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let r = store.prepare(&point.id).and_then(|p| store.put_etc(&p));
+        mode(0o755);
+        assert!(r.unwrap_err().contains("closed/new") && root.join("etc/closed/new").exists());
+        store.prepare(&point.id).and_then(|p| store.put_etc(&p)).unwrap();
+        assert!(!root.join("etc/closed/new").exists());
+    }
 }
