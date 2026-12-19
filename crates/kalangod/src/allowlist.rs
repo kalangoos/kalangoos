@@ -299,7 +299,7 @@ impl Store {
     }
 
     /// The account starts again from nothing (the guest): its folders and the grants of its tasks go.
-    pub fn forget(&self, uid: u32) {
+    pub fn forget_account(&self, uid: u32) {
         let mut g = self.projects.lock().unwrap();
         g.retain(|p| p.uid != uid);
         let all = g.clone();

@@ -205,7 +205,7 @@ impl Approvals {
     }
 
     /// The account starts again from nothing (the guest): its "always" answers go.
-    pub fn forget(&self, uid: u32) {
+    pub fn forget_account(&self, uid: u32) {
         let mut g = self.inner.lock().unwrap();
         g.standing.retain(|s| s.uid != uid);
         let all = g.standing.clone();

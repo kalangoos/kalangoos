@@ -468,12 +468,12 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
             let uid = params.get("uid").and_then(Value::as_u64).and_then(|u| u32::try_from(u).ok()).filter(|u| *u != 0);
             match uid {
                 Some(uid) if peer.uid == 0 => {
-                    st.approvals.forget(uid);
-                    st.folders.forget(uid);
+                    st.approvals.forget_account(uid);
+                    st.folders.forget_account(uid);
                     st.timeline.append(crate::timeline::Entry {
                         id: 0, time: 0, caller: peer.exe.clone(), uid: 0, pid: peer.pid, tool: crate::timeline::STARTS_AGAIN.into(), level: "auditoria".into(),
                         args: json!({"uid": uid}), status: "ok".into(), summary: kalango_i18n::tr("the guest left, and nothing of it stays").into(),
-                        inverse: None, restore_point: None, miniatura: None, startup: None,
+                        inverse: None, restore_point: None, miniatura: None, startup: None, d1: None,
                     });
                     ok(id, json!({"esquecido": uid}))
                 }

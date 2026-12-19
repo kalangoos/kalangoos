@@ -117,7 +117,7 @@ mod tests {
         let t = Timeline::open(d.path()).unwrap();
         let add = |uid: u32, tool: &str, args: Value| {
             t.append(Entry { id: 0, time: 0, caller: "x".into(), uid, pid: 1, tool: tool.into(), level: "usuario".into(), args, status: "ok".into(), summary: String::new(),
-                inverse: None, restore_point: None, miniatura: None, startup: None })
+                inverse: None, restore_point: None, miniatura: None, startup: None, d1: None })
         };
         let (first, person) = (add(997, "arquivos.mover", Value::Null), add(1000, "arquivos.mover", Value::Null));
         // (only root's record counts: a guest does not write off its own actions)
