@@ -106,6 +106,12 @@ pub fn update(f: impl FnOnce(&mut Policy)) -> Policy {
     p
 }
 
+/// The volume, at each step of its slider (kept.rs).
+pub fn slide_volume(v: f64) {
+    let p = Policy { volume: v, ..read() };
+    crate::configuracoes::save_while_dragging("notifications", serde_json::to_value(p).unwrap_or(Value::Null));
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     Banner { sound: bool },
@@ -182,13 +188,16 @@ pub fn route_name(r: Route) -> &'static str {
 pub fn log(app: &str, icon: &str, r: Route) {
     let now = gtk::glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0);
     let p = log_path();
-    let keep: String = std::fs::read_to_string(&p).unwrap_or_default().lines()
-        .filter(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| v["t"].as_i64()).is_some_and(|t| t > now - 7 * 86_400))
-        .map(|l| format!("{l}\n")).collect();
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(&p, keep + &json!({"t": now, "app": app, "icone": icon, "rota": route_name(r)}).to_string() + "\n");
+    let (app, icon) = (app.to_string(), icon.to_string());
+    crate::kept::note(p.clone(), move || {
+        let keep: String = std::fs::read_to_string(&p).unwrap_or_default().lines()
+            .filter(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| v["t"].as_i64()).is_some_and(|t| t > now - 7 * 86_400))
+            .map(|l| format!("{l}\n")).collect();
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        kalango_files::replace_state(&p, keep + &json!({"t": now, "app": app, "icone": icon, "rota": route_name(r)}).to_string() + "\n")
+    });
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

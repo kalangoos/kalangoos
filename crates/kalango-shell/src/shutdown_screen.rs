@@ -40,7 +40,7 @@ fn keep_interrupted(pedido: &str, passos: usize, rotina: Option<&str>) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, serde_json::to_vec_pretty(&v).unwrap_or_default());
+    let _ = kalango_files::replace_state(&p, serde_json::to_vec_pretty(&v).unwrap_or_default());
 }
 
 /// The request to give the agent to continue one that a shutdown stopped.

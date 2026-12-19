@@ -818,7 +818,7 @@ fn fetch_rates() -> Result<HashMap<String, f64>, String> {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, serde_json::json!({"buscado": today, "base": "EUR", "rates": rates}).to_string());
+    let _ = kalango_files::replace_state(&p, serde_json::json!({"buscado": today, "base": "EUR", "rates": rates}).to_string());
     Ok(rates)
 }
 

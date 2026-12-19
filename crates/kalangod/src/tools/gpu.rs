@@ -243,7 +243,7 @@ fn iommu_change(c: &Ctx, add: bool) -> Result<Out, String> {
     if !c.cfg.dry_run {
         if add {
             std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-            std::fs::write(path, iommu_cfg(&args)).map_err(|e| format!("{IOMMU_CFG}: {e}"))?;
+            kalango_files::replace(path, iommu_cfg(&args)).map_err(|e| format!("{IOMMU_CFG}: {e}"))?;
         } else if had {
             std::fs::remove_file(path).map_err(|e| format!("{IOMMU_CFG}: {e}"))?;
         }

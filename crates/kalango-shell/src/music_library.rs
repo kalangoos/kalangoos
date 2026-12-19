@@ -148,7 +148,7 @@ pub fn scan() -> Vec<Track> {
     }).collect();
     out.sort_by_key(|t| (t.artist.to_lowercase(), t.album.to_lowercase(), t.label().to_lowercase()));
     let _ = std::fs::create_dir_all(cache_dir());
-    let _ = std::fs::write(&cache_file, serde_json::to_string(&out).unwrap_or_default());
+    let _ = kalango_files::replace_state(&cache_file, serde_json::to_string(&out).unwrap_or_default());
     out
 }
 
@@ -162,7 +162,7 @@ pub fn waveform(t: &Track) -> Vec<f32> {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&f, serde_json::to_string(&v).unwrap_or_default());
+    let _ = kalango_files::replace_state(&f, serde_json::to_string(&v).unwrap_or_default());
     v
 }
 
@@ -210,13 +210,16 @@ pub fn favourites() -> Vec<PathBuf> {
 }
 
 pub fn set_favourite(p: &Path, on: bool) {
-    let mut v = favourites();
-    v.retain(|x| x != p);
-    if on {
-        v.insert(0, p.to_path_buf());
-    }
-    let _ = std::fs::create_dir_all(data_dir());
-    let _ = std::fs::write(favourites_file(), serde_json::to_string_pretty(&v).unwrap_or_default());
+    let p = p.to_path_buf();
+    crate::kept::change(favourites_file(), move || {
+        let mut v = favourites();
+        v.retain(|x| *x != p);
+        if on {
+            v.insert(0, p);
+        }
+        let _ = std::fs::create_dir_all(data_dir());
+        kalango_files::replace_read_as::<Vec<PathBuf>>(favourites_file(), serde_json::to_string_pretty(&v).unwrap_or_default())
+    });
 }
 
 /// The mixes the agent made and the person kept (name, line, tracks).
@@ -236,11 +239,14 @@ pub fn mixes() -> Vec<Mix> {
 }
 
 pub fn keep_mix(m: &Mix) {
-    let mut v = mixes();
-    v.retain(|x| x.title != m.title);
-    v.insert(0, m.clone());
-    let _ = std::fs::create_dir_all(data_dir());
-    let _ = std::fs::write(mixes_file(), serde_json::to_string_pretty(&v).unwrap_or_default());
+    let m = m.clone();
+    crate::kept::change(mixes_file(), move || {
+        let mut v = mixes();
+        v.retain(|x| x.title != m.title);
+        v.insert(0, m);
+        let _ = std::fs::create_dir_all(data_dir());
+        kalango_files::replace_read_as::<Vec<Mix>>(mixes_file(), serde_json::to_string_pretty(&v).unwrap_or_default())
+    });
 }
 
 /// "3:24"
