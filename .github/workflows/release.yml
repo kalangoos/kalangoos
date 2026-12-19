@@ -48,6 +48,10 @@ on:
         description: "Só constrói as peças e grava os caches (sem montar a ISO nem os binários); use depois de mesclar na main"
         type: boolean
         default: false
+      somente-kernel:
+        description: "Só compila o kernel deste ramo e guarda os pacotes por 3 dias (sem as outras peças, a ISO ou publicação)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -67,7 +71,7 @@ env:
 jobs:
   binarios:
     name: Binários (linux x86_64)
-    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6') }}
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || inputs.somente-kernel || github.event.schedule == '40 3 * * 0,2-6') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -181,10 +185,22 @@ jobs:
           ln -s /mnt/kernel-src kernel/src
           v=$(find kernel -maxdepth 1 -name 'config-*' -printf '%f\n' | sed 's/^config-//' | sort -V | tail -1)
           KALANGO_KERNEL_SEM_DBG=1 kernel/build.sh "$v" || { tail -80 "kernel/out/build-$v.log"; exit 1; }
-          rm -f kernel/out/linux-headers-*.deb kernel/out/linux-libc-dev_*.deb
+          # (the headers stay: a driver built on the installed system, such as NVIDIA's, compiles against exactly these)
+          rm -f kernel/out/linux-libc-dev_*.deb
+          ls -l kernel/out/*.deb
+      - name: Guardar os pacotes do kernel
+        if: inputs.somente-kernel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kernel
+          path: kernel/out/*.deb
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
 
   niri:
     name: Peça da imagem (niri)
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -239,6 +255,7 @@ jobs:
 
   llama:
     name: Peça da imagem (llama.cpp e Moli)
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -286,6 +303,7 @@ jobs:
 
   remote:
     name: Kalango Remote
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -369,6 +387,7 @@ jobs:
 
   audio:
     name: Kalango Audio
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -420,6 +439,7 @@ jobs:
 
   mind:
     name: Kalango Mind
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -481,6 +501,7 @@ jobs:
 
   rootfs:
     name: Raiz de pacotes do Ubuntu
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -534,7 +555,7 @@ jobs:
   imagem:
     name: ISO (montar e instalar numa VM)
     needs: [binarios, kernel, niri, llama, remote, audio, mind, rootfs]
-    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6') }}
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || inputs.somente-kernel || github.event.schedule == '40 3 * * 0,2-6') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
