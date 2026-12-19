@@ -283,7 +283,7 @@ static ROOTS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
 /// A folder opened without following any link on the way, beneath the allowed folder that holds it (`openat2`
 /// RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH from that folder's own descriptor), created when asked: what is then done
 /// in it happens in that very folder, even if a link is put on the path after kalangod checked it.
-fn open_dir_nofollow(dir: &Path, create: bool) -> Result<std::os::fd::OwnedFd, String> {
+pub fn open_dir_nofollow(dir: &Path, create: bool) -> Result<std::os::fd::OwnedFd, String> {
     use nix::fcntl::{openat2, OFlag, OpenHow, ResolveFlag};
     use std::os::fd::{AsRawFd, FromRawFd};
     let flags = OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
@@ -317,17 +317,17 @@ fn open_dir_nofollow(dir: &Path, create: bool) -> Result<std::os::fd::OwnedFd, S
     }
 }
 
-/// Puts what is in `from` (a staging folder no agent reaches) into `to`, from folder descriptors opened without
+/// Puts what is in `from` (a staging folder no agent reaches, opened) into `to`, from folder descriptors opened without
 /// following links (`open_dir_nofollow`) and with `renameat2(RENAME_NOREPLACE)`: whatever an agent turned into a link
 /// on the way since the check, nothing is written through it. What already exists at the destination is kept (the
-/// import's "ignore existing"); folders on both sides are merged. Same filesystem (both in the home). Returns how many
-/// entries were put in place.
-pub fn merge_tree(from: &Path, to: &Path) -> Result<usize, String> {
-    use std::os::fd::AsRawFd;
-    let df = open_dir_nofollow(from, false)?;
-    let dt = open_dir_nofollow(to, true)?;
+/// import's "ignore existing"); folders on both sides are merged. Same filesystem (both in the home). The folders the
+/// destination still misses are made with the person's rights, and so theirs (`owner`: their uid and gid). Returns how
+/// many entries were put in place.
+pub fn merge_tree(df: &std::os::fd::OwnedFd, to: &Path, owner: (u32, u32)) -> Result<usize, String> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let dt = crate::person_fs::as_person(owner.0, owner.1, || open_dir_nofollow(to, true))?;
     let mut n = 0;
-    for e in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?.flatten() {
+    for e in std::fs::read_dir(format!("/proc/self/fd/{}", df.as_raw_fd())).map_err(|e| format!("{}: {e}", to.display()))?.flatten() {
         let name = e.file_name();
         match nix::fcntl::renameat2(Some(df.as_raw_fd()), name.as_os_str(), Some(dt.as_raw_fd()), name.as_os_str(), nix::fcntl::RenameFlags::RENAME_NOREPLACE) {
             Ok(()) => n += 1,
@@ -336,10 +336,12 @@ pub fn merge_tree(from: &Path, to: &Path) -> Result<usize, String> {
                     && nix::sys::stat::fstatat(Some(dt.as_raw_fd()), name.as_os_str(), nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
                         .map(|st| st.st_mode & libc::S_IFMT == libc::S_IFDIR).unwrap_or(false);
                 if both_dirs {
-                    n += merge_tree(&from.join(&name), &to.join(&name))?;
+                    let flags = nix::fcntl::OFlag::O_RDONLY | nix::fcntl::OFlag::O_DIRECTORY | nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_CLOEXEC;
+                    let sub = nix::fcntl::openat(Some(df.as_raw_fd()), name.as_os_str(), flags, nix::sys::stat::Mode::empty()).map_err(|e| format!("{}: {e}", to.join(&name).display()))?;
+                    n += merge_tree(&unsafe { std::os::fd::OwnedFd::from_raw_fd(sub) }, &to.join(&name), owner)?;
                 }
             }
-            Err(err) => return Err(format!("{} → {}: {err}", from.join(&name).display(), to.join(&name).display())),
+            Err(err) => return Err(format!("{}: {err}", to.join(&name).display())),
         }
     }
     Ok(n)
@@ -701,7 +703,7 @@ mod path_tests {
         std::fs::write(dest.join("velho.txt"), "da pessoa").unwrap();
         std::fs::create_dir_all(h.join(".config/autostart")).unwrap();
         symlink(h.join(".config/autostart"), dest.join("Links")).unwrap();
-        let r = merge_tree(&st, &dest);
+        let r = merge_tree(&std::fs::File::open(&st).unwrap().into(), &dest, (peer.uid, peer.gid));
         assert_eq!(std::fs::read_to_string(dest.join("novo.txt")).unwrap(), "novo");
         assert_eq!(std::fs::read_to_string(dest.join("velho.txt")).unwrap(), "da pessoa", "what exists stays");
         assert_eq!(std::fs::read_to_string(dest.join("Fotos/a.png")).unwrap(), "a");

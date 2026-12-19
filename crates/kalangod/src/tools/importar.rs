@@ -247,7 +247,8 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
         Some(r) => r.with_file_name("casa"),
         None => c.peer.home.clone(),
     };
-    let owner = format!("{}:{}", c.peer.uid, c.peer.gid);
+    let (uid, gid) = (c.peer.uid, c.peer.gid);
+    let owner = format!("{uid}:{gid}");
     // what goes where: the folders into the caller's own, a browser profile only where there is none yet
     let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut skipped = Vec::new();
@@ -277,6 +278,14 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
             }
         }
     }
+    // only folders really in the other disk: a link there can lead to this computer's own files, which root would read
+    plan.retain(|(from, _)| {
+        let ok = crate::person_fs::open_beneath(&root, if from.is_dir() { from } else { from.parent().unwrap_or(from) }).is_ok();
+        if !ok {
+            skipped.push(from.display().to_string());
+        }
+        ok
+    });
     // every destination in this home and outside its protected folders, wherever a link there leads: the folders'
     // places come from ~/.config/user-dirs.dirs, which an agent can write, and the copy runs as root (an
     // XDG_DOCUMENTS_DIR in ~/.config/kalango, in /etc, or a Documents that is a link to them, would put files there)
@@ -290,10 +299,9 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
         ok
     });
     let commands: Vec<String> = plan.iter().map(|(f, t)| format!("rsync -a --ignore-existing --chown={owner} {}{} {}", f.display(), if f.is_dir() { "/" } else { "" }, t.display())).collect();
-    let uid = c.peer.uid;
-    // the copy lands first in a staging folder in the person's protected state (~/.local/state/kalango: no agent
-    // reaches it) and is then put in place by `merge_tree`, from folder descriptors opened without following links:
-    // rsync runs as root and would follow a link an agent put on the destination's path meanwhile
+    // the copy lands first in a folder only root can enter, inside the person's protected state (~/.local/state/kalango,
+    // on the same disk as the rest of the home), and is then put in place by `merge_tree`, from folder descriptors opened
+    // without following links: rsync runs as root and would follow a link put on a path of the person's meanwhile
     let staging = c.peer.home.join(".local/state/kalango/importar");
     let summary = trf("bringing {n} folders from {system}", &[("n", plan.len().to_string()), ("system", system.clone())]);
     if c.cfg.dry_run {
@@ -312,21 +320,28 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
             .and_then(|o| o.split_whitespace().next().and_then(|n| n.parse().ok())).unwrap_or(0)).sum();
         let mut done = 0u64;
         let mut error = None;
-        for (i, (from, to)) in total_plan.iter().enumerate() {
-            let piece_dir = staging.join(format!("{}-{i}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&piece_dir);
-            if std::fs::create_dir_all(&piece_dir).is_err() {
-                error = Some(piece_dir.display().to_string());
-                break;
+        for (from, to) in total_plan.iter() {
+            // a folder's content goes into the staging's "conteudo"; a single file goes in under its own name
+            let file = from.file_name().filter(|_| !from.is_dir());
+            let (source, piece) = match (crate::person_fs::open_beneath(&root, if file.is_some() { from.parent().unwrap_or(from) } else { from }), crate::person_fs::RootStaging::new(&staging, uid, gid)) {
+                (Ok(s), Ok(p)) if std::fs::create_dir(p.path().join("conteudo")).is_ok() => (s, p),
+                (s, p) => {
+                    error = Some(s.err().or(p.err()).unwrap_or_else(|| staging.display().to_string()));
+                    break;
+                }
+            };
+            let mut cmd = kalango_proc::command("rsync");
+            let mut src_arg = crate::person_fs::inherit(&mut cmd, &source).join("").into_os_string();
+            let mut staged_to = std::ffi::OsString::from("conteudo/");
+            if let Some(f) = file {
+                src_arg.push(f);
+                staged_to.push(to.file_name().unwrap_or_default());
             }
-            let _ = exec("chown", &[&owner, &staging.display().to_string(), &piece_dir.display().to_string()]);
-            let src_arg = format!("{}{}", from.display(), if from.is_dir() { "/" } else { "" });
-            // (a folder's content goes into the piece folder; a single file goes in under its own name)
-            let staged_to = if from.is_dir() { piece_dir.clone() } else { piece_dir.join(to.file_name().unwrap_or_default()) };
-            let child = kalango_proc::command("rsync").args(["-a", "--ignore-existing", &format!("--chown={owner}"), "--info=progress2", "--no-inc-recursive", &src_arg, &staged_to.display().to_string()])
-                .env("LC_ALL", "C").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
+            // (files, folders and links only: a device node of the other disk, the person's here, would open this one's)
+            let child = cmd.args(["-a", "--no-devices", "--no-specials", "--ignore-existing", &format!("--chown={owner}"), "--info=progress2", "--no-inc-recursive"]).arg(&src_arg).arg(&staged_to)
+                .current_dir(piece.path()).env("LC_ALL", "C").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
             let Ok(mut child) = child else { error = Some("rsync".to_string()); break };
-            let mut piece = 0u64;
+            let mut copied = 0u64;
             if let Some(out) = child.stdout.take() {
                 use std::io::Read;
                 // progress2 rewrites one line with \r: "  1,234,567  12%  ..."
@@ -335,8 +350,8 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
                     if b == b'\r' || b == b'\n' {
                         let line = String::from_utf8_lossy(&buf).to_string();
                         if let Some(n) = line.split_whitespace().next().and_then(|n| n.replace(',', "").parse::<u64>().ok()) {
-                            piece = n;
-                            write_status(uid, &json!({"fase": "copiando", "feito": done + piece, "total": total, "atual": to.display().to_string()}));
+                            copied = n;
+                            write_status(uid, &json!({"fase": "copiando", "feito": done + copied, "total": total, "atual": to.display().to_string()}));
                         }
                         buf.clear();
                     } else {
@@ -345,12 +360,9 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
                 }
             }
             let ok = child.wait().map(|s| s.success() || s.code() == Some(23) || s.code() == Some(24)).unwrap_or(false);
-            done += piece;
+            done += copied;
             // into place: a folder merged into its destination, a file into its folder (never over what is there)
-            let placed = if from.is_dir() { crate::sandbox::merge_tree(&piece_dir, to) } else { crate::sandbox::merge_tree(&piece_dir, to.parent().unwrap_or(to)) };
-            let _ = std::fs::remove_dir_all(&piece_dir);
-            // (a folder the merge had to make is the person's; -h: a link is never followed)
-            let _ = exec("chown", &["-h", &owner, &(if from.is_dir() { to.as_path() } else { to.parent().unwrap_or(to) }).display().to_string()]);
+            let placed = piece.open("conteudo").and_then(|d| crate::sandbox::merge_tree(&d, if file.is_none() { to } else { to.parent().unwrap_or(to) }, (uid, gid)));
             if !ok || placed.is_err() {
                 error = Some(to.display().to_string());
             }

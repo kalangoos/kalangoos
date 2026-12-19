@@ -324,11 +324,8 @@ fn copiar(c: &Ctx, a: &Value) -> Result<Out, String> {
         // puts it in place without following links (`arquivos::put_in_place`): VirtualDesk follows a link on the path
         let dest = PathBuf::from(s(&a, "para")?);
         let name = dest.file_name().ok_or_else(|| tr("path without a name").to_string())?.to_os_string();
-        let staging = c.peer.home.join(".local/state/kalango/vm-copias").join(format!("{}-{}", std::process::id(), crate::timeline::now()));
-        std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
-        if nix::unistd::geteuid().is_root() {
-            let _ = nix::unistd::chown(&staging, Some(nix::unistd::Uid::from_raw(c.peer.uid)), Some(nix::unistd::Gid::from_raw(c.peer.gid)));
-        }
+        // (made and removed with the person's own rights: whatever is on the way there, root touches nothing)
+        let staging = crate::person_fs::new_person_dir(&c.peer.home.join(".local/state/kalango/vm-copias"), c.peer.uid, c.peer.gid)?;
         let staged = staging.join(&name);
         a["para"] = json!(staged);
         let out = call(c, "vm.copiar_arquivo", &a);
@@ -336,7 +333,7 @@ fn copiar(c: &Ctx, a: &Value) -> Result<Out, String> {
             Ok(_) if staged.exists() => crate::tools::arquivos::put_in_place(c, &staged, &dest).map(|_| ()),
             _ => Ok(()),
         };
-        let _ = std::fs::remove_dir_all(&staging);
+        crate::person_fs::remove_person_dir(&staging, c.peer.uid, c.peer.gid);
         placed?;
         return out;
     }
