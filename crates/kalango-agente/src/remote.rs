@@ -14,7 +14,7 @@ use kalango_i18n::{tr, tr_model, trf, trf_model};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub const TOOL: &str = "remoto.conectar";
@@ -179,7 +179,7 @@ pub fn propose(args: &Value, on_status: &dyn Fn(String)) -> (bool, String) {
     plan["deadline"] = json!(deadline_unix());
     let device = plan["device"].as_str().unwrap_or("").to_string();
     on_status(tr("waiting for you to decide on the plan in Kalango Remote…").to_string());
-    let mut child = match Command::new(program()).args(["agent-plan", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+    let mut child = match kalango_proc::command(program()).args(["agent-plan", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => return (false, trf_model("could not start Kalango Remote: {error}", &[("error", e.to_string())])),
     };
