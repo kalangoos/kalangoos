@@ -7,6 +7,7 @@ license.workspace = true
 description = "KalangoOS · tela de entrada (greeter do greetd): escolher a pessoa, a senha e a sessão"
 
 [dependencies]
+kalango-files = { path = "../kalango-files" }
 gtk = { package = "gtk4", version = "0.9", features = ["v4_14"] }
 gtk4-layer-shell = "0.5"
 serde_json = "1"

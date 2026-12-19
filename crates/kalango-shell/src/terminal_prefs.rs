@@ -220,6 +220,15 @@ fn segmented(options: &[(&'static str, String)], current: &str, on_pick: impl Fn
 
 /// A change: kept, and applied to both Terminals at once.
 fn change(f: impl FnOnce(&mut Prefs)) {
+    change_with(f, save);
+}
+
+/// A step of a slider (kept.rs).
+fn change_sliding(f: impl FnOnce(&mut Prefs)) {
+    change_with(f, |p| crate::configuracoes::save_while_dragging("terminal", serde_json::to_value(p).unwrap_or_default()));
+}
+
+fn change_with(f: impl FnOnce(&mut Prefs), save: impl FnOnce(&Prefs)) {
     let mut p = load();
     let before = p.clone();
     f(&mut p);
@@ -485,8 +494,9 @@ impl Dialog {
         s.connect_value_changed(move |s| {
             let v = (s.value() * 2.0).round() / 2.0;
             value.set_text(&format_points(v));
-            change(|p| p.font_size = v);
+            change_sliding(|p| p.font_size = v);
         });
+        crate::kept::slider(&s);
         crate::central::posicao_debug("terminal prefs fonte", s.upcast_ref());
         content.append(&row(tr("Text size"), tr("Ctrl + and Ctrl − change it for a moment"), &size));
         let sw = switch(p.follow_theme, |p, v| p.follow_theme = v);
@@ -585,6 +595,7 @@ impl Dialog {
         value.set_xalign(1.0);
         hb.append(&s);
         hb.append(&value);
+        crate::kept::slider(&s);
         let w = Rc::downgrade(self);
         s.connect_value_changed(move |s| {
             if s.value() < 20.0 {
@@ -593,7 +604,7 @@ impl Dialog {
             }
             let v = s.value().round() as u32;
             value.set_text(&format!("{v}%"));
-            change(|p| p.dropdown.height = v);
+            change_sliding(|p| p.dropdown.height = v);
             if let Some(d) = w.upgrade() {
                 d.preview();
             }
@@ -615,13 +626,14 @@ impl Dialog {
         ps.set_value(f64::from(d.width));
         pop.set_child(Some(&ps));
         pct.set_popover(Some(&pop));
+        crate::kept::slider(&ps);
         let (pw, w) = (pct.downgrade(), Rc::downgrade(self));
         ps.connect_value_changed(move |s| {
             let v = ((s.value() / 5.0).round() * 5.0) as u32;
             if let Some(b) = pw.upgrade() {
                 b.set_label(&format!("{v}%"));
             }
-            change(|p| p.dropdown.width = v);
+            change_sliding(|p| p.dropdown.width = v);
             if let Some(d) = w.upgrade() {
                 d.preview();
             }

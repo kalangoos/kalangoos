@@ -9,13 +9,25 @@ fn arquivo(state_dir: &Path) -> PathBuf {
     state_dir.join("redes-sem-agentes.json")
 }
 
-fn tudo(state_dir: &Path) -> Value {
-    std::fs::read(arquivo(state_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}))
+/// What each person chose. An error is a list that is there and cannot be read: any network may be one of hers, so none is
+/// open to the agents ([`bloqueada`]), and nothing is written over it.
+fn tudo(state_dir: &Path) -> Result<Value, String> {
+    let f = arquivo(state_dir);
+    kalango_files::read_json(&f).map(|v| v.unwrap_or_else(|| json!({}))).map_err(|e| format!("{}: {e}", f.display()))
+}
+
+/// The network to name while the list cannot be read.
+pub fn unreadable(state_dir: &Path) -> Option<String> {
+    tudo(state_dir).err().map(|_| kalango_i18n::tr("an unknown network (the list of networks could not be read)").to_string())
 }
 
 /// The networks this person keeps the agents off.
-pub fn lista(state_dir: &Path, uid: u32) -> Vec<String> {
-    tudo(state_dir)[uid.to_string()].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+pub fn lista(state_dir: &Path, uid: u32) -> Result<Vec<String>, String> {
+    Ok(of(&tudo(state_dir)?, uid))
+}
+
+fn of(all: &Value, uid: u32) -> Vec<String> {
+    all[uid.to_string()].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
 /// Allows or keeps the agents off a network (by its connection's name); the list as it is now.
@@ -23,8 +35,10 @@ pub fn definir(state_dir: &Path, uid: u32, rede: &str, permitir: bool) -> Result
     if rede.is_empty() || rede.len() > 256 || rede.contains('\n') {
         return Err(kalango_i18n::tr("invalid network name").into());
     }
-    let mut v = tudo(state_dir);
-    let mut l = lista(state_dir, uid);
+    // (two changes at once, hers and another account's: none is lost)
+    let _lock = kalango_files::lock(arquivo(state_dir)).map_err(|e| e.to_string())?;
+    let mut v = tudo(state_dir)?;
+    let mut l = of(&v, uid);
     l.retain(|x| x != rede);
     let ids_key = format!("{uid}_identidades");
     if !v[&ids_key].is_object() {
@@ -47,9 +61,7 @@ pub fn definir(state_dir: &Path, uid: u32, rede: &str, permitir: bool) -> Result
     }
     v[uid.to_string()] = json!(l);
     std::fs::create_dir_all(state_dir).map_err(|e| e.to_string())?;
-    let tmp = arquivo(state_dir).with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, arquivo(state_dir)).map_err(|e| e.to_string())?;
+    kalango_files::replace(arquivo(state_dir), serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())?;
     Ok(l)
 }
 
@@ -189,6 +201,7 @@ pub fn corresponde(a: &Rede, nome: &str, id: &Value) -> bool {
 /// The people (uids) who keep the agents off some network.
 pub fn pessoas(state_dir: &Path) -> Vec<u32> {
     tudo(state_dir)
+        .unwrap_or_default()
         .as_object()
         .map(|o| o.iter().filter(|(_, v)| v.as_array().is_some_and(|a| !a.is_empty())).filter_map(|(k, _)| k.parse().ok()).collect())
         .unwrap_or_default()
@@ -196,11 +209,12 @@ pub fn pessoas(state_dir: &Path) -> Vec<u32> {
 
 /// The active network this person keeps the agents off, if they are on one.
 pub fn bloqueada(state_dir: &Path, uid: u32) -> Option<String> {
-    let l = lista(state_dir, uid);
+    let Ok(all) = tudo(state_dir) else { return unreadable(state_dir) };
+    let l = of(&all, uid);
     if l.is_empty() {
         return None;
     }
-    let ids = tudo(state_dir)[format!("{uid}_identidades")].clone();
+    let ids = all[format!("{uid}_identidades")].clone();
     match ativas_ou_nada() {
         Some(a) => l.iter().find(|n| a.iter().any(|x| corresponde(x, n, &ids[n.as_str()]))).cloned(),
         // the person keeps the agents off some network and which one this computer is on cannot be told: as if it
@@ -277,7 +291,7 @@ mod identity_tests {
         std::fs::write(d.path().join("ssid"), "Cafe").unwrap();
         // allowing it again forgets what told it apart
         definir(&st, 1000, "Casa", true).unwrap();
-        assert!(tudo(&st)["1000_identidades"].get("Casa").is_none());
+        assert!(tudo(&st).unwrap()["1000_identidades"].get("Casa").is_none());
         std::env::remove_var("KALANGO_NMCLI");
         std::env::remove_var("KALANGO_REDES_PROC");
     }
@@ -289,6 +303,21 @@ pub static TESTE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod unknown_tests {
+    #[test]
+    fn a_list_that_cannot_be_read_keeps_the_agents_off_every_network() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("redes-sem-agentes.json");
+        assert_eq!(super::bloqueada(d.path(), 1000), None, "no file: no network was chosen");
+        assert_eq!(super::unreadable(d.path()), None);
+        std::fs::write(&f, r#"{"1000": ["Cel"#).unwrap();
+        assert!(super::bloqueada(d.path(), 1000).is_some());
+        assert!(super::unreadable(d.path()).is_some());
+        assert!(super::lista(d.path(), 1000).is_err());
+        // a change would write the list without the others' networks
+        assert!(super::definir(d.path(), 1001, "Casa", true).is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), r#"{"1000": ["Cel"#);
+    }
+
     #[test]
     fn an_unknown_network_counts_as_kept_off() {
         let _g = crate::redes::TESTE.lock().unwrap_or_else(|e| e.into_inner());
@@ -318,9 +347,9 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(super::definir(d.path(), 1000, "Celular", false).unwrap(), vec!["Celular"]);
         super::definir(d.path(), 1001, "Café", false).unwrap();
-        assert_eq!(super::lista(d.path(), 1000), vec!["Celular"]);
+        assert_eq!(super::lista(d.path(), 1000).unwrap(), vec!["Celular"]);
         assert_eq!(super::definir(d.path(), 1000, "Celular", true).unwrap(), Vec::<String>::new());
-        assert_eq!(super::lista(d.path(), 1001), vec!["Café"]);
+        assert_eq!(super::lista(d.path(), 1001).unwrap(), vec!["Café"]);
         assert!(super::definir(d.path(), 1000, "", false).is_err());
     }
 }

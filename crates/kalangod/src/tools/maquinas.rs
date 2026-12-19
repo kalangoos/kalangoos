@@ -383,14 +383,17 @@ pub fn stop_copies_on_blocked_networks(state_dir: &std::path::Path, timeline: &c
         .filter(|uid| me.is_root() || *uid == me.as_raw())
         .filter_map(|uid| crate::redes::bloqueada(state_dir, uid).map(|r| (uid, r)))
         .collect();
-    if blocked.is_empty() {
+    // (the list cannot be read: anyone may have kept the agents off this network)
+    let anyone = crate::redes::unreadable(state_dir);
+    if blocked.is_empty() && anyone.is_none() {
         return done;
     }
     let Ok(rd) = std::fs::read_dir("/proc") else { return done };
     for e in rd.flatten() {
         let Ok(pid) = e.file_name().to_string_lossy().parse::<i32>() else { continue };
         let Ok(md) = std::fs::metadata(e.path()) else { continue };
-        let Some((_, rede)) = blocked.iter().find(|(u, _)| *u == md.uid()) else { continue };
+        let hers = blocked.iter().find(|(u, _)| *u == md.uid()).map(|(_, r)| r);
+        let Some(rede) = hers.or(anyone.as_ref().filter(|_| me.is_root() || md.uid() == me.as_raw())) else { continue };
         let read = |f: &str| std::fs::read(e.path().join(f)).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
         let Some((id, network)) = qemu_copy(&read("cmdline"), &read("environ"), &read("cgroup")) else { continue };
         if !network {

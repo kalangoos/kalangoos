@@ -1859,7 +1859,7 @@ fn save_hidden(h: &[String]) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&f, serde_json::to_string_pretty(&serde_json::json!({"ocultos": h})).unwrap_or_default());
+    let _ = kalango_files::replace(&f, serde_json::to_string_pretty(&serde_json::json!({"ocultos": h})).unwrap_or_default());
 }
 
 pub struct Hoje {

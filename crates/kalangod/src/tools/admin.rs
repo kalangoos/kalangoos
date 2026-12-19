@@ -255,7 +255,7 @@ fn lid_action(c: &Ctx, a: &Value) -> Result<Out, String> {
         format!("[simulado] HandleLidSwitch={nome} > {LID_CONF}")
     } else {
         std::fs::create_dir_all("/etc/systemd/logind.conf.d").map_err(|e| e.to_string())?;
-        std::fs::write(LID_CONF, texto).map_err(|e| format!("{LID_CONF}: {e}"))?;
+        kalango_files::replace(LID_CONF, texto).map_err(|e| format!("{LID_CONF}: {e}"))?;
         // logind reads its configuration again on SIGHUP
         exec("systemctl", &["kill", "-s", "HUP", "systemd-logind"])?;
         nome.to_string()
@@ -389,7 +389,12 @@ fn autologin(c: &Ctx, a: &Value) -> Result<Out, String> {
         return Err(tr("unknown account").to_string());
     }
     let antes = autologin_now();
-    let atual = std::fs::read_to_string(GREETD_CONF).unwrap_or_default();
+    // (there and not readable: nothing is written over it)
+    let atual = match std::fs::read_to_string(GREETD_CONF) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{GREETD_CONF}: {e}")),
+    };
     // the file without its initial_session, then the new one
     let mut out = String::new();
     let mut pular = false;
@@ -408,7 +413,7 @@ fn autologin(c: &Ctx, a: &Value) -> Result<Out, String> {
     let saida = if c.cfg.dry_run {
         format!("[simulado] {GREETD_CONF}: entrar sem senha = {usuario}")
     } else {
-        std::fs::write(GREETD_CONF, out).map_err(|e| format!("{GREETD_CONF}: {e}"))?;
+        kalango_files::replace(GREETD_CONF, out).map_err(|e| format!("{GREETD_CONF}: {e}"))?;
         String::new()
     };
     Ok(Out { value: json!({"usuario": usuario, "antes": antes, "saida": saida}),

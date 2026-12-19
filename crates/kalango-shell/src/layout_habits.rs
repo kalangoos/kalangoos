@@ -75,7 +75,7 @@ pub fn record(layout: usize, mut slots: Vec<(usize, String)>) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&f, Value::Array(list).to_string());
+    let _ = kalango_files::replace_state(&f, Value::Array(list).to_string());
     if debug() {
         eprintln!("debug layouts: arranjo guardado (layout {layout}: {})", slots.iter().map(|(r, a)| format!("{r}={a}")).collect::<Vec<_>>().join(" "));
     }

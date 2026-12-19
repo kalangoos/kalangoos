@@ -120,7 +120,7 @@ pub fn at_session_start() {
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&path, serde_json::json!({"boot": boot, "session": session}).to_string());
+    let _ = kalango_files::replace_state(&path, serde_json::json!({"boot": boot, "session": session}).to_string());
     crate::configuracoes_som::tocar(id);
 }
 

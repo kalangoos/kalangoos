@@ -321,43 +321,39 @@ pub fn load() -> Settings {
     if let Some(s) = FOR_TESTS.with(|t| t.borrow().clone()) {
         return s;
     }
-    Settings::parse(&std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({})))
+    load_at(&path())
+}
+
+/// With no file, the defaults. With one that cannot be read, what she never allows is unknown: the agent is paused (it says
+/// so, and nothing runs) until she looks at the permissions.
+fn load_at(p: &std::path::Path) -> Settings {
+    match kalango_files::read_json(p) {
+        Ok(v) => Settings::parse(&v.unwrap_or(json!({}))),
+        Err(e) => {
+            eprintln!("kalango-agente: {}: {e}", p.display());
+            Settings { paused: true, ..Settings::parse(&json!({})) }
+        }
+    }
 }
 
 thread_local! {
     /// the lock this thread holds between `load_for_update` and `save` (or `release`)
-    static HELD: std::cell::RefCell<Option<std::fs::File>> = const { std::cell::RefCell::new(None) };
-}
-
-extern "C" {
-    fn flock(fd: i32, op: i32) -> i32;
+    static HELD: std::cell::RefCell<Option<Result<kalango_files::Lock, String>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// An exclusive lock on the settings (a file beside them), waiting for whoever has it: the engines and the settings
 /// screen change this file by reading it, changing a part and writing it all, and two of them at once would lose
 /// one's change (the person's "ligada", the denials counted, a permission set to "never").
-fn lock_at(p: &std::path::Path) -> Option<std::fs::File> {
-    use std::os::unix::io::AsRawFd;
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d).ok()?;
-    }
-    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(p.with_extension("json.lock")).ok()?;
-    // (LOCK_EX = 2)
-    (unsafe { flock(f.as_raw_fd(), 2) } == 0).then_some(f)
+fn lock_at(p: &std::path::Path) -> Result<kalango_files::Lock, String> {
+    kalango_files::lock(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
-/// Writes the settings so that a reader sees the old file or the new one, never half of one: a temporary file in the
-/// same folder, then a rename.
+/// Writes the settings whole: a reader sees the old file or the new one.
 fn write_atomic(p: &std::path::Path, s: &Settings) -> Result<(), String> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    let tmp = p.with_extension(format!("json.{}.{:?}.tmp", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
-    std::fs::write(&tmp, serde_json::to_string_pretty(&s.to_json()).unwrap_or_default()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, p).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
-    })
+    kalango_files::replace_read(p, serde_json::to_string_pretty(&s.to_json()).unwrap_or_default()).map_err(|e| e.to_string())
 }
 
 /// The settings for a change: takes the lock, held until `save` (or `release`, when nothing is to be saved).
@@ -368,7 +364,7 @@ pub fn load_for_update() -> Settings {
     }
     HELD.with(|h| {
         if h.borrow().is_none() {
-            *h.borrow_mut() = lock_at(&path());
+            *h.borrow_mut() = Some(lock_at(&path()));
         }
     });
     load()
@@ -385,23 +381,18 @@ pub fn save(s: &Settings) -> Result<(), String> {
         return Ok(());
     }
     let p = path();
-    // (a save with no earlier `load_for_update` still takes the lock for the write)
-    HELD.with(|h| {
-        if h.borrow().is_none() {
-            *h.borrow_mut() = lock_at(&p);
-        }
-    });
-    let r = write_atomic(&p, s);
-    release();
-    r
+    // (a save with no earlier `load_for_update` still takes the lock for the write; what was read without the lock is not
+    // written: it would undo a change made meanwhile)
+    let _lock = HELD.with(|h| h.borrow_mut().take()).unwrap_or_else(|| lock_at(&p))?;
+    write_atomic(&p, s)
 }
 
 /// Reads, changes and writes the settings under the lock at `p`: for the tests, and for anything that wants the whole
 /// change as one step.
 #[cfg(test)]
 fn update_at(p: &std::path::Path, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
-    let _lock = lock_at(p);
-    let mut s = Settings::parse(&std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({})));
+    let _lock = lock_at(p)?;
+    let mut s = load_at(p);
     change(&mut s);
     write_atomic(p, &s)
 }
@@ -512,6 +503,10 @@ pub fn record_use(c: Category) {
         return;
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let _lock = match lock_at(&use_path()) {
+        Ok(l) => l,
+        Err(e) => return eprintln!("kalango-agente: {e}"),
+    };
     let mut v = uses();
     if v["desde"].as_u64().is_none() {
         v["desde"] = json!(now);
@@ -521,7 +516,7 @@ pub fn record_use(c: Category) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, v.to_string());
+    let _ = kalango_files::replace_state(&p, v.to_string());
 }
 
 /// Everything for the agents center's permissions page.
@@ -550,13 +545,17 @@ pub fn profile(tools: &[Tool], protected: &[String]) -> Value {
 
 fn record_since() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let _lock = match lock_at(&use_path()) {
+        Ok(l) => l,
+        Err(e) => return eprintln!("kalango-agente: {e}"),
+    };
     let mut v = uses();
     v["desde"] = json!(now);
     let p = use_path();
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, v.to_string());
+    let _ = kalango_files::replace_state(&p, v.to_string());
 }
 
 /// What the person answered when asked in the conversation.
@@ -593,6 +592,27 @@ mod tests {
         ]
     }
 
+    /// Another program holds the settings and does not let go: the change is an error, never made over somebody else's.
+    #[test]
+    fn a_change_without_the_lock_is_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("agente-permissoes.json");
+        update_at(&p, |s| s.paused = true).unwrap();
+        let before = std::fs::read(&p).unwrap();
+        let (held, is_held) = std::sync::mpsc::channel();
+        let q = p.clone();
+        let other = std::thread::spawn(move || {
+            let _l = kalango_files::lock(&q).unwrap();
+            held.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2600));
+        });
+        is_held.recv().unwrap();
+        assert!(update_at(&p, |s| s.paused = false).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), before);
+        other.join().unwrap();
+        update_at(&p, |s| s.paused = false).unwrap();
+    }
+
     #[test]
     fn virtual_machine_tools_are_asked_by_kalangod_only() {
         assert_eq!(default_for(&tool("vm.executar", "usuario", false, true)), Perm::Free);
@@ -623,6 +643,24 @@ mod tests {
         assert_eq!(Settings::parse(&s.to_json()).d1, s.d1);
         s.revoke_all(&[]);
         assert_eq!(s.d1, Some(kalango_d1::Setting { enabled: false, min_confidence: 85, denials: 0 }));
+    }
+
+    #[test]
+    fn permissions_that_cannot_be_read_pause_the_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("agente-permissoes.json");
+        assert!(!load_at(&p).paused, "no file: the defaults");
+        update_at(&p, |s| {
+            s.tools.insert("arquivos.escrever".into(), Perm::Never);
+        }).unwrap();
+        assert!(!load_at(&p).paused);
+        let whole = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, &whole[..whole.len() / 2]).unwrap();
+        assert!(load_at(&p).paused);
+        // another change does not start it again by itself, and what was there is kept beside
+        update_at(&p, |s| s.hours = "dia".into()).unwrap();
+        assert!(load_at(&p).paused);
+        assert!(dir.path().join("agente-permissoes.json.ilegivel").exists());
     }
 
     /// Writers at once (two engines, the engine and the settings screen) lose none of each other's changes, and a

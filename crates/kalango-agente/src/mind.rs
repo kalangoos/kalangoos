@@ -665,7 +665,7 @@ impl Migrated {
 }
 
 /// Keeps where the migration stands, in its own folder (0700), which kalangod protects whole from the agents
-/// (`policy::MIND_PROTECTED`): the temporary file of the write is inside it too, and it is made only by
+/// (`policy::KALANGO_PROTECTED`): the temporary file of the write is inside it too, and it is made only by
 /// `crate::motor::write_atomic` (a link planted at its name is never followed).
 pub fn save_migrated(m: &Migrated) -> Result<(), String> {
     use std::os::unix::fs::DirBuilderExt;

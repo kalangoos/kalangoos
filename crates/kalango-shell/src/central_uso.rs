@@ -59,7 +59,7 @@ fn set_avisar_80(on: bool) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, serde_json::json!({"avisar_80": on}).to_string());
+    let _ = kalango_files::replace(&p, serde_json::json!({"avisar_80": on}).to_string());
 }
 
 /// The daily token limit the agent enforces (Permissions › Tokens a day), if one is set.

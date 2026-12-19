@@ -95,7 +95,7 @@ pub fn set_city(c: Option<&City>) -> Result<(), String> {
                 std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
             }
             let v = serde_json::json!({"cidade": c.name, "regiao": c.region, "lat": c.lat, "lon": c.lon});
-            std::fs::write(&f, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())
+            kalango_files::replace(&f, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())
         }
     }
 }
