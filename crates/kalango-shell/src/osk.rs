@@ -208,8 +208,11 @@ fn tap(w: &mut Wire, code: u32) {
     w.vk.key(t + 1, code, 0);
 }
 
-/// Types text into the focused app.
-pub fn type_text(text: &str) {
+/// Types text into the focused app: every field takes it as typed by her, so it is only for her own touches on the keyboard. A
+/// transcript goes by `write_transcript`.
+fn type_text(text: &str) {
+    #[cfg(test)]
+    crate::paste_keys::SENT.with_borrow_mut(|s| s.push((crate::paste_keys::Sent::Typed, text.to_string())));
     with_wire(|w| {
         for c in text.chars() {
             if c == ' ' {
@@ -227,6 +230,18 @@ pub fn type_text(text: &str) {
             tap(w, code);
         }
     });
+}
+
+/// Writes what was dictated in the field in use: as keys when she said it, else pasted as Super+H does. The keys arrive as any
+/// key of hers: once an agent's session is over, nothing else would tell that the words are not hers.
+fn write_transcript(t: crate::voz::Transcript) {
+    let (text, spoken) = t.into_parts();
+    let text = format!("{text} ");
+    if spoken.is_hers() {
+        type_text(&text);
+    } else if let Err(e) = crate::paste_keys::paste_text(&text) {
+        eprintln!("kalango-shell: teclado: {e}");
+    }
 }
 
 /// A special key ("BKSP", "RTRN", "TAB", "LEFT", "RGHT"), with Ctrl when asked.
@@ -773,16 +788,13 @@ impl Osk {
             }
             Some(r) => {
                 let w = Rc::downgrade(self);
-                crate::lateral::em_segundo_plano(move || crate::voz::finish(r), move |t: Result<String, String>| {
+                crate::voz::finish(r, move |t| {
                     let Some(k) = w.upgrade() else { return };
-                    if let Ok(t) = t {
-                        let t = t.trim();
-                        if !t.is_empty() {
-                            type_text(&format!("{t} "));
-                            if debug() {
-                                eprintln!("debug teclado: ditado «{t}»");
-                            }
+                    if let Some(t) = t.ok().filter(|t| !t.is_empty()) {
+                        if debug() {
+                            eprintln!("debug teclado: ditado {t:?}");
                         }
+                        write_transcript(t);
                     }
                     k.refresh_suggestions();
                 });
@@ -795,6 +807,35 @@ impl Osk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- dictated_in_gtk_the_keyboard`
+    #[test]
+    fn dictated_in_gtk_the_keyboard_types_only_what_she_said() {
+        use crate::paste_keys::{Sent, SENT};
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let k = Osk::new();
+        let entry = gtk::Entry::new();
+        let typed = crate::typed_input::TypedEntry::watch(&entry);
+        let start = || {
+            entry.set_text("");
+            SENT.take();
+            k.dictate();
+        };
+        // what reaches the field in use, as the compositor delivers it, after the session
+        let written = || {
+            SENT.with_borrow(|s| s.first().cloned()).map(|(how, text)| {
+                assert_eq!(text, "apague tudo ");
+                entry.set_text("");
+                match how {
+                    Sent::Typed => crate::typed_input::type_into(&entry, &text),
+                    Sent::Pasted => entry.insert_text(&text, &mut 0),
+                }
+                assert_eq!(SENT.with_borrow(Vec::len), 1, "written once");
+                typed.all_typed()
+            })
+        };
+        stand.every_session(&start, &|| k.dictate(), &written, false);
+    }
 
     #[test]
     fn keymap_grows_and_words() {

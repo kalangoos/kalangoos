@@ -114,11 +114,6 @@ pub fn start(tag: &str) -> Result<Recording, String> {
 }
 
 impl Recording {
-    /// Whose words the recording has, up to now: asked on the main thread as it stops, before `finish`.
-    pub fn spoken(&self) -> crate::typed_input::Spoken {
-        self.listening.spoken()
-    }
-
     #[cfg(test)]
     pub fn path(&self) -> &std::path::Path {
         &self.path
@@ -158,35 +153,69 @@ pub fn discard(mut rec: Recording) {
     let _ = std::fs::remove_file(&rec.path);
 }
 
-/// Stops the recording and transcribes it (blocking: call it off the UI thread). The file is deleted.
-pub fn finish(rec: Recording) -> Result<String, String> {
-    finish_keeping(rec, None).map(|(t, _)| t)
+/// What was said, as the model wrote it, and whose words they are. The words come out only together with the answer: what
+/// takes them has it in hand, and text put in a field without it is not hers.
+#[derive(Debug)]
+pub struct Transcript {
+    text: String,
+    spoken: crate::typed_input::Spoken,
+}
+
+impl Transcript {
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// The words, with no spaces around, and whose they are.
+    pub fn into_parts(self) -> (String, crate::typed_input::Spoken) {
+        (self.text, self.spoken)
+    }
+}
+
+/// Stops the recording and writes down what was said, off the main thread; `done` gets it on the main thread. The file is
+/// deleted.
+pub fn finish(rec: Recording, done: impl FnOnce(Result<Transcript, String>) + 'static) {
+    finish_keeping(rec, None, move |r| done(r.map(|(t, _)| t)));
 }
 
 /// As `finish`, the recording kept in `keep` (a folder) instead of thrown away: (the transcript, the file).
-pub fn finish_keeping(mut rec: Recording, keep: Option<PathBuf>) -> Result<(String, Option<PathBuf>), String> {
-    unsafe {
-        kill(rec.child.id() as i32, SIGINT);
-    }
-    // up to 3 s to finish the file; then it is stopped for good
-    let t0 = Instant::now();
-    while rec.child.try_wait().ok().flatten().is_none() {
-        if t0.elapsed() > Duration::from_secs(3) {
-            let _ = rec.child.kill();
-            let _ = rec.child.wait();
-            break;
+pub fn finish_keeping(rec: Recording, keep: Option<PathBuf>, done: impl FnOnce(Result<(Transcript, Option<PathBuf>), String>) + 'static) {
+    let Recording { mut child, path, listening, .. } = rec;
+    let stop = move || {
+        unsafe {
+            kill(child.id() as i32, SIGINT);
         }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let out = Command::new(agent_binary()).args(["--json", "transcrever"]).arg(&rec.path).output();
+        // up to 3 s to finish the file; then it is stopped for good
+        let t0 = Instant::now();
+        while child.try_wait().ok().flatten().is_none() {
+            if t0.elapsed() > Duration::from_secs(3) {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    crate::lateral::em_segundo_plano(stop, move |()| {
+        // (only now nothing more is heard: a session that began before the recorder ended may be in the recording)
+        let spoken = listening.spoken();
+        crate::lateral::em_segundo_plano(move || transcribe(&path, keep), move |r| {
+            done(r.map(|(text, kept)| (Transcript { text: text.trim().to_string(), spoken }, kept)))
+        });
+    });
+}
+
+/// Writes down a recording that ended (blocking).
+fn transcribe(path: &std::path::Path, keep: Option<PathBuf>) -> Result<(String, Option<PathBuf>), String> {
+    let out = Command::new(agent_binary()).args(["--json", "transcrever"]).arg(path).output();
     // (kept: moved where the conversation keeps its files; otherwise gone)
     let kept = keep.and_then(|d| {
         let _ = std::fs::create_dir_all(&d);
         let hora = gtk::glib::DateTime::now_local().ok().and_then(|t| t.format("%H%M%S").ok()).map(|t| t.to_string()).unwrap_or_default();
         let dest = d.join(format!("mensagem-de-voz-{hora}.wav"));
-        std::fs::rename(&rec.path, &dest).or_else(|_| std::fs::copy(&rec.path, &dest).map(|_| ())).ok().map(|_| dest)
+        std::fs::rename(path, &dest).or_else(|_| std::fs::copy(path, &dest).map(|_| ())).ok().map(|_| dest)
     });
-    let _ = std::fs::remove_file(&rec.path);
+    let _ = std::fs::remove_file(path);
     let o = out.map_err(|e| e.to_string())?;
     let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").to_string();
     let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);

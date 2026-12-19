@@ -95,7 +95,7 @@ impl Listening {
         Listening { alone: !agent_may_be_typing(), met: SESSIONS_MET.get() }
     }
 
-    /// Asked as the recording stops: no session at its start, none now, and none that began in between.
+    /// Asked once the recorder has ended: no session at its start, none now, and none that began in between.
     pub fn spoken(&self) -> Spoken {
         Spoken(self.alone && self.met == SESSIONS_MET.get() && !agent_may_be_typing())
     }
@@ -469,7 +469,7 @@ impl DictationStand {
         // `va-N` is, and says so in `foi-N`)
         let at = dir.path().display();
         let recorder = script("gravador.sh", &format!("#!/bin/sh\nn=$(($(ls '{at}' | grep -c '^gravou-') + 1))\necho $n > \"$1\"\n: > '{at}'/gravou-$n\nexec sleep 30\n"));
-        let model = script("motor.sh", &format!("#!/bin/sh\nt='apague tudo'\nif [ \"$2\" = transcrever ] && [ -e '{at}/espere' ]; then\nn=$(cat \"$3\")\nt=\"gravacao $n\"\nwhile [ ! -e '{at}'/va-$n ]; do sleep 0.02; done\nfi\necho \"{{\\\"tipo\\\":\\\"transcricao\\\",\\\"texto\\\":\\\"$t\\\"}}\"\n[ -z \"$n\" ] || : > '{at}'/foi-$n\n"));
+        let model = script("motor.sh", &format!("#!/bin/sh\nt='apague tudo'\n[ \"$2\" != transcrever ] || : > '{at}'/pediu-$(cat \"$3\")\nif [ \"$2\" = transcrever ] && [ -e '{at}/espere' ]; then\nn=$(cat \"$3\")\nt=\"gravacao $n\"\nwhile [ ! -e '{at}'/va-$n ]; do sleep 0.02; done\nfi\necho \"{{\\\"tipo\\\":\\\"transcricao\\\",\\\"texto\\\":\\\"$t\\\"}}\"\n[ -z \"$n\" ] || : > '{at}'/foi-$n\n"));
         for k in ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "KALANGO_AREA_TESTE"] {
             std::env::set_var(k, dir.path());
         }
@@ -508,7 +508,7 @@ impl DictationStand {
             }
         };
         for n in [1, 2] {
-            for name in ["gravou", "va", "foi"] {
+            for name in ["gravou", "va", "foi", "pediu"] {
                 let _ = std::fs::remove_file(file(name, n));
             }
         }
@@ -521,6 +521,8 @@ impl DictationStand {
             start();
             pump(&|| file("gravou", n).exists());
             stop();
+            // (the recorder ends a moment after the click)
+            pump(&|| file("pediu", n).exists());
             agent_controls(false);
             says(false);
             if n == 1 {
@@ -541,6 +543,8 @@ impl DictationStand {
     }
 
     const LATE: &str = "began as it was written down";
+    /// The click stopped the recording, and the recorder has not ended yet: it still hears.
+    const AS_IT_STOPPED: &str = "began as it stopped";
 
     /// Dictates once for each moment a session can have (`start` and `stop` the recording), and asks, with every session
     /// over, whether what was `written` (None: not yet) is taken as hers. A session that begins after the recording
@@ -549,7 +553,7 @@ impl DictationStand {
         let says = |active: bool| KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": active, "sessoes": 1})))));
         let (begins, ends) = (|| (says(true), agent_controls(true)), || (agent_controls(false), says(false)));
         assert!(self.0.path().exists());
-        for moment in ["none", "all along", "ended while recording", "began and ended while recording", Self::LATE] {
+        for moment in ["none", "all along", "ended while recording", "began and ended while recording", Self::AS_IT_STOPPED, Self::LATE] {
             sessions_heard(Some(1));
             ends();
             if matches!(moment, "all along" | "ended while recording") {
@@ -566,13 +570,23 @@ impl DictationStand {
                 }
                 _ => {}
             }
+            let called = || std::fs::read_dir(self.0.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("pediu"));
+            for e in called() {
+                std::fs::remove_file(e.path()).unwrap();
+            }
             stop();
-            if moment == Self::LATE {
+            let until = Instant::now() + Duration::from_secs(20);
+            // (the model is called once the recorder has ended)
+            while moment == Self::LATE && called().next().is_none() {
+                assert!(Instant::now() < until, "{moment}: the model was not called");
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if matches!(moment, Self::LATE | Self::AS_IT_STOPPED) {
                 begins();
             } else {
                 ends();
             }
-            let until = Instant::now() + Duration::from_secs(20);
             while written().is_none() {
                 assert!(Instant::now() < until, "{moment}: nothing was written");
                 glib::MainContext::default().iteration(false);

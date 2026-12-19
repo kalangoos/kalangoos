@@ -707,16 +707,16 @@ fn connect_dictation(mic: &gtk::Button, entrada: &gtk::Entry) {
     let e = entrada.clone();
     mic.connect_clicked(move |b| {
         if let Some(rec) = gravando.borrow_mut().take() {
-            let spoken = rec.spoken();
             b.remove_css_class("gravando");
             e.set_placeholder_text(Some(tr("Transcribing…")));
             let e2 = e.clone();
-            crate::lateral::em_segundo_plano(move || crate::voz::finish(rec), move |r: Result<String, String>| {
+            crate::voz::finish(rec, move |r| {
                 e2.set_placeholder_text(Some(tr("What do you want to do?")));
                 if let Ok(t) = r {
-                    if !t.trim().is_empty() {
+                    if !t.is_empty() {
+                        let (t, spoken) = t.into_parts();
                         // (what she said: her words, as what she types, unless an agent could be heard)
-                        crate::typed_input::set_text_dictated(&e2, t.trim(), spoken);
+                        crate::typed_input::set_text_dictated(&e2, &t, spoken);
                         e2.set_position(-1);
                     }
                 }

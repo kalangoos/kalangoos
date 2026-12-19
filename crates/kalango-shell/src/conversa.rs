@@ -2683,7 +2683,6 @@ impl Conversa {
 
     fn stop_recording(self: &Rc<Self>) {
         let Some(rec) = self.recording.borrow_mut().take() else { return };
-        let spoken = rec.spoken();
         if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
             eprintln!("debug voz: parando a gravação");
         }
@@ -2697,27 +2696,28 @@ impl Conversa {
         let b = self.texto.buffer();
         let guardar = (b.char_count() == 0).then(|| conversas_dir().join(self.id.borrow().as_str()));
         let w = Rc::downgrade(self);
-        crate::lateral::em_segundo_plano(move || voz::finish_keeping(rec, guardar), move |r: Result<(String, Option<PathBuf>), String>| {
+        voz::finish_keeping(rec, guardar, move |r| {
             let Some(c) = w.upgrade() else { return };
             c.microfone.set_sensitive(true);
             if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
                 eprintln!("debug voz: {r:?}");
             }
             let r = r.map(|(t, arquivo)| {
-                if let Some(p) = arquivo.filter(|_| !t.trim().is_empty()) {
+                if let Some(p) = arquivo.filter(|_| !t.is_empty()) {
                     c.voz_anexos.borrow_mut().push(p.clone());
                     c.add_attachment(p);
                 }
                 t
             });
             match r {
-                Ok(t) if !t.trim().is_empty() => {
+                Ok(t) if !t.is_empty() => {
+                    let (t, spoken) = t.into_parts();
                     c.voz_estado.set_visible(false);
                     let buf = c.texto.buffer();
                     let mut end = buf.end_iter();
                     let sep = if buf.char_count() > 0 { " " } else { "" };
                     // (what she said: her words, as what she types, unless an agent could be heard)
-                    crate::typed_input::insert_dictated(&buf, &mut end, &format!("{sep}{}", t.trim()), spoken);
+                    crate::typed_input::insert_dictated(&buf, &mut end, &format!("{sep}{t}"), spoken);
                     c.focus();
                 }
                 Ok(_) => c.voice_status(tr("Nothing was heard."), true),

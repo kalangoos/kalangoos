@@ -1198,17 +1198,17 @@ impl Comando {
 
     fn toggle_dictation(self: &Rc<Self>) {
         if let Some(rec) = self.gravando.borrow_mut().take() {
-            let spoken = rec.spoken();
             self.mic.remove_css_class("gravando");
             self.entrada.set_placeholder_text(Some(tr("Transcribing…")));
             let w = Rc::downgrade(self);
-            crate::lateral::em_segundo_plano(move || voz::finish(rec), move |r: Result<String, String>| {
+            voz::finish(rec, move |r| {
                 let Some(c) = w.upgrade() else { return };
                 c.entrada.set_placeholder_text(Some(tr("Ask or tell KalangoOS…")));
                 if let Ok(t) = r {
-                    if !t.trim().is_empty() {
+                    if !t.is_empty() {
+                        let (t, spoken) = t.into_parts();
                         // (what she said: her words, as what she types, unless an agent could be heard)
-                        crate::typed_input::set_text_dictated(&c.entrada, t.trim(), spoken);
+                        crate::typed_input::set_text_dictated(&c.entrada, &t, spoken);
                         c.entrada.set_position(-1);
                     }
                 }
@@ -1304,9 +1304,7 @@ impl Comando {
         self.answer_mode(false);
         if let Some(rec) = self.gravando.borrow_mut().take() {
             self.mic.remove_css_class("gravando");
-            std::thread::spawn(move || {
-                let _ = voz::finish(rec);
-            });
+            std::thread::spawn(move || voz::discard(rec));
         }
         self.janela.set_keyboard_mode(KeyboardMode::None);
         self.fundo.ir(Canal::Opacidade, 0.0, mv::RAPIDA);

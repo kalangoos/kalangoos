@@ -203,19 +203,22 @@ impl VoiceMode {
         }
         self.stop_timer();
         let Some(rec) = self.recording.borrow_mut().take() else { return };
-        let (spoken, generation) = (rec.spoken(), self.generation.get());
+        let generation = self.generation.get();
         self.phase.set(Phase::Transcribing);
         crate::configuracoes_som::tocar("kalango-voice-stop");
         self.transcript.set_text(tr("Writing what you said…"));
         self.hint.set_text("");
         let w = Rc::downgrade(self);
-        crate::lateral::em_segundo_plano(move || crate::voz::finish(rec), move |r| {
+        crate::voz::finish(rec, move |r| {
             let Some(v) = w.upgrade() else { return };
             if v.generation.get() != generation {
                 return;
             }
             match r {
-                Ok(t) if !t.trim().is_empty() => v.show_transcript(Heard { text: t.trim().to_string(), spoken }),
+                Ok(t) if !t.is_empty() => {
+                    let (text, spoken) = t.into_parts();
+                    v.show_transcript(Heard { text, spoken });
+                }
                 Ok(_) => v.fail(tr("Nothing was heard.")),
                 Err(e) => v.fail(&e),
             }
