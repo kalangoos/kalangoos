@@ -162,7 +162,7 @@ fn transcribe_pieces(path: &Path) -> Result<Vec<(f64, String)>, String> {
     for (a, b) in crate::video_media::speech_chunks(&samples) {
         let wav = crate::voz::private_dir().join(format!("transcrever-{}-{a}.wav", std::process::id()));
         std::fs::write(&wav, crate::video_media::wav(&samples[a..b])).map_err(|e| e.to_string())?;
-        let o = std::process::Command::new(crate::voz::agent_binary()).arg("transcrever").arg(&wav).stdin(std::process::Stdio::null())
+        let o = kalango_proc::command(crate::voz::agent_binary()).arg("transcrever").arg(&wav).stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&wav);
         let t = String::from_utf8_lossy(&o.stdout).trim().to_string();

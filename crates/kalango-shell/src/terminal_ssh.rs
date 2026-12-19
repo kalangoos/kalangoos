@@ -92,7 +92,7 @@ fn absolute(mut argv: Vec<String>) -> Vec<String> {
 
 /// Runs a command to its end (no window, no terminal): its output, or None.
 fn output(argv: &[String]) -> Option<String> {
-    let o = std::process::Command::new(&argv[0]).args(&argv[1..]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    let o = kalango_proc::command(&argv[0]).args(&argv[1..]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
@@ -300,7 +300,7 @@ impl Terminal {
         let (id, control, want) = (r.target.id.clone(), r.control.clone(), if mosh { "mosh" } else { "ssh" });
         let (w, xw) = (Rc::downgrade(self), Rc::downgrade(x));
         crate::lateral::em_segundo_plano(move || {
-            let o = std::process::Command::new("kalango-remote").args(["ssh-command", &id]).stdin(std::process::Stdio::null()).output();
+            let o = kalango_proc::command("kalango-remote").args(["ssh-command", &id]).stdin(std::process::Stdio::null()).output();
             match o {
                 Ok(o) if o.status.success() => crate::ssh_hosts::parse_remote_command(&String::from_utf8_lossy(&o.stdout)).map(Some),
                 // (an id it does not know: the Terminal's own command)

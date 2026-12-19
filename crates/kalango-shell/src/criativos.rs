@@ -1260,7 +1260,7 @@ impl Criativos {
                 0 => andamento.cancelar.store(true, Ordering::Relaxed),
                 1 => {
                     // (fecha o app; a atualização entra e ele abre de novo)
-                    let _ = std::process::Command::new(instalar::flatpak()).args(["kill", &id]).status();
+                    let _ = kalango_proc::command(instalar::flatpak()).args(["kill", &id]).status();
                     s.aplicar_prontas(true);
                 }
                 2 => {
@@ -1347,7 +1347,7 @@ impl Criativos {
                     };
                 }
                 if installed && logo && abertos.is_empty() {
-                    let _ = std::process::Command::new(instalar::flatpak()).args(["run", &id]).spawn();
+                    let _ = kalango_proc::command(instalar::flatpak()).args(["run", &id]).spawn();
                 }
             }
         });
@@ -1650,7 +1650,7 @@ pub fn open_creative(id: &str, files: Vec<gio::File>) {
         }
         let r = match gio::DesktopAppInfo::new(&format!("{id}.desktop")) {
             Some(d) => crate::apps::launch_info(&d, &files),
-            None => std::process::Command::new(instalar::flatpak())
+            None => kalango_proc::command(instalar::flatpak())
                 .args(["run", &id])
                 .args(files.iter().filter_map(|f| f.path()))
                 .spawn()

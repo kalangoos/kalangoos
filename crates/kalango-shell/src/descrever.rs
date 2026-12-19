@@ -50,8 +50,8 @@ pub fn falar(texto: &str) {
         return;
     }
     let lang = kalango_i18n::system_locale().map(|l| l.split('.').next().unwrap_or("pt_BR").replace('_', "-")).unwrap_or_else(|| "pt-BR".into());
-    let _ = std::process::Command::new("spd-say").args(["-l", &lang, "-C"]).status();
-    let _ = std::process::Command::new("spd-say").args(["-l", &lang, texto]).stdin(std::process::Stdio::null()).spawn();
+    let _ = kalango_proc::command("spd-say").args(["-l", &lang, "-C"]).status();
+    let _ = kalango_proc::command("spd-say").args(["-l", &lang, texto]).stdin(std::process::Stdio::null()).spawn();
 }
 
 /// Describe the screen: picture → the vision model → the voice (and a notice with the text).
@@ -83,7 +83,7 @@ pub fn descrever_tela() {
             }
             std::thread::sleep(Duration::from_millis(75));
         }
-        let o = std::process::Command::new(&bin).args(["--json", "ver"]).arg(&png).arg(&pergunta).stdin(std::process::Stdio::null()).output();
+        let o = kalango_proc::command(&bin).args(["--json", "ver"]).arg(&png).arg(&pergunta).stdin(std::process::Stdio::null()).output();
         let _ = std::fs::remove_file(&png);
         let o = o.map_err(|e| e.to_string())?;
         let v: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).next_back().unwrap_or_default();

@@ -113,7 +113,7 @@ fn apply_choices(uuid: Option<String>, ssid: String, autoconnect: bool, agents: 
     std::thread::spawn(move || {
         if !autoconnect {
             if let Some(u) = &uuid {
-                let _ = std::process::Command::new(crate::configuracoes_rede::nmcli()).args(["connection", "modify", "uuid", u, "connection.autoconnect", "no"]).status();
+                let _ = kalango_proc::command(crate::configuracoes_rede::nmcli()).args(["connection", "modify", "uuid", u, "connection.autoconnect", "no"]).status();
             }
         }
         if !agents {

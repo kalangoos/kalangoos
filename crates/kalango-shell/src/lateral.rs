@@ -1648,7 +1648,7 @@ const ACCENT: &str = "#A5A1E2";
 /// The three points from the local model (`kalango-agente avisos`); without it, the latest titles.
 fn resumir_avisos(dados: &serde_json::Value) -> Vec<String> {
     use std::io::Write;
-    let filho = std::process::Command::new(crate::voz::agent_binary()).arg("avisos")
+    let filho = kalango_proc::command(crate::voz::agent_binary()).arg("avisos")
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
     let pontos = filho.ok().and_then(|mut c| {
         let _ = c.stdin.take()?.write_all(dados.to_string().as_bytes());
@@ -2316,7 +2316,7 @@ impl Hoje {
                 // not loaded yet (the desktop asks a few seconds after login): ask now
                 let (estado, me) = (shell.estado.clone(), Rc::downgrade(self));
                 em_segundo_plano(|| {
-                    std::process::Command::new(crate::voz::agent_binary()).arg("resumo").output().ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
+                    kalango_proc::command(crate::voz::agent_binary()).arg("resumo").output().ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
                 }, move |v: Option<Value>| {
                     if let Some(v) = v {
                         *estado.resumo_dia.borrow_mut() = Some(v);

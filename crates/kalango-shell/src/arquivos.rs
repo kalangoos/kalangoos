@@ -464,7 +464,7 @@ fn miniatura_sistema(p: &Path, mime: &str, mtime: i64) -> Option<gtk::gdk_pixbuf
     let tmp = PathBuf::from(format!("/tmp/gnome-desktop-thumbnailer-kalango-{}-{n}-{md5}.png", std::process::id()));
     let (pi, po) = (p.to_string_lossy().into_owned(), tmp.to_string_lossy().into_owned());
     let args: Vec<String> = exec.iter().map(|a| a.replace("%s", "256").replace("%u", &uri).replace("%i", &pi).replace("%o", &po).replace("%%", "%")).collect();
-    let mut filho = std::process::Command::new(&args[0]).args(&args[1..]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+    let mut filho = kalango_proc::command(&args[0]).args(&args[1..]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null()).spawn().ok()?;
     let fim = std::time::Instant::now() + Duration::from_secs(20);
     loop {
@@ -4186,7 +4186,7 @@ fn summarize_text(bin: &Path, text: &str) -> Option<String> {
     use std::io::Write;
     use std::process::Stdio;
     let (cmd, input) = summary_request(text);
-    let mut child = std::process::Command::new(bin).arg(cmd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut child = kalango_proc::command(bin).arg(cmd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     child.stdin.take()?.write_all(input.to_string().as_bytes()).ok()?;
     let v: Value = serde_json::from_slice(&child.wait_with_output().ok()?.stdout).ok()?;
     v["resumo"].as_str().filter(|s| v["gerado"] == true && !s.trim().is_empty()).map(str::to_string)
@@ -4195,7 +4195,7 @@ fn summarize_text(bin: &Path, text: &str) -> Option<String> {
 /// What the vision model says a picture is (`ver`: the picture and a fixed question; it has no tools).
 fn describe_picture(bin: &Path, path: &Path) -> String {
     let question = tr("Describe this picture in one short sentence.");
-    let Ok(o) = std::process::Command::new(bin).args(["--json", "ver"]).arg(path).arg(question).stdin(std::process::Stdio::null()).output() else {
+    let Ok(o) = kalango_proc::command(bin).args(["--json", "ver"]).arg(path).arg(question).stdin(std::process::Stdio::null()).output() else {
         return String::new();
     };
     String::from_utf8_lossy(&o.stdout)

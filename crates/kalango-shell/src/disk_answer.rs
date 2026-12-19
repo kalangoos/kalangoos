@@ -43,7 +43,7 @@ fn du(paths: &[PathBuf]) -> u64 {
     if existing.is_empty() {
         return 0;
     }
-    let o = std::process::Command::new("timeout").arg("20").arg("du").arg("-sbc").args(&existing).stderr(std::process::Stdio::null()).output();
+    let o = kalango_proc::command("timeout").arg("20").arg("du").arg("-sbc").args(&existing).stderr(std::process::Stdio::null()).output();
     o.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).lines().last().and_then(|l| l.split_whitespace().next()?.parse().ok())).unwrap_or(0)
 }
 
@@ -96,7 +96,7 @@ fn builds_in(project: &Path) -> Vec<PathBuf> {
 pub fn measure() -> Report {
     let h = home();
     // the filesystem the person's folders are on
-    let (total, free) = std::process::Command::new("df").args(["-B1", "--output=size,avail"]).arg(&h).output().ok()
+    let (total, free) = kalango_proc::command("df").args(["-B1", "--output=size,avail"]).arg(&h).output().ok()
         .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().nth(1).map(|l| {
             let v: Vec<u64> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
             (v.first().copied().unwrap_or(0), v.get(1).copied().unwrap_or(0))

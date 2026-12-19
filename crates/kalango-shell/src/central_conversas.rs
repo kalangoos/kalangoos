@@ -1176,7 +1176,7 @@ impl Conversas {
             let p = pdf.clone();
             abrir.connect_clicked(move |_| {
                 if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).arg("documentos").arg(&p).spawn();
+                    let _ = kalango_proc::command(exe).arg("documentos").arg(&p).spawn();
                 }
             });
             cab.append(&abrir);
@@ -1493,7 +1493,7 @@ impl Conversas {
         }
         let Some((root, arquivos)) = self.repo.borrow().clone() else { return };
         let git = |args: &[&str]| -> String {
-            std::process::Command::new("git").arg("-C").arg(&root).args(args).stdin(std::process::Stdio::null())
+            kalango_proc::command("git").arg("-C").arg(&root).args(args).stdin(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
         };
@@ -1579,7 +1579,7 @@ impl Conversas {
                 }
                 b.add_css_class("selecionado");
                 // the version in the last commit (none for a new file) against the one on disk
-                let antes = std::process::Command::new("git").arg("-C").arg(&root2).args(["show", &format!("HEAD:{f}")]).stderr(std::process::Stdio::null())
+                let antes = kalango_proc::command("git").arg("-C").arg(&root2).args(["show", &format!("HEAD:{f}")]).stderr(std::process::Stdio::null())
                     .output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
                 let agora = std::fs::read_to_string(root2.join(&f)).unwrap_or_default();
                 pd.append(&crate::diff_card::view(&f, &antes, &agora));
@@ -1754,7 +1754,7 @@ impl Conversas {
         if !linhas.is_empty() {
             let (root2, rel2, mw, rw) = (root.clone(), rel.clone(), msg.downgrade(), mudou.downgrade());
             crate::lateral::em_segundo_plano(move || -> Option<(String, String)> {
-                let mut diff = std::process::Command::new("git").arg("-C").arg(&root2).args(["diff", "HEAD", "--"]).args(&rel2).output().ok()
+                let mut diff = kalango_proc::command("git").arg("-C").arg(&root2).args(["diff", "HEAD", "--"]).args(&rel2).output().ok()
                     .map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
                 // (new files: their content as added lines)
                 for f in &rel2 {
@@ -1764,7 +1764,7 @@ impl Conversas {
                         }
                     }
                 }
-                let mut c = std::process::Command::new(crate::voz::agent_binary()).arg("commit-mensagem").stdin(std::process::Stdio::piped())
+                let mut c = kalango_proc::command(crate::voz::agent_binary()).arg("commit-mensagem").stdin(std::process::Stdio::piped())
                     .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
                 std::io::Write::write_all(c.stdin.as_mut()?, diff.as_bytes()).ok()?;
                 drop(c.stdin.take());
@@ -1793,7 +1793,7 @@ impl Conversas {
                 m.grab_focus();
                 return;
             }
-            let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&root3).args(args).stdin(std::process::Stdio::null()).output();
+            let git = |args: &[&str]| kalango_proc::command("git").arg("-C").arg(&root3).args(args).stdin(std::process::Stdio::null()).output();
             let mut add = vec!["add", "--"];
             add.extend(rel3.iter().map(String::as_str));
             let ok = git(&add).is_ok_and(|o| o.status.success()) && git(&["commit", "-m", &texto, "--"]).is_ok_and(|o| o.status.success());
@@ -1809,9 +1809,9 @@ impl Conversas {
                 b.connect_clicked(move |b| {
                     let Some(c) = cw.upgrade() else { return };
                     let Some(h) = c.commit_feito.borrow_mut().take() else { return };
-                    let cabeca = std::process::Command::new("git").arg("-C").arg(&root4).args(["rev-parse", "--short", "HEAD"]).output().ok()
+                    let cabeca = kalango_proc::command("git").arg("-C").arg(&root4).args(["rev-parse", "--short", "HEAD"]).output().ok()
                         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-                    if cabeca == h && std::process::Command::new("git").arg("-C").arg(&root4).args(["reset", "--soft", "HEAD~1"]).status().is_ok_and(|s| s.success()) {
+                    if cabeca == h && kalango_proc::command("git").arg("-C").arg(&root4).args(["reset", "--soft", "HEAD~1"]).status().is_ok_and(|s| s.success()) {
                         b.set_child(Some(&rotulo(tr("Undone: the changes are back, not committed"), "")));
                         if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
                             eprintln!("debug alteracoes: commit {h} desfeito");
@@ -2886,7 +2886,7 @@ fn preview_text(p: &std::path::Path) -> Option<String> {
 /// The git repository a path is in (its top folder), when it is in one.
 /// What "Abrir PR" still needs: a branch, a commit, a remote, gh — None when it can go.
 fn pr_missing(root: &std::path::Path, ramo: &str, commit_feito: bool) -> Option<String> {
-    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(root).args(args).stdin(std::process::Stdio::null())
+    let git = |args: &[&str]| kalango_proc::command("git").arg("-C").arg(root).args(args).stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     if ramo.is_empty() {
         return Some(tr("No branch: check one out first.").into());
@@ -2907,7 +2907,7 @@ fn pr_missing(root: &std::path::Path, ramo: &str, commit_feito: bool) -> Option<
 /// git push -u origin BRANCH, then gh pr create --fill: the PR's address.
 fn open_pr(root: &std::path::Path, ramo: &str) -> Result<String, String> {
     let run = |cmd: &str, args: &[&str]| -> Result<String, String> {
-        let o = std::process::Command::new(cmd).args(args).current_dir(root).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
+        let o = kalango_proc::command(cmd).args(args).current_dir(root).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
         let out = String::from_utf8_lossy(&o.stdout).trim().to_string();
         let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
         if o.status.success() { Ok(out) } else { Err(err.lines().last().unwrap_or("").to_string()) }
@@ -2932,7 +2932,7 @@ fn first_sentences(t: &str, max: usize) -> String {
 
 fn git_root(p: &std::path::Path) -> Option<std::path::PathBuf> {
     let dir = if p.is_dir() { p.to_path_buf() } else { p.parent()?.to_path_buf() };
-    let o = std::process::Command::new("git").arg("-C").arg(&dir).args(["rev-parse", "--show-toplevel"]).stdin(std::process::Stdio::null())
+    let o = kalango_proc::command("git").arg("-C").arg(&dir).args(["rev-parse", "--show-toplevel"]).stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null()).output().ok()?;
     o.status.success().then(|| std::path::PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
 }

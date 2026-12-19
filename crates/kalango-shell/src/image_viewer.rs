@@ -1345,7 +1345,7 @@ impl ImageViewer {
             let pb = if scale < 1.0 { pb.scale_simple((img.width as f64 * scale) as i32, (img.height as f64 * scale) as i32, gtk::gdk_pixbuf::InterpType::Bilinear).unwrap_or(pb) } else { pb };
             let tmp = std::env::temp_dir().join(format!("kalango-imagem-{}.png", std::process::id()));
             pb.savev(&tmp, "png", &[]).map_err(|e| e.to_string())?;
-            let o = std::process::Command::new(&bin).args(["--json", "ver"]).arg(&tmp).arg(&question).stdin(std::process::Stdio::null()).output();
+            let o = kalango_proc::command(&bin).args(["--json", "ver"]).arg(&tmp).arg(&question).stdin(std::process::Stdio::null()).output();
             let _ = std::fs::remove_file(&tmp);
             let o = o.map_err(|e| e.to_string())?;
             let v: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).next_back().unwrap_or_default();

@@ -211,7 +211,7 @@ pub fn sandbox_main(args: &[String]) -> ! {
     if let Err(e) = ruleset(&s, &mode).and_then(restrict) {
         fail(e)
     }
-    let err = std::os::unix::process::CommandExt::exec(Command::new(&s.engine).args(engine_args(s.tectonic, &mode)).env_clear().envs(sandbox_env(&s)).current_dir(&s.work));
+    let err = std::os::unix::process::CommandExt::exec(kalango_proc::command(&s.engine).args(engine_args(s.tectonic, &mode)).env_clear().envs(sandbox_env(&s)).current_dir(&s.work));
     fail(format!("{}: {err}", s.engine.display()))
 }
 
@@ -240,11 +240,11 @@ fn command(s: &Sandbox, mode: &Mode, scoped: bool) -> Command {
     let systemd_run = ["/usr/bin/systemd-run", "/bin/systemd-run"].iter().map(Path::new).find(|p| p.is_file()).filter(|_| scoped);
     let mut c = match systemd_run {
         Some(sr) => {
-            let mut c = Command::new(sr);
+            let mut c = kalango_proc::command(sr);
             c.args(["--user", "--scope", "--quiet", "--collect", "-p"]).arg(format!("MemoryMax={MEMORY_MAX}")).args(["-p", "MemorySwapMax=0", "--"]).arg(helper);
             c
         }
-        None => Command::new(helper),
+        None => kalango_proc::command(helper),
     };
     c.args(helper_args(s, mode));
     c.current_dir(&s.work).stdin(Stdio::null()).stdout(if matches!(mode, Mode::Fetch(_)) { Stdio::null() } else { Stdio::piped() }).stderr(Stdio::piped());
@@ -734,7 +734,7 @@ pub mod tests {
     fn fake(dir: &Path, body: &str) -> Command {
         let f = dir.join("engine.sh");
         std::fs::write(&f, format!("{body}\n")).unwrap();
-        let mut c = Command::new("/bin/sh");
+        let mut c = kalango_proc::command("/bin/sh");
         c.arg(f).current_dir(dir).stdout(Stdio::piped()).stderr(Stdio::piped());
         std::os::unix::process::CommandExt::process_group(&mut c, 0);
         c
@@ -860,7 +860,7 @@ pub mod tests {
     pub fn walled_test_command() -> TestCommand {
         std::sync::Arc::new(|s: &Sandbox, mode: &Mode| {
             let rs = std::sync::Mutex::new(Some(ruleset(s, mode).unwrap()));
-            let mut c = Command::new(&s.engine);
+            let mut c = kalango_proc::command(&s.engine);
             c.args(engine_args(s.tectonic, mode)).env_clear().envs(sandbox_env(s)).current_dir(&s.work)
                 .stdout(if matches!(mode, Mode::Fetch(_)) { Stdio::null() } else { Stdio::piped() }).stderr(Stdio::piped());
             std::os::unix::process::CommandExt::process_group(&mut c, 0);

@@ -333,7 +333,7 @@ impl Memoria {
         let w = Rc::downgrade(self);
         let bin = crate::voz::agent_binary();
         crate::lateral::em_segundo_plano(move || {
-            Command::new(&bin).args(["memoria", "listar"]).output().ok().filter(|o| o.status.success()).and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
+            kalango_proc::command(&bin).args(["memoria", "listar"]).output().ok().filter(|o| o.status.success()).and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
         }, move |v| {
             let Some(m) = w.upgrade() else { return };
             match v {
@@ -352,7 +352,7 @@ impl Memoria {
         crate::lateral::em_segundo_plano(move || {
             let mut a = vec!["memoria".to_string()];
             a.extend(args);
-            Command::new(&bin).args(&a).output().map_err(|e| e.to_string())
+            kalango_proc::command(&bin).args(&a).output().map_err(|e| e.to_string())
                 .and_then(|o| if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) })
         }, move |r| {
             if let Err(e) = r {
@@ -619,7 +619,7 @@ fn mind_numbers_in(runtime: &std::path::Path, running: Option<bool>) -> Option<(
         return None;
     }
     let bin = glib::find_program_in_path("kalango-mind")?;
-    let mut cmd = Command::new(bin);
+    let mut cmd = kalango_proc::command(bin);
     cmd.args(["--json", "stats"]).stdin(Stdio::null()).stderr(Stdio::null());
     mind_numbers(&output_within(cmd, std::time::Duration::from_secs(3))?)
 }
@@ -839,7 +839,7 @@ pub fn observar_habitos(shell: &Rc<Shell>) {
     let bin = crate::voz::agent_binary();
     let entrada = Value::Array(fatos).to_string();
     crate::lateral::em_segundo_plano(move || {
-        let mut c = Command::new(&bin).args(["memoria", "observar"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().ok()?;
+        let mut c = kalango_proc::command(&bin).args(["memoria", "observar"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().ok()?;
         use std::io::Write;
         c.stdin.take()?.write_all(entrada.as_bytes()).ok()?;
         c.wait().ok()
@@ -907,12 +907,12 @@ mod tests {
 
     #[test]
     fn a_command_that_hangs_is_given_up() {
-        let mut cmd = Command::new("sleep");
+        let mut cmd = kalango_proc::command("sleep");
         cmd.arg("30");
         let t = std::time::Instant::now();
         assert_eq!(output_within(cmd, std::time::Duration::from_millis(300)), None);
         assert!(t.elapsed() < std::time::Duration::from_secs(5));
-        let mut cmd = Command::new("echo");
+        let mut cmd = kalango_proc::command("echo");
         cmd.arg("{}");
         assert_eq!(output_within(cmd, std::time::Duration::from_secs(5)).as_deref(), Some("{}\n"));
     }

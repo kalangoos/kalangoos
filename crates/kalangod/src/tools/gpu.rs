@@ -182,7 +182,7 @@ fn reservar(c: &Ctx, a: &Value) -> Result<Out, String> {
     let mut devices = vec![(card.addr.clone(), card.driver.clone())];
     devices.extend(card.group_devices.iter().map(|(d, _)| (d.clone(), link_name(&sys.join("bus/pci/devices").join(d).join("driver")))));
     if !c.cfg.dry_run {
-        let _ = std::process::Command::new("modprobe").arg("vfio-pci").status();
+        let _ = kalango_proc::command("modprobe").arg("vfio-pci").status();
         for (d, _) in &devices {
             rebind(sys, d, "vfio-pci")?;
         }
@@ -229,7 +229,7 @@ pub fn iommu_cfg(args: &[&str]) -> String {
 }
 
 fn update_grub() -> String {
-    std::process::Command::new("update-grub")
+    kalango_proc::command("update-grub")
         .output()
         .map(|o| if o.status.success() { String::new() } else { String::from_utf8_lossy(&o.stderr).trim().to_string() })
         .unwrap_or_else(|e| e.to_string())
@@ -355,7 +355,7 @@ mod tests {
         // read after the installer's 90-kalangoos.cfg
         assert!(IOMMU_CFG.rsplit('/').next().unwrap() > "90-kalangoos.cfg");
         // what a shell (as grub-mkconfig) makes of it, after the installer's line
-        let out = std::process::Command::new("sh")
+        let out = kalango_proc::command("sh")
             .args(["-c", &format!("GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"\n{t}echo \"$GRUB_CMDLINE_LINUX_DEFAULT\"")])
             .output()
             .unwrap();

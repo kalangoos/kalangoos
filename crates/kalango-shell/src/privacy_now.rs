@@ -234,7 +234,7 @@ pub fn start() {
             return glib::ControlFlow::Continue;
         }
         crate::lateral::em_segundo_plano(|| {
-            let streams = std::process::Command::new(crate::configuracoes_som::comando("pw-dump")).stderr(std::process::Stdio::null()).output().ok()
+            let streams = kalango_proc::command(crate::configuracoes_som::comando("pw-dump")).stderr(std::process::Stdio::null()).output().ok()
                 .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).map(|v| read_streams(&v)).unwrap_or_default();
             let mut all = streams;
             all.extend(read_agents());
@@ -408,7 +408,7 @@ fn set_access(a: &Access, on: bool) {
     match a.kind {
         Kind::Microphone => {
             for id in &a.streams {
-                let _ = std::process::Command::new(crate::configuracoes_som::comando("wpctl")).args(["set-mute", &id.to_string(), if on { "0" } else { "1" }]).status();
+                let _ = kalango_proc::command(crate::configuracoes_som::comando("wpctl")).args(["set-mute", &id.to_string(), if on { "0" } else { "1" }]).status();
             }
         }
         Kind::Camera | Kind::Screen => {
@@ -419,7 +419,7 @@ fn set_access(a: &Access, on: bool) {
             // a video stream cannot be muted: cutting it is closing it (the app sees its stream end)
             if !on {
                 for id in &a.streams {
-                    let _ = std::process::Command::new(crate::configuracoes_som::comando("pw-cli")).args(["destroy", &id.to_string()]).status();
+                    let _ = kalango_proc::command(crate::configuracoes_som::comando("pw-cli")).args(["destroy", &id.to_string()]).status();
                 }
             }
         }
@@ -464,7 +464,7 @@ fn set_camera_blocked(block: bool) {
     }
     if !dev {
         std::thread::spawn(|| {
-            let _ = std::process::Command::new("systemctl").args(["--user", "restart", "wireplumber"]).status();
+            let _ = kalango_proc::command("systemctl").args(["--user", "restart", "wireplumber"]).status();
         });
     }
 }
@@ -494,7 +494,7 @@ pub fn pause_all() {
     let pausing = !s.paused.get();
     s.paused.set(pausing);
     // what is capturing right now (not the last poll's reading)
-    let fresh = std::process::Command::new(crate::configuracoes_som::comando("pw-dump")).stderr(std::process::Stdio::null()).output().ok()
+    let fresh = kalango_proc::command(crate::configuracoes_som::comando("pw-dump")).stderr(std::process::Stdio::null()).output().ok()
         .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).map(|v| read_streams(&v));
     if let Some(mut f) = fresh {
         f.extend(s.accesses.borrow().iter().filter(|a| a.kind == Kind::Agent).cloned());
@@ -528,7 +528,7 @@ pub fn pause_all() {
             }
         } else {
             for id in ours {
-                let _ = std::process::Command::new(crate::configuracoes_som::comando("wpctl")).args(["set-mute", &id.to_string(), "0"]).status();
+                let _ = kalango_proc::command(crate::configuracoes_som::comando("wpctl")).args(["set-mute", &id.to_string(), "0"]).status();
             }
         }
     }

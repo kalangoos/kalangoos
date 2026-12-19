@@ -15,7 +15,6 @@ use kalango_i18n::{n_, tr, trf};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::process::Command;
 use std::rc::{Rc, Weak};
 
 const PERIODOS: [&str; 3] = [n_("Today"), n_("7 days"), n_("30 days")];
@@ -353,7 +352,7 @@ impl PaginaUso {
     fn limite(self: &Rc<Self>, n: u64) {
         let w = Rc::downgrade(self);
         let bin = crate::voz::agent_binary();
-        crate::lateral::em_segundo_plano(move || Command::new(&bin).args(["limite", "tokens", &n.to_string()]).status().map(|s| s.success()).unwrap_or(false), move |ok| {
+        crate::lateral::em_segundo_plano(move || kalango_proc::command(&bin).args(["limite", "tokens", &n.to_string()]).status().map(|s| s.success()).unwrap_or(false), move |ok| {
             if !ok {
                 eprintln!("kalango-shell: limite de tokens não foi salvo");
             }

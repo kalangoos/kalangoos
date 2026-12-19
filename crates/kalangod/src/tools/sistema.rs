@@ -42,7 +42,7 @@ fn apt(c: &Ctx, verb: &str, pkgs: &[String]) -> Result<String, String> {
     if c.cfg.dry_run {
         return Ok(format!("[simulado] apt-get {}", args.join(" ")));
     }
-    let out = std::process::Command::new("apt-get").args(&args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
+    let out = kalango_proc::command("apt-get").args(&args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(format!("apt-get {verb}: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }

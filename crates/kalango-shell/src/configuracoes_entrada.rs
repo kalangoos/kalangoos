@@ -1140,7 +1140,7 @@ impl InputPage {
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || {
             use std::io::Write;
-            let mut c = std::process::Command::new(&bin).arg("atalho").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+            let mut c = kalango_proc::command(&bin).arg("atalho").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
             c.stdin.take()?.write_all(pedido.as_bytes()).ok()?;
             let o = c.wait_with_output().ok()?;
             serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()
