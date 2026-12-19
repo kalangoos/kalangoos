@@ -214,8 +214,8 @@ fn status(c: &Ctx, _: &Value) -> Result<Out, String> {
 }
 
 /// The caller's own folder for a kind (their user-dirs.dirs), else the name it had there.
-fn dest_for(home: &Path, kind: &str, fallback: &str) -> PathBuf {
-    let dirs = std::fs::read_to_string(home.join(".config/user-dirs.dirs")).unwrap_or_default();
+fn dest_for(home: &Path, kind: &str, fallback: &str, uid: u32, gid: u32) -> PathBuf {
+    let dirs = crate::allowlist::read_as(&home.join(".config/user-dirs.dirs"), uid, gid);
     dirs.lines().find_map(|l| l.strip_prefix(&format!("XDG_{kind}_DIR=")))
         .map(|v| v.trim_matches('"').replace("$HOME", &home.display().to_string()))
         .map(PathBuf::from)
@@ -255,7 +255,7 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
     if want_files {
         for (kind, p) in folders_of(&src) {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-            plan.push((p, dest_for(&home, kind, &name)));
+            plan.push((p, dest_for(&home, kind, &name, uid, gid)));
         }
     }
     if want_browser {
@@ -400,8 +400,9 @@ mod tests {
         let me = d.join("eu");
         std::fs::create_dir_all(me.join(".config")).unwrap();
         std::fs::write(me.join(".config/user-dirs.dirs"), "XDG_DOCUMENTS_DIR=\"$HOME/Documentos\"\nXDG_DESKTOP_DIR=\"$HOME\"\n").unwrap();
-        assert_eq!(dest_for(&me, "DOCUMENTS", "Documents"), me.join("Documentos"));
-        assert_eq!(dest_for(&me, "DESKTOP", "Desktop"), me.join("Desktop"));
+        let (uid, gid) = (nix::unistd::getuid().as_raw(), nix::unistd::getgid().as_raw());
+        assert_eq!(dest_for(&me, "DOCUMENTS", "Documents", uid, gid), me.join("Documentos"));
+        assert_eq!(dest_for(&me, "DESKTOP", "Desktop", uid, gid), me.join("Desktop"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
