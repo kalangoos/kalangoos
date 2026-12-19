@@ -133,6 +133,8 @@ struct Leitura {
     conexoes: Vec<Conexao>,
     cabos: Vec<Cabo>,
     wifi_dispositivo: String,
+    /// for each connection that is up, which time it came up: NetworkManager numbers them, from the start of the computer
+    activation: HashMap<String, String>,
     ip: HashMap<String, String>,
     limitada: HashMap<String, bool>,
     sem_agentes: Vec<String>,
@@ -173,6 +175,10 @@ fn ler() -> Leitura {
         if f.len() >= 5 {
             l.conexoes.push(Conexao { nome: f[0].clone(), tipo: f[1].clone(), autoconnect: f[2] == "yes", ativa: f[3] == "yes" });
         }
+    }
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+    for f in nm(&["-t", "-f", "NAME,ACTIVE-PATH", "connection", "show", "--active"]).unwrap_or_default().lines().map(campos).filter(|f| f.len() >= 2) {
+        l.activation.insert(f[0].clone(), format!("{} {}", boot.trim(), f[1]));
     }
     // a saved Wi-Fi connection's network (its name may differ from it)
     let mut salvas = HashMap::new();
@@ -248,24 +254,36 @@ fn banda(freq: u32) -> &'static str {
     }
 }
 
-/// When the shell first saw each connection active (NetworkManager does not keep it): "Conectado há 3 h".
+/// When the shell first saw each connection up (NetworkManager does not keep it): "Conectado há 3 h".
 fn desde_path() -> std::path::PathBuf {
     std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute())
         .unwrap_or_else(|| glib::home_dir().join(".local/state")).join("kalango/rede-desde.json")
 }
 
-fn conectada_desde(nome: &str) -> i64 {
-    let agora = glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0);
-    let mut v: Value = std::fs::read(desde_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
-    if let Some(t) = v[nome].as_i64() {
+/// The start of this activation of `name`: kept while it is the same one, anew after a disconnection or another network.
+fn since(kept: &mut Value, name: &str, activation: &str, now: i64) -> i64 {
+    if let Some(t) = kept[name]["desde"].as_i64().filter(|_| kept[name]["ativacao"] == activation) {
         return t;
     }
-    v[nome] = json!(agora);
-    if let Some(d) = desde_path().parent() {
-        let _ = std::fs::create_dir_all(d);
+    if !kept.is_object() {
+        *kept = json!({});
     }
-    let _ = kalango_files::replace_state(desde_path(), v.to_string());
-    agora
+    kept[name] = json!({"ativacao": activation, "desde": now});
+    now
+}
+
+fn conectada_desde(nome: &str, activation: &str) -> i64 {
+    let agora = glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0);
+    let mut v: Value = std::fs::read(desde_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
+    let before = v.clone();
+    let start = since(&mut v, nome, activation, agora);
+    if v != before {
+        if let Some(d) = desde_path().parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = kalango_files::replace_state(desde_path(), v.to_string());
+    }
+    start
 }
 
 fn esquecer_desde(nome: &str) {
@@ -419,6 +437,8 @@ impl Rede {
         pw.append(&p_agentes_linha);
         let p_erro = rotulo_esq("", "cfg-erro");
         p_erro.set_wrap(true);
+        // (without it a long message widens the panel, and the list of networks shrinks)
+        p_erro.set_max_width_chars(30);
         p_erro.set_visible(false);
         pw.append(&p_erro);
         let p_conectar = gtk::Button::with_label(tr("Connect"));
@@ -837,8 +857,8 @@ impl Rede {
         };
         self.p_nome.set_text(&r.ssid);
         self.p_estado.set_text(&if r.em_uso {
-            let desde = r.salva.as_deref().map(conectada_desde).unwrap_or(0);
             let agora = glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0);
+            let desde = r.salva.as_deref().and_then(|n| Some(conectada_desde(n, l.activation.get(n)?))).unwrap_or(agora);
             trf("Connected {ago}", &[("ago", ha(agora - desde))])
         } else if r.salva.is_some() {
             tr("Saved").to_string()
@@ -1306,6 +1326,17 @@ fn proxy_settings(esquema: &str) -> Option<gio::Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_connected_starts_again_with_each_connection() {
+        let mut kept = json!({"Casa": 5});
+        assert_eq!(since(&mut kept, "Casa", "boot /1", 100), 100, "a file of before, with the time alone");
+        assert_eq!(since(&mut kept, "Casa", "boot /1", 200), 100);
+        assert_eq!(since(&mut kept, "Trabalho", "boot /2", 300), 300);
+        assert_eq!(since(&mut kept, "Casa", "boot /3", 400), 400, "back to a network of before");
+        assert_eq!(since(&mut kept, "Casa", "other boot /3", 500), 500);
+        assert_eq!(since(&mut json!([]), "Casa", "boot /1", 1), 1);
+    }
 
     #[test]
     fn a_password_taken_late_is_not_a_wrong_password() {
