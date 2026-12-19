@@ -18,7 +18,6 @@ use super::{n_, obj, s, tr, trf, Ctx, Out, Tool};
 use crate::peer::Peer;
 use crate::policy::{Effect, Level};
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 /// The `fluxo` argument: its text and, unless `KALANGOD_FLUXOS_SCHEMA=0` (to measure without it), the JSON schema that the
 /// model's server turns into a grammar, so that a block type that does not exist or an agent block without its agent
@@ -86,16 +85,9 @@ fn all_tools() -> Vec<Tool> {
     ]
 }
 
-/// The service's program: `$KALANGO_FLUXOSD`, the system's, the person's ~/.local/bin, or the PATH.
-fn program(peer: &Peer) -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("KALANGO_FLUXOSD").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(p);
-    }
-    let fixed = [PathBuf::from("/usr/lib/kalango/kalango-fluxosd"), peer.passwd_home.join(".local/bin/kalango-fluxosd")];
-    if let Some(p) = fixed.into_iter().find(|p| p.is_file()) {
-        return Some(p);
-    }
-    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("kalango-fluxosd")).find(|p| p.is_file()))
+/// The service's program. As root only the system's (`trusted.rs`): never one from a folder of the person.
+pub fn program(peer: &Peer) -> Option<std::path::PathBuf> {
+    crate::trusted::optional_program("KALANGO_FLUXOSD", &["/usr/lib/kalango/kalango-fluxosd"], "kalango-fluxosd", &peer.passwd_home)
 }
 
 fn socket(peer: &Peer) -> String {

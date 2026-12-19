@@ -6392,6 +6392,7 @@
  "the machine “{name}” is not set to let agents look at it (its profile is {p}): the person changes it in Kalango Remote": "マシン「{name}」はエージェントによる参照を許可していません（プロファイルは {p}）：人が Kalango Remote で変更します",
  "[line hidden: it may hold a secret]": "[行を非表示にしました：秘密が含まれている可能性があります]",
  "Kalango Remote at {path} is not safe to run: it must belong to root and not be writable by anyone else": "{path} の Kalango Remote は実行するのに安全ではありません：root が所有し、他の誰も書き込めない必要があります",
+ "{path} does not run as administrator: the program and every folder above it must belong to root and not be writable by anyone else": "{path} は管理者として実行されません：プログラムとその上のすべてのフォルダーは root が所有し、他の誰も書き込めない必要があります",
  "Kalango Remote did not answer: {e}": "Kalango Remote が応答しませんでした：{e}",
  "no saved machine with the id “{id}”: see remoto.maquinas": "id「{id}」の保存済みマシンはありません：remoto.maquinas を参照してください",
  "not a machine id: use one from remoto.maquinas": "マシンの id ではありません：remoto.maquinas の id を使ってください",

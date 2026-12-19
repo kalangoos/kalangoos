@@ -71,16 +71,10 @@ fn ajustes_schema() -> Value {
     )
 }
 
-/// The VirtualDesk program: `$KALANGO_VIRTUALDESK`, the system's, the person's ~/.local/bin, or the PATH.
+/// The VirtualDesk program. As root only the system's (`trusted.rs`): its answer decides whether the person is asked, and
+/// it is given the proof of the call.
 pub fn program(peer: &Peer) -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("KALANGO_VIRTUALDESK").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(p);
-    }
-    let fixed = [PathBuf::from("/usr/bin/kalango-virtualdesk"), PathBuf::from("/usr/local/bin/kalango-virtualdesk"), peer.passwd_home.join(".local/bin/kalango-virtualdesk")];
-    if let Some(p) = fixed.into_iter().find(|p| p.is_file()) {
-        return Some(p);
-    }
-    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("kalango-virtualdesk")).find(|p| p.is_file()))
+    crate::trusted::optional_program("KALANGO_VIRTUALDESK", &["/usr/bin/kalango-virtualdesk", "/usr/local/bin/kalango-virtualdesk"], "kalango-virtualdesk", &peer.passwd_home)
 }
 
 /// This kalangod's own socket (set when it starts serving).

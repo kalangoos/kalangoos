@@ -657,7 +657,7 @@ fn version_change(before: &std::collections::BTreeMap<String, String>) -> (Vec<V
 }
 
 fn upd_apply(c: &Ctx, a: &Value) -> Result<Out, String> {
-    let pkgs: Vec<String> = strings(a, "pacotes").iter().map(|p| safe_name(p).map(str::to_string)).collect::<Result<_, _>>()?;
+    let pkgs: Vec<String> = strings(a, "pacotes").iter().map(|p| repository_name(p).map(str::to_string)).collect::<Result<_, _>>()?;
     let before = versions();
     let mut args = vec!["-y", "-q"];
     if pkgs.is_empty() {
@@ -678,7 +678,7 @@ fn pkg_versions(c: &Ctx, a: &Value) -> Result<Out, String> {
     let list = strings(a, "versoes");
     for v in &list {
         let (p, ver) = v.split_once('=').ok_or(kalango_i18n::trf("use package=version: {v}", &[("v", format!("{v:?}"))]))?;
-        safe_name(p)?;
+        repository_name(p)?;
         if ver.is_empty() || ver.starts_with('-') || !ver.chars().all(|ch| ch.is_ascii_alphanumeric() || ".+-:~_".contains(ch)) {
             return Err(kalango_i18n::trf("invalid version: {v}", &[("v", format!("{v:?}"))]));
         }
@@ -913,8 +913,11 @@ fn record_startup_changes(c: &Ctx, prog: &str, before: &std::collections::BTreeM
     }
 }
 
-/// Usada por `sistema.executar` (nível total): root, sem Landlock, mas ainda com limites.
+/// Usada por `sistema.executar` (nível total): root, sem Landlock, mas ainda com limites. Só um programa do sistema
+/// (`trusted::for_root`): um da pasta da pessoa poderia ser trocado depois de aprovado.
 pub fn run_as_root(c: &Ctx, prog: &str, args: &[String]) -> Result<Value, String> {
+    let full = crate::trusted::is_root().then(|| crate::trusted::for_root(prog)).transpose()?;
+    let prog = full.as_ref().and_then(|p| p.to_str()).unwrap_or(prog);
     limits::run_task(Pedido { programa: prog, argumentos: args, uid: 0, gid: 0, limites: c.cfg.limites.clone(), landlock: None, seccomp: None, ambiente: None, pasta: None, dry_run: c.cfg.dry_run, tmp_privado: false, extra: vec![] })
 }
 

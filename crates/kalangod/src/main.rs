@@ -50,6 +50,7 @@ mod server;
 mod startup;
 mod timeline;
 mod tools;
+mod trusted;
 
 use kalango_i18n::{tr, trf};
 use serde_json::{json, Value};
@@ -104,6 +105,7 @@ fn main() {
         ["__mind", sock, ms] => tools::conhecimento::helper_main(sock, ms),
         ["__tarefa", plano] => limits::task_main(plano),
         ["servir", rest @ ..] => {
+            trusted::clean_environment();
             let mut cfg = policy::Config::system_default();
             let mut i = 0;
             while i < rest.len() {

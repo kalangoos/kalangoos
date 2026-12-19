@@ -6392,6 +6392,7 @@
  "the machine “{name}” is not set to let agents look at it (its profile is {p}): the person changes it in Kalango Remote": "la máquina «{name}» no permite que los agentes la miren (su perfil es {p}): la persona lo cambia en Kalango Remote",
  "[line hidden: it may hold a secret]": "[línea oculta: puede contener un secreto]",
  "Kalango Remote at {path} is not safe to run: it must belong to root and not be writable by anyone else": "Kalango Remote en {path} no es seguro de ejecutar: debe pertenecer a root y nadie más debe poder escribirlo",
+ "{path} does not run as administrator: the program and every folder above it must belong to root and not be writable by anyone else": "{path} no se ejecuta como administrador: el programa y todas las carpetas superiores deben pertenecer a root y nadie más debe poder escribir en ellos",
  "Kalango Remote did not answer: {e}": "Kalango Remote no respondió: {e}",
  "no saved machine with the id “{id}”: see remoto.maquinas": "no hay una máquina guardada con el id «{id}»: mira remoto.maquinas",
  "not a machine id: use one from remoto.maquinas": "no es un id de máquina: usa uno de remoto.maquinas",

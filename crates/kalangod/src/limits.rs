@@ -233,8 +233,10 @@ fn private_tmp(unit: &str, uid: u32, gid: u32) -> Result<PathBuf, String> {
 /// Monta o comando: escolhe systemd (root), cgroupfs direto (root sem systemd) ou systemd do usuário.
 pub fn prepare_command(p: Pedido, prefixo: &str) -> Result<Preparado, String> {
     let lim = &p.limites;
-    // (started by systemd-run: the file on disk; started here: this very program, even if its file was replaced)
-    let me = crate::sandbox::exe_on_disk()?;
+    // (systemd-run starts it by name: the name is of this very program, as the kernel holds it open, not of the file now
+    // at its place — as root that file would run as root, whoever put it there. With --scope it is started from here, by
+    // a child of this process, while this process waits)
+    let me = format!("/proc/{}/exe", std::process::id());
     let root = nix::unistd::geteuid().is_root();
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     let unit = format!("{prefixo}-{}-{n}", std::process::id());

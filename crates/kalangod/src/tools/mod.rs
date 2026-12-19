@@ -203,6 +203,16 @@ pub fn safe_name(v: &str) -> Result<&str, String> {
     if ok { Ok(v) } else { Err(kalango_i18n::trf("invalid name: {v}", &[("v", format!("{v:?}"))])) }
 }
 
+/// A package of the repositories or a unit systemd already has, never a path: `apt-get install` takes `/home/ana/x.deb`
+/// and runs its scripts as root, and `systemctl enable` takes `/home/ana/x.service`. The person would be approving what
+/// reads as a package or a service, from a file an agent can write (and change after the approval).
+pub fn repository_name(v: &str) -> Result<&str, String> {
+    if v.contains('/') {
+        return Err(kalango_i18n::trf("invalid name: {v}", &[("v", format!("{v:?}"))]));
+    }
+    safe_name(v)
+}
+
 /// Executa (ou, em simulação, só descreve) um comando que muda o sistema.
 pub fn act(c: &Ctx, prog: &str, args: &[&str]) -> Result<String, String> {
     if c.cfg.dry_run {

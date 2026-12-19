@@ -26,7 +26,7 @@ pub fn tools() -> Vec<Tool> {
 
 fn names(a: &Value) -> Result<Vec<String>, String> {
     a.get("nomes").and_then(Value::as_array).ok_or(kalango_i18n::tr("argument 'nomes' is required"))?
-        .iter().map(|v| v.as_str().ok_or(kalango_i18n::tr("invalid name").to_string()).and_then(|s| safe_name(s).map(str::to_string))).collect()
+        .iter().map(|v| v.as_str().ok_or(kalango_i18n::tr("invalid name").to_string()).and_then(|s| repository_name(s).map(str::to_string))).collect()
 }
 
 fn run_or_simulate(c: &Ctx, prog: &str, args: &[&str]) -> Result<String, String> {
@@ -64,7 +64,7 @@ fn pkg_remove(c: &Ctx, a: &Value) -> Result<Out, String> {
 }
 
 fn svc_action(c: &Ctx, a: &Value) -> Result<Out, String> {
-    let name = safe_name(s(a, "nome")?)?;
+    let name = repository_name(s(a, "nome")?)?;
     let (verb, inv) = match s(a, "acao")? {
         "iniciar" => ("start", Some("parar")),
         "parar" => ("stop", Some("iniciar")),

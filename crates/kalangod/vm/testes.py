@@ -88,6 +88,39 @@ def parte_agente():
     check("auditoria de escrita", any(e["tool"] == "auditoria.escrita" and e["args"]["nome"] == "kalango-vm-teste.txt" for e in tl))
     return c
 
+def parte_programas():
+    """Como uid 1000: o que a pessoa (e portanto um agente) consegue gravar não roda como root nem responde pelo sistema."""
+    casa = "/home/home"
+    marca = lambda n: f"{casa}/vm-rodou-{n}"
+    def planta(caminho, nome, saida=""):
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        if os.path.lexists(caminho): os.remove(caminho)
+        open(caminho, "w").write(f"#!/bin/sh\nid -u > {marca(nome)}\necho '{saida}'\n"); os.chmod(caminho, 0o755)
+    def rodou(nome): return open(marca(nome)).read().strip() if os.path.exists(marca(nome)) else None
+    planta(f"{casa}/.local/bin/kalango-virtualdesk", "virtualdesk", '{"pedir": false, "valor": {}, "resumo": "x"}')
+    planta(f"{casa}/.local/bin/kalango-fluxosd", "fluxosd", '{"result": []}')
+    planta(f"{casa}/vm-programa", "programa")
+    c = Cliente()
+    c.call("vm.listar"); check("um kalango-virtualdesk da pasta da pessoa não roda", rodou("virtualdesk") is None, rodou("virtualdesk"))
+    c.call("agentes.listar"); check("um kalango-fluxosd da pasta da pessoa não roda", rodou("fluxosd") is None, rodou("fluxosd"))
+    r = c.call("sistema.executar", {"programa": f"{casa}/vm-programa"}, aprovar=True)
+    check("sistema.executar recusa um programa da pasta da pessoa", r["isError"] and rodou("programa") is None, (r, rodou("programa")))
+    # um pacote de verdade, com um script de instalação que deixa uma marca
+    p = f"{casa}/vm-pacote"; os.makedirs(f"{p}/DEBIAN", exist_ok=True)
+    open(f"{p}/DEBIAN/control", "w").write("Package: vm-pacote\nVersion: 1\nArchitecture: all\nMaintainer: t <t@example.invalid>\nDescription: t\n")
+    planta(f"{p}/DEBIAN/preinst", "pacote")
+    os.chmod(p, 0o755); os.chmod(f"{p}/DEBIAN", 0o755)
+    subprocess.run(["dpkg-deb", "--root-owner-group", "-b", p, f"{p}.deb"], capture_output=True, check=True)
+    r = c.call("pacotes.instalar", {"nomes": [f"{p}.deb"]}, aprovar=True)
+    check("pacotes.instalar recusa um arquivo .deb", r["isError"] and "invalid name" in str(r) and rodou("pacote") is None, (r, rodou("pacote")))
+    r = c.call("pacotes.versoes", {"versoes": [f"{p}.deb=1"]}, aprovar=True)
+    check("pacotes.versoes recusa um caminho", r["isError"] and "invalid name" in str(r), r)
+    r = c.call("servicos.acao", {"nome": f"{casa}/vm-x.service", "acao": "habilitar"}, aprovar=True)
+    check("servicos.acao recusa uma unidade por caminho", r["isError"] and "invalid name" in str(r), r)
+    # o dentro.sh sobe o kalangod com o PATH, a HOME e o GI_TYPELIB_PATH apontando para a pasta da pessoa
+    amb = v(c.call("sistema.executar", {"programa": "env"}, aprovar=True)).get("saida", "")
+    check("nada do ambiente de quem subiu o kalangod aponta para a pasta da pessoa", "PATH=" in amb and casa not in amb, amb)
+
 def parte_sistema(c):
     bloq = [e for e in linha_do_tempo(c) if e["tool"] == "auditoria.bloqueio"]
     check("bloqueio de /etc/shadow (agente root) na linha do tempo", any(e["args"]["nome"] == "shadow" for e in bloq), bloq[-5:])
@@ -191,6 +224,7 @@ def main():
         os.setgroups([]); os.setgid(1000); os.setuid(1000)
         os.environ["HOME"] = "/home/home"
         c = parte_agente()
+        parte_programas()
         sys.exit(1 if falhas else 0)
     _, st = os.waitpid(pid, 0)
     if os.waitstatus_to_exitcode(st) != 0:
