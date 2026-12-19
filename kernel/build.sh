@@ -46,6 +46,17 @@ for opt in BPF_LSM SECURITY_LANDLOCK DEBUG_INFO_BTF FANOTIFY_ACCESS_PERMISSIONS 
   grep -q "^CONFIG_$opt=y" .config || { echo "faltou CONFIG_$opt"; exit 1; }
 done
 grep '^CONFIG_LSM=' .config
+# (o que o kalango.config pede e o kernel não aceita some sem aviso no olddefconfig: um nome que mudou, uma dependência que
+# falta, um "m" numa opção que só aceita "y". Melhor parar aqui do que depois de três horas)
+lost=$(while IFS= read -r line; do
+  case $line in
+    CONFIG_*=m) grep -qE "^${line%=m}=[my]\$" .config || echo "$line" ;;
+    CONFIG_*) grep -qxF -- "$line" .config || echo "$line" ;;
+    "# CONFIG_"*" is not set") name=${line#"# "}; ! grep -qE "^${name%% *}=" .config || echo "$line" ;;
+  esac
+done < "$K/kalango.config")
+[ -z "$lost" ] || { echo "opções do kalango.config que não valeram:"; echo "$lost"; exit 1; }
+[ "${KALANGO_KERNEL_SO_CONFERIR:-0}" != 1 ] || { echo "a configuração aceita tudo o que o kalango.config pede"; exit 0; }
 J=${KALANGO_KERNEL_JOBS:-$(nproc)}
 echo ">> compilando com $J núcleos (leva de 30 a 90 min)"
 nice -n 10 make -j"$J" bindeb-pkg LOCALVERSION= KDEB_PKGVERSION="$V-1kalango" >"$K/out/build-$V.log" 2>&1
