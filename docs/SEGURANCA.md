@@ -296,7 +296,8 @@ No motor (`kalango-agente`):
   quantas os campos já ouviram (uma que começou e acabou depois disso ainda não tirou nada dos campos). Sem resposta a
   tempo, com erro, com o `kalangod` fora do ar, sem esses campos na resposta ou quando o shell perdeu o `kalangod` (um
   novo conta as sessões do zero) e ainda não ouviu o estado dele, o pedido não é dela. O que ela ditou e manda pelo
-  "Executar" do modo de voz passa pela mesma pergunta. O texto que ela digitou ou ditou e o shell leva a outro campo (da busca da visão geral
+  "Executar" do modo de voz passa pela mesma pergunta. O teclado na tela só digita o ditado que é dela (as teclas dele
+  contam como dela depois da sessão); o que pode não ser, ele cola, como o Super+H, e texto colado nunca é dela. O texto que ela digitou ou ditou e o shell leva a outro campo (da busca da visão geral
   para a barra de comando, um ditado para corrigir) continua dela, menos quando o shell o leva durante uma sessão; o que
   estava marcado como não dela continua não sendo. A resposta que a barra de comando mostra enquanto ela digita não é pedido dela: ela ainda não mandou (uma pausa
   no meio da frase a dispara), e nada desse pedido é dela, nem o que ela digitou, nem a instrução da barra e os arquivos
