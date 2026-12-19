@@ -235,8 +235,6 @@ fn pontos_padrao() -> usize {
 /// The Mind's folders, and where the agents' runtime keeps which of the old memories it already proposed to the Mind
 /// (`memoria-migrada/`, a folder of its own so the temporary file of each write is protected too): an agent that could
 /// write it would mark the person's memories as taken, and they would never reach her review queue.
-pub const MIND_PROTECTED: &[&str] = &["~/.local/share/kalango/mind", "%t/kalango/mind-confirm", "~/.local/share/kalango/memoria-migrada"];
-
 pub const KALANGO_PROTECTED: &[&str] = &[
     // the person's Flatpak overrides and settings: a global override (`overrides/global`) stays under every app's own and
     // widens what a creative app that kalangod starts sees (`filesystems=~/.ssh`)
@@ -259,7 +257,7 @@ pub const KALANGO_PROTECTED: &[&str] = &[
     // the agent's memory: read only by the agent runtime itself, never through a tool
     "~/.local/share/kalango/memoria.json",
     "~/.local/share/kalango/memoria.bin",
-    // which of those memories the runtime already proposed to Kalango Mind (`MIND_PROTECTED`)
+    // which of those memories the runtime already proposed to Kalango Mind (a folder of its own)
     "~/.local/share/kalango/memoria-migrada",
     // Kalango Mind: its database (graph, text index, evidence) is reached by agents only through the service's tools
     // (a file tool that could read it would go around the scopes, one that could write it could plant "confirmed"
@@ -273,6 +271,11 @@ pub const KALANGO_PROTECTED: &[&str] = &[
     // the day's token use (against the budget), the permissions' use and the connectors' call records
     "~/.local/state/kalango",
 ];
+
+/// What no agent reaches in any installation: the person's keys, what KalangoOS keeps for itself, and the passwords' hashes.
+pub fn always_protected() -> impl Iterator<Item = &'static str> {
+    ["~/.ssh", "~/.gnupg", "~/.local/share/keyrings"].into_iter().chain(KALANGO_PROTECTED.iter().copied()).chain(["/etc/shadow", "/etc/gshadow"])
+}
 
 /// What runs at the next login, or in every terminal the person opens, from their own home: the shells' startup
 /// files (bash, zsh, fish and the plain POSIX `.profile`, and `.bash_aliases`, which Ubuntu's `.bashrc` reads), the
@@ -314,13 +317,10 @@ pub const PROGRAM_FOLDERS: &[&str] = &[
 
 impl Config {
     pub fn system_default() -> Config {
-        let mut protected: Vec<String> = ["~/.ssh", "~/.gnupg", "~/.local/share/keyrings"].iter().map(|p| p.to_string()).collect();
-        protected.extend(KALANGO_PROTECTED.iter().map(|p| p.to_string()));
-        protected.push("/etc/shadow".into());
         Config {
             socket: "/run/kalango/mcp.sock".into(),
             state_dir: "/var/lib/kalango".into(),
-            protected_paths: protected,
+            protected_paths: always_protected().map(Into::into).collect(),
             approval_requires_tty: true,
             approval_timeout_s: 120,
             total_grant_s: 15 * 60,
@@ -385,10 +385,10 @@ impl Config {
         Ok(cfg)
     }
 
-    /// The Mind's folders are always protected, whatever an older `/etc/kalango/kalangod.toml` lists (the file
-    /// replaces the default list, and the installer does not update it): a union, not a replacement.
+    /// The built-in list always applies, whatever `/etc/kalango/kalangod.toml` says: the file only adds to it. (The installer
+    /// does not update that file, and one that replaced the list would leave out every folder protected since.)
     pub fn add_always_protected(&mut self) {
-        for p in MIND_PROTECTED {
+        for p in always_protected() {
             if !self.protected_paths.iter().any(|x| x == p) {
                 eprintln!("kalangod: {}", kalango_i18n::trf("the configuration did not list {path} as protected: added", &[("path", p.to_string())]));
                 self.protected_paths.push(p.to_string());
@@ -477,16 +477,31 @@ mod tests {
 
     use super::*;
 
-    /// The Mind's confirmation codes are in the protected list (the kernel guard, Landlock and the file tools all start from
-    /// it), in the installed configuration file too (which replaces the default list, it does not add to it), and `%t`
-    /// is the runtime folder of the home's owner.
+    /// The installed configuration replaces no default of ours: it protects all of the built-in list, and the rest is as
+    /// the defaults.
     #[test]
-    fn the_mind_confirmation_folder_is_protected_by_default_and_in_the_installed_config() {
-        for want in ["%t/kalango/mind-confirm", "~/.local/share/kalango/mind", "~/.local/share/kalango/memoria-migrada"] {
-            assert!(Config::system_default().protected_paths.iter().any(|p| p == want), "{want} is missing from the default list");
-            let installed = Config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/kalangod.toml")).unwrap();
+    fn the_installed_config_drops_no_default() {
+        // (as written: `Config::load` would add what it lacks)
+        let installed: Config = toml::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/kalangod.toml")).unwrap()).unwrap();
+        let default = Config::system_default();
+        for want in always_protected() {
+            assert!(default.protected_paths.iter().any(|p| p == want), "{want} is missing from the default list");
             assert!(installed.protected_paths.iter().any(|p| p == want), "{want} is missing from dist/kalangod.toml");
         }
+        let fields = |c: &Config| {
+            let mut c = c.clone();
+            c.protected_paths.sort();
+            serde_json::to_value(c).unwrap().as_object().unwrap().clone()
+        };
+        let (i, d) = (fields(&installed), fields(&default));
+        for (k, v) in &d {
+            assert_eq!(i.get(k), Some(v), "{k}");
+        }
+    }
+
+    /// `%t` is the runtime folder of the home's owner.
+    #[test]
+    fn the_mind_confirmation_folder_is_in_the_runtime_folder() {
         let home = tempfile::tempdir().unwrap();
         let uid = nix::unistd::getuid().as_raw();
         assert_eq!(expand("%t/kalango/mind-confirm", home.path()), runtime_dir(uid).join("kalango/mind-confirm"));
@@ -495,21 +510,24 @@ mod tests {
         assert_eq!(expand("%tmp/x", home.path()), PathBuf::from("%tmp/x"));
     }
 
-    /// An installed configuration from before the Mind (no lines for it) is still protected: the load adds them.
+    /// A configuration file with a list of its own, from any earlier version or written by hand, only adds to ours.
     #[test]
-    fn an_old_configuration_file_still_protects_the_mind_folders() {
+    fn a_configuration_file_only_adds_protected_paths() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("kalangod.toml");
-        // (the installed file as it was before the Mind: without the two lines)
         let installed = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/kalangod.toml")).unwrap();
-        let old = installed.replace("\"~/.local/share/kalango/mind\", \"%t/kalango/mind-confirm\", \"~/.local/share/kalango/memoria-migrada\",", "");
-        assert_ne!(old, installed);
-        std::fs::write(&f, old).unwrap();
-        let cfg = Config::load(&f).unwrap();
-        for want in MIND_PROTECTED.iter().chain(&["~/.local/share/kalango/memoria-migrada"]) {
-            assert!(cfg.protected_paths.iter().any(|p| p == want), "{want}");
+        for list in ["[]", "[\"~/.ssh\", \"~/Segredos\"]"] {
+            let own = format!("protected_paths = {list}");
+            let (before, rest) = installed.split_once("protected_paths = [").unwrap();
+            let file = format!("{before}{own}\n{}", rest.split_once("\"]\n").unwrap().1);
+            std::fs::write(&f, file).unwrap();
+            let cfg = Config::load(&f).unwrap();
+            for want in always_protected() {
+                assert_eq!(cfg.protected_paths.iter().filter(|p| *p == want).count(), 1, "{want} with {list}");
+            }
+            assert_eq!(cfg.protected_paths.iter().any(|p| p == "~/Segredos"), list != "[]");
         }
-        assert!(cfg.protected_paths.iter().any(|p| p == "~/.ssh"));
+        let cfg = Config::load(&f).unwrap();
         // (and once, when the file already has them)
         let mut again = cfg.clone();
         again.add_always_protected();
