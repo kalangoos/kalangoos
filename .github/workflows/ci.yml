@@ -76,6 +76,7 @@ jobs:
       - uses: ./.github/actions/preparar
         with:
           cache-key: testes
+          pacotes-extras: xvfb xauth dbus
       - name: Testes do workspace (sem o motor de agentes)
         # kalangod's tests start the daemon in dry-run mode (no root) and its Landlock/seccomp sandboxes. Two need what a
         # GitHub runner lacks and run on a developer machine and in the VM (crates/kalangod/vm/run.sh) instead:
@@ -84,6 +85,9 @@ jobs:
         run: >-
           cargo test --workspace --locked --no-fail-fast --exclude kalango-agente --
           --skip administracao --skip tarefas_com_limites
+      - name: Testes de GTK do shell (uma tela virtual para cada um)
+        # in the step above these tests pass without running: they need a screen and a process each
+        run: scripts/testes-gtk.sh
       - name: Testes de unidade do motor de agentes
         run: cargo test -p kalango-agente --bins --locked --no-fail-fast
 
