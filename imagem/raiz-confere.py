@@ -10,7 +10,7 @@ header after it, and when the next one is a link or an empty file the reading go
 
 Compared: the path, type, mode and owner of each entry, the target of a link, the size and the SHA-256 of each file. Not
 compared: dates and extended attributes. A path in the list and not in the archive, or the other way round, is refused, but
-for what mmdebstrap clears after its last hook (CLEARED); and so is an archive without its two closing blocks of zeros.
+for what mmdebstrap clears after its last hook (CLEARED: the folders must be there, with anything in them); and so is an archive without its two closing blocks of zeros.
 """
 import hashlib, json, os, stat, sys, tarfile
 
@@ -106,6 +106,9 @@ def check(path, list_path):
     found, zeros = archive(path)
     for name, entry in wanted.items():
         if cleared(name):
+            # (what is inside may differ, but the folder itself is needed: nothing can be mounted on a /proc that is not there)
+            if name in CLEARED and entry[0] == "d" and found.get(name, [""])[0] != "d":
+                raise Damaged(f"falta a pasta {name}")
             continue
         if name not in found:
             raise Damaged(f"falta {name}")
