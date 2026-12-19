@@ -100,9 +100,17 @@ mmdebstrap() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME="$HOME" TMPDIR="$W
 # ---- etapa 1: a raiz só com os pacotes (sem nada nosso por cima)
 if [ "$MODO" = base ]; then
   rm -f "$BASE"
-  mmdebstrap --mode=unshare --variant=minbase --components=main,universe "${DPKGOPTS[@]}" --include="$PAC" "$SUITE" "$BASE" "$MIRROR"
-  # (os nós de dispositivo do /dev não se recriam sem root: a etapa 2 deixa o mmdebstrap criar os dele)
-  tar --numeric-owner -tvf "$BASE" | awk '$1 ~ /^[cb]/ {print $6}' | xargs -r tar --delete -f "$BASE"
+  # (os nós de dispositivo do /dev não se recriam sem root: a etapa 2 deixa o mmdebstrap criar os dele. Eles ficam de fora
+  # ao gravar, nunca com "tar --delete" depois: em arquivos grandes do formato pax ele estraga o que vem a seguir, conforme
+  # o alinhamento dos blocos, e às vezes sem dizer nada. Ao lado vai a lista do que estava na árvore, tirada antes de haver
+  # arquivo: é com ela que ele é conferido)
+  rm -f "$BASE.lista"
+  mmdebstrap --mode=unshare --variant=minbase --components=main,universe --skip=output/mknod "${DPKGOPTS[@]}" --include="$PAC" \
+    --customize-hook="upload imagem/raiz-confere.py /tmp/raiz-confere.py" \
+    --customize-hook='python3 -I "$1/tmp/raiz-confere.py" listar "$1" > "$1/tmp/raiz.lista"' \
+    --customize-hook="download /tmp/raiz.lista '$BASE.lista'" --customize-hook='rm "$1/tmp/raiz.lista" "$1/tmp/raiz-confere.py"' \
+    "$SUITE" "$BASE" "$MIRROR"
+  python3 -I imagem/raiz-confere.py conferir "$BASE" "$BASE.lista"
   echo "raiz de pacotes: $BASE ($(du -h --apparent-size "$BASE" | cut -f1))"
   exit 0
 fi
@@ -729,6 +737,7 @@ HOOKS=(
 # mesmo conjunto de arquivos da montagem de uma vez só, que fica como caminho quando não há raiz pronta)
 if [ -n "$BASE" ] && [ -f "$BASE" ]; then
   echo ">> partindo da raiz de pacotes $BASE"
+  python3 -I imagem/raiz-confere.py conferir "$BASE" "$BASE.lista" || { echo "refaça a etapa 1 (imagem/construir.sh base)" >&2; exit 1; }
   mmdebstrap --mode=unshare --variant=custom --setup-hook="tar-in '$BASE' /" "${DPKGOPTS[@]}" "${HOOKS[@]}" \
     "$SUITE" "$OUT/kalangoos.tar" "$MIRROR"
 else
