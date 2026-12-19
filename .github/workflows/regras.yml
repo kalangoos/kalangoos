@@ -136,6 +136,11 @@ jobs:
         env:
           KALANGO_REDE: "1"  # also downloads the real Go modules of cloudflared, and checks that each one has its licence
         run: imagem/testar-inventario.sh
+      - name: O niri e a raiz de pacotes que a ISO leva
+        run: |
+          set -euo pipefail
+          imagem/testar-niri-confere.sh
+          imagem/testar-raiz-confere.sh
 
   especificacao:
     name: Especificação (OpenSpec)

@@ -100,9 +100,11 @@ mmdebstrap() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME="$HOME" TMPDIR="$W
 # ---- etapa 1: a raiz só com os pacotes (sem nada nosso por cima)
 if [ "$MODO" = base ]; then
   rm -f "$BASE"
-  mmdebstrap --mode=unshare --variant=minbase --components=main,universe "${DPKGOPTS[@]}" --include="$PAC" "$SUITE" "$BASE" "$MIRROR"
-  # (os nós de dispositivo do /dev não se recriam sem root: a etapa 2 deixa o mmdebstrap criar os dele)
-  tar --numeric-owner -tvf "$BASE" | awk '$1 ~ /^[cb]/ {print $6}' | xargs -r tar --delete -f "$BASE"
+  # (os nós de dispositivo do /dev não se recriam sem root: a etapa 2 deixa o mmdebstrap criar os dele. Eles ficam de fora
+  # ao gravar, nunca com "tar --delete" depois: em arquivos grandes do formato pax ele estraga o que vem a seguir, conforme
+  # o alinhamento dos blocos, e às vezes sem dizer nada)
+  mmdebstrap --mode=unshare --variant=minbase --components=main,universe --skip=output/mknod "${DPKGOPTS[@]}" --include="$PAC" "$SUITE" "$BASE" "$MIRROR"
+  imagem/raiz-confere.sh "$BASE"
   echo "raiz de pacotes: $BASE ($(du -h --apparent-size "$BASE" | cut -f1))"
   exit 0
 fi

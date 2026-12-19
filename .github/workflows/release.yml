@@ -35,8 +35,9 @@ on:
   schedule:
     # Mondays: the whole release run (ISO included), the dry run that finds release-only breakage
     - cron: "40 4 * * 1"
-    # every other day: only the pieces, so the caches of main are always fresh when a tag arrives (a cache is evicted after
-    # 7 days without access, and the keys of some pieces carry the month or the ISO week)
+    # every other day: the pieces, so the caches of main are always fresh when a tag arrives (a cache is evicted after
+    # 7 days without access, and the keys of some pieces carry the month or the ISO week); and the whole run too when what
+    # the ISO is made of changed in the last two days (job escopo): a push only builds the pieces, not the ISO
     - cron: "40 3 * * 0,2-6"
   workflow_dispatch:
     inputs:
@@ -65,9 +66,38 @@ env:
   MIND_REF: 073b1cead9699a970d97e9d796fa74dbac989705
 
 jobs:
+  escopo:
+    name: O que esta execução faz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      completo: ${{ steps.mudou.outputs.completo }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - name: O que a ISO leva mudou?
+        id: mudou
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # (two days: GitHub may start a schedule many hours late, and no change may fall between two runs)
+          desde=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          completo=nao
+          for p in imagem kernel sessao/dist .github/workflows/release.yml .github/actions; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&since=$desde&path=$p&per_page=1" --jq length)
+            echo "$p: $([ "$n" = 0 ] && echo 'sem mudança' || echo mudou)"
+            [ "$n" = 0 ] || completo=sim
+          done
+          echo "completo=$completo" >> "$GITHUB_OUTPUT"
+
   binarios:
+    needs: [escopo]
     name: Binários (linux x86_64)
-    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6') }}
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6' && needs.escopo.outputs.completo != 'sim') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -203,7 +233,7 @@ jobs:
         id: chave
         env:
           HASH: ${{ hashFiles('imagem/dependencias.sh', '.github/actions/preparar/action.yml', '.github/actions/apt/action.yml') }}
-        run: echo "chave=niri-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+        run: echo "chave=niri-v2-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"   # (v2: the manifest has the version)
       - name: Cache do niri
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -232,6 +262,10 @@ jobs:
           cp -L /usr/lib/x86_64-linux-gnu/libdisplay-info.so.1 poc/.deps/root/usr/lib/x86_64-linux-gnu/
           # (only the files the cache keeps: the rest of the resources folder is not restored)
           r=poc/.deps/src/niri/resources
+          # (the job that makes the ISO cannot run it: what it says of itself goes in the manifest)
+          PECA_VERSAO=$(poc/.deps/src/niri/target/release/niri --version | head -1)
+          [ -n "$PECA_VERSAO" ] || { echo "::error::o niri não diz a versão"; exit 1; }
+          export PECA_VERSAO
           imagem/manifesto-pecas.sh gravar niri poc/.deps/src/niri/target/release/niri "$r/niri-session" "$r/niri.service" \
             "$r/niri-shutdown.target" poc/.deps/root/usr/lib/x86_64-linux-gnu/libdisplay-info.so.1
       - name: Conferir o manifesto
@@ -484,7 +518,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
-      chave: ${{ steps.chave.outputs.chave }}
+      chave: ${{ steps.raiz.outputs.chave }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -499,21 +533,37 @@ jobs:
         id: chave
         env:
           HASH: ${{ hashFiles('imagem/pacotes.txt', 'imagem/construir.sh', '.github/actions/apt/action.yml') }}
-        run: echo "chave=rootfs-${HASH}-$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+        run: echo "chave=rootfs-v2-${HASH}-$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+      # (a saved cache cannot be written again: each build saves a new one, and the newest of the same content is restored. So
+      # a damaged one is rebuilt, and the next runs take the good one)
       - name: Cache da raiz
         id: cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             rootfs/raiz.tar
             pecas-manifesto/rootfs.txt
-          key: ${{ steps.chave.outputs.chave }}
+          key: ${{ steps.chave.outputs.chave }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.chave.outputs.chave }}-
+      - name: A raiz guardada está inteira?
+        id: raiz
+        env:
+          GUARDADA: ${{ steps.cache.outputs.cache-matched-key }}
+          NOVA: ${{ steps.chave.outputs.chave }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [ -n "$GUARDADA" ] && imagem/manifesto-pecas.sh conferir rootfs && imagem/raiz-confere.sh rootfs/raiz.tar; then
+            { echo "montar=nao"; echo "chave=$GUARDADA"; } >> "$GITHUB_OUTPUT"
+          else
+            [ -z "$GUARDADA" ] || echo "::warning::a raiz guardada em $GUARDADA está danificada: monto outra"
+            rm -rf rootfs pecas-manifesto/rootfs.txt
+            { echo "montar=sim"; echo "chave=$NOVA"; } >> "$GITHUB_OUTPUT"
+          fi
       - uses: ./.github/actions/apt
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.raiz.outputs.montar == 'sim'
         with:
           pacotes: mmdebstrap
       - name: Montar a raiz
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.raiz.outputs.montar == 'sim'
         env:
           KALANGO_IMAGEM_ISO: "1"
           KALANGO_IMAGEM_TMP: /mnt/kalango/build
@@ -530,11 +580,19 @@ jobs:
           imagem/manifesto-pecas.sh gravar rootfs rootfs/raiz.tar
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir rootfs
+      - name: Guardar a raiz
+        if: steps.raiz.outputs.montar == 'sim'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            rootfs/raiz.tar
+            pecas-manifesto/rootfs.txt
+          key: ${{ steps.raiz.outputs.chave }}
 
   imagem:
     name: ISO (montar e instalar numa VM)
-    needs: [binarios, kernel, niri, llama, remote, audio, mind, rootfs]
-    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6') }}
+    needs: [escopo, binarios, kernel, niri, llama, remote, audio, mind, rootfs]
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6' && needs.escopo.outputs.completo != 'sim') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -668,6 +726,7 @@ jobs:
           # each cached piece against the manifest written by the run that built it (SHA-256 of every file); the manifests
           # travel with the ISO (PROVENIENCIA-PECAS.txt), so the published ISO says which run built each piece
           for p in niri llama remote audio mind rootfs; do imagem/manifesto-pecas.sh conferir "$p"; done
+          imagem/raiz-confere.sh rootfs/raiz.tar
           mkdir -p dist-iso
           { echo "KalangoOS: peças da ISO vindas de cache, com o run e o commit que as construíram e o SHA-256 de cada arquivo."
             echo "A atestação de origem do GitHub cobre a montagem (este run); estas peças foram construídas em runs anteriores."
@@ -692,6 +751,10 @@ jobs:
           KALANGO_REMOTE_DIR: ${{ github.workspace }}/apps/kalango-remote
           KALANGO_AUDIO_DIR: ${{ github.workspace }}/apps/kalango-audio
           KALANGO_MIND_DIR: ${{ github.workspace }}/apps/kalango-mind
+          # what an ISO needs to be published (licences, crate lists, commits, the GPL source) is an error when missing
+          KALANGO_IMAGEM_PUBLICAVEL: "1"
+          # the niri's version comes from its manifest, not from running it
+          KALANGO_SEM_BINARIOS: "1"
           KALANGO_IMAGEM_ISO: "1"
           KALANGO_IMAGEM_TMP: /mnt/kalango/build
           KALANGO_IMAGEM_BASE: ${{ github.workspace }}/rootfs/raiz.tar

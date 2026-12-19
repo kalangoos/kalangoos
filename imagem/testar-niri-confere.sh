@@ -98,4 +98,19 @@ mkdir -p "$T/resto/resources" && printf 'x\n' > "$T/resto/resources/outro.conf"
 espera recusa - "uma pasta sem .git com outro arquivo em resources" "$T/niri-fork" "$T/resto"
 printf 'x\n' >> "$T/up/b.txt"
 espera recusa - "o upstream com os patches e mais uma mudança" "$T/niri-up-mexido" "$T/up"
+# without running the binary: the version comes from the manifest, for that very file
+export KALANGO_SEM_BINARIOS=1 KALANGO_NIRI_MANIFESTO=$T/manifesto.txt
+printf '#!/bin/sh\ntouch "%s/rodou"\necho "niri 26.04 (%s)"\n' "$T" "${PIN:0:7}" > "$T/niri-marca"; chmod +x "$T/niri-marca"
+manifesto() { { echo "# versão: $1"; sha256sum "$2"; } > "$T/manifesto.txt"; }
+manifesto "niri 26.04 (${PIN:0:7})" "$T/niri-marca"
+espera ok fork "sem rodar: o manifesto diz o commit fixado" "$T/niri-marca" "$T/so-binario"
+manifesto "niri 26.04 (${UP:0:7})" "$T/niri-marca"
+espera recusa - "sem rodar: o manifesto diz outro commit" "$T/niri-marca" "$T/so-binario"
+manifesto "niri 26.04 (${PIN:0:7})" "$T/niri-outro"
+espera recusa - "sem rodar: o manifesto é de outro binário" "$T/niri-marca" "$T/so-binario"
+sha256sum "$T/niri-marca" > "$T/manifesto.txt"
+espera recusa - "sem rodar: o manifesto não diz a versão" "$T/niri-marca" "$T/so-binario"
+rm "$T/manifesto.txt"
+espera recusa - "sem rodar: não há manifesto" "$T/niri-marca" "$T/so-binario"
+[ ! -e "$T/rodou" ] && echo "ok    o binário não rodou em nenhuma delas" || { echo "FALHOU o binário rodou"; falhas=$((falhas + 1)); }
 [ $falhas = 0 ] && echo "niri-confere: tudo certo" || { echo "niri-confere: $falhas falha(s)"; exit 1; }
