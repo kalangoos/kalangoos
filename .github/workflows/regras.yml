@@ -140,7 +140,8 @@ jobs:
         run: |
           set -euo pipefail
           imagem/testar-niri-confere.sh
-          imagem/testar-raiz-confere.sh
+          imagem/testar-raiz-confere.py
+          imagem/testar-iso-mudou.sh
 
   especificacao:
     name: Especificação (OpenSpec)

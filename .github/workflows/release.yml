@@ -30,6 +30,7 @@ on:
       - "imagem/pacotes.txt"
       - "imagem/construir.sh"
       - "imagem/manifesto-pecas.sh"
+      - "imagem/raiz-confere.py"
       - "poc/setup-deps.sh"
       - "kernel/**"
   schedule:
@@ -37,7 +38,7 @@ on:
     - cron: "40 4 * * 1"
     # every other day: the pieces, so the caches of main are always fresh when a tag arrives (a cache is evicted after
     # 7 days without access, and the keys of some pieces carry the month or the ISO week); and the whole run too when what
-    # the ISO is made of changed in the last two days (job escopo): a push only builds the pieces, not the ISO
+    # the ISO is made of changed since the last one that passed (job escopo): a push only builds the pieces, not the ISO
     - cron: "40 3 * * 0,2-6"
   workflow_dispatch:
     inputs:
@@ -70,6 +71,9 @@ jobs:
     name: O que esta execução faz
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read   # (the runs of this workflow, to find the last ISO that passed)
+      contents: read
     outputs:
       completo: ${{ steps.mudou.outputs.completo }}
     steps:
@@ -77,22 +81,16 @@ jobs:
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: audit
-      - name: O que a ISO leva mudou?
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'schedule'
+        with:
+          persist-credentials: false
+      - name: O que a ISO leva mudou desde a última que passou?
         id: mudou
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # (two days: GitHub may start a schedule many hours late, and no change may fall between two runs)
-          desde=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          completo=nao
-          for p in imagem kernel sessao/dist .github/workflows/release.yml .github/actions; do
-            n=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&since=$desde&path=$p&per_page=1" --jq length)
-            echo "$p: $([ "$n" = 0 ] && echo 'sem mudança' || echo mudou)"
-            [ "$n" = 0 ] || completo=sim
-          done
-          echo "completo=$completo" >> "$GITHUB_OUTPUT"
+        run: imagem/iso-desde-a-ultima.sh "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
   binarios:
     needs: [escopo]
@@ -532,8 +530,8 @@ jobs:
       - name: Chave do cache
         id: chave
         env:
-          HASH: ${{ hashFiles('imagem/pacotes.txt', 'imagem/construir.sh', '.github/actions/apt/action.yml') }}
-        run: echo "chave=rootfs-v2-${HASH}-$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+          HASH: ${{ hashFiles('imagem/pacotes.txt', 'imagem/construir.sh', 'imagem/raiz-confere.py', '.github/actions/apt/action.yml') }}
+        run: echo "chave=rootfs-v3-${HASH}-$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
       # (a saved cache cannot be written again: each build saves a new one, and the newest of the same content is restored. So
       # a damaged one is rebuilt, and the next runs take the good one)
       - name: Cache da raiz
@@ -542,6 +540,7 @@ jobs:
         with:
           path: |
             rootfs/raiz.tar
+            rootfs/raiz.tar.lista
             pecas-manifesto/rootfs.txt
           key: ${{ steps.chave.outputs.chave }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ${{ steps.chave.outputs.chave }}-
@@ -551,7 +550,7 @@ jobs:
           GUARDADA: ${{ steps.cache.outputs.cache-matched-key }}
           NOVA: ${{ steps.chave.outputs.chave }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          if [ -n "$GUARDADA" ] && imagem/manifesto-pecas.sh conferir rootfs && imagem/raiz-confere.sh rootfs/raiz.tar; then
+          if [ -n "$GUARDADA" ] && imagem/manifesto-pecas.sh conferir rootfs && python3 -I imagem/raiz-confere.py conferir rootfs/raiz.tar rootfs/raiz.tar.lista; then
             { echo "montar=nao"; echo "chave=$GUARDADA"; } >> "$GITHUB_OUTPUT"
           else
             [ -z "$GUARDADA" ] || echo "::warning::a raiz guardada em $GUARDADA está danificada: monto outra"
@@ -577,7 +576,7 @@ jobs:
           sudo mkdir -p /mnt/kalango && sudo chown "$USER" /mnt/kalango
           mkdir -p rootfs
           KALANGO_IMAGEM_BASE="$PWD/rootfs/raiz.tar" imagem/construir.sh base
-          imagem/manifesto-pecas.sh gravar rootfs rootfs/raiz.tar
+          imagem/manifesto-pecas.sh gravar rootfs rootfs/raiz.tar rootfs/raiz.tar.lista
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir rootfs
       - name: Guardar a raiz
@@ -586,6 +585,7 @@ jobs:
         with:
           path: |
             rootfs/raiz.tar
+            rootfs/raiz.tar.lista
             pecas-manifesto/rootfs.txt
           key: ${{ steps.raiz.outputs.chave }}
 
@@ -655,6 +655,7 @@ jobs:
         with:
           path: |
             rootfs/raiz.tar
+            rootfs/raiz.tar.lista
             pecas-manifesto/rootfs.txt
           key: ${{ needs.rootfs.outputs.chave }}
           fail-on-cache-miss: true
@@ -726,7 +727,7 @@ jobs:
           # each cached piece against the manifest written by the run that built it (SHA-256 of every file); the manifests
           # travel with the ISO (PROVENIENCIA-PECAS.txt), so the published ISO says which run built each piece
           for p in niri llama remote audio mind rootfs; do imagem/manifesto-pecas.sh conferir "$p"; done
-          imagem/raiz-confere.sh rootfs/raiz.tar
+          # (what is inside rootfs/raiz.tar is compared with its list by imagem/construir.sh, which starts from it)
           mkdir -p dist-iso
           { echo "KalangoOS: peças da ISO vindas de cache, com o run e o commit que as construíram e o SHA-256 de cada arquivo."
             echo "A atestação de origem do GitHub cobre a montagem (este run); estas peças foram construídas em runs anteriores."
