@@ -10,7 +10,7 @@ name: Release
 #
 # The pieces of the ISO that do not depend on each other are built in jobs that run at the same time, and the ISO job only
 # assembles them: the OS binaries (binarios), the kernel, niri, llama.cpp + Moli, Kalango Remote, Kalango Audio, Kalango
-# Mind and the root filesystem of Ubuntu packages (rootfs). Each piece is cached by everything that changes its result (the key is
+# Mind, Kalango VirtualDesk and the root filesystem of Ubuntu packages (rootfs). Each piece is cached by everything that changes its result (the key is
 # written in its job), so a run that changes nothing in a piece reuses it. This workflow has no pull request trigger:
 # it only runs on a tag, on a schedule or a push of main, and by hand, so no pull request can restore or write these caches.
 #
@@ -18,6 +18,12 @@ name: Release
 # only the cached pieces and save their caches under refs/heads/main, which is the only place a tag run can restore them
 # from (a cache is visible to the ref that saved it and to the default branch; a tag does not see another tag's or a
 # branch's). They never assemble the ISO, upload release artifacts or publish.
+#
+# Kalango Fluxos (kalango-fluxosd) is the one piece from a private repository, so it is not a cached piece: a cache of main
+# can be restored by any workflow of this repository, pull requests from forks included. The ISO job builds it itself, only
+# on a v* tag whose commit is in main and on main, with a read-only token of that one repository that is revoked before
+# anything is compiled; the compiler's output stays out of the log, and the source is deleted as soon as the ISO is made. A
+# run by hand on any other branch makes the ISO without it.
 on:
   push:
     tags: ["v*"]
@@ -28,6 +34,7 @@ on:
       - ".github/actions/**"
       - "imagem/dependencias.sh"
       - "imagem/pacotes.txt"
+      - "imagem/pacotes-virtualdesk.txt"
       - "imagem/construir.sh"
       - "imagem/manifesto-pecas.sh"
       - "poc/setup-deps.sh"
@@ -63,6 +70,8 @@ env:
   REMOTE_REF: c48d0251cc499dd798147318f10f8fc5622c9d4e
   AUDIO_REF: 3e68e3437356086e2e108d3dded0ed9ddfc688c2
   MIND_REF: 073b1cead9699a970d97e9d796fa74dbac989705
+  VIRTUALDESK_REF: a05836dba8dd941cba957580d808e31ee5841e03
+  FLUXOS_REF: 7b4fb3183854f6eb5370183321738e1eea5494e2
 
 jobs:
   binarios:
@@ -459,6 +468,60 @@ jobs:
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir mind
 
+  virtualdesk:
+    name: Kalango VirtualDesk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      chave: ${{ steps.chave.outputs.chave }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # key: as the Mind's (the pinned commit + the build environment and the crate list's script + the month)
+      - name: Chave do cache
+        id: chave
+        env:
+          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml', 'imagem/lista-crates.sh') }}
+        run: echo "chave=virtualdesk-${VIRTUALDESK_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kalangoos/kalango-virtualdesk
+          ref: ${{ env.VIRTUALDESK_REF }}
+          path: apps/kalango-virtualdesk
+          persist-credentials: false
+      - name: Cache do Kalango VirtualDesk
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/kalango-virtualdesk/target/release/kalango-virtualdesk
+            apps/kalango-virtualdesk/target/release/DEPENDENCIAS.txt
+            pecas-manifesto/virtualdesk.txt
+          key: ${{ steps.chave.outputs.chave }}
+      - uses: ./.github/actions/preparar
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          cargo-cache: "false"
+          # (like the Mind, the app needs only GTK 4)
+          gtk: "false"
+          pacotes-extras: libgtk-4-dev
+      - name: Compilar
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          (cd apps/kalango-virtualdesk && cargo build --release --locked)
+          (cd apps/kalango-virtualdesk && cargo fetch --locked --target x86_64-unknown-linux-gnu)
+          imagem/lista-crates.sh apps/kalango-virtualdesk > apps/kalango-virtualdesk/target/release/DEPENDENCIAS.txt
+          imagem/manifesto-pecas.sh gravar virtualdesk apps/kalango-virtualdesk/target/release/kalango-virtualdesk \
+            apps/kalango-virtualdesk/target/release/DEPENDENCIAS.txt
+      - name: Conferir o manifesto
+        run: imagem/manifesto-pecas.sh conferir virtualdesk
+
   rootfs:
     name: Raiz de pacotes do Ubuntu
     runs-on: ubuntu-24.04
@@ -478,7 +541,7 @@ jobs:
       - name: Chave do cache
         id: chave
         env:
-          HASH: ${{ hashFiles('imagem/pacotes.txt', 'imagem/construir.sh', '.github/actions/apt/action.yml') }}
+          HASH: ${{ hashFiles('imagem/pacotes.txt', 'imagem/pacotes-virtualdesk.txt', 'imagem/construir.sh', '.github/actions/apt/action.yml') }}
         run: echo "chave=rootfs-${HASH}-$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
       - name: Cache da raiz
         id: cache
@@ -496,6 +559,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         env:
           KALANGO_IMAGEM_ISO: "1"
+          # (with the packages VirtualDesk runs its machines with: QEMU, UEFI and TPM)
+          KALANGO_IMAGEM_VIRTUALDESK: "1"
           KALANGO_IMAGEM_TMP: /mnt/kalango/build
         run: |
           set -euo pipefail
@@ -513,10 +578,14 @@ jobs:
 
   imagem:
     name: ISO (montar e instalar numa VM)
-    needs: [binarios, kernel, niri, llama, remote, audio, mind, rootfs]
+    needs: [binarios, kernel, niri, llama, remote, audio, mind, virtualdesk, rootfs]
     if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      # "1": this ISO carries Kalango Fluxos. Only a v* tag and main (protected), and only by these events: whatever trigger
+      # this file gains one day, a pull request never gets the private repository's key
+      COM_FLUXOS: ${{ contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && '1' || '0' }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -525,6 +594,48 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # ---- Kalango Fluxos, the private repository (see the top of this file). First of all, so a missing key fails in a minute
+      - name: O commit da versão está na main
+        if: env.COM_FLUXOS == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # tags are not protected, main is: a tag put on a commit that never went through main does not reach the key
+          situacao=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${GITHUB_SHA}" --jq .status)
+          case "$situacao" in
+            identical|behind) echo "o commit está na main ($situacao)" ;;
+            *) echo "::error::o commit ${GITHUB_SHA} não está na main ($situacao): a versão sai de um commit da main"; exit 1 ;;
+          esac
+      - name: Token só de leitura do kalango-fluxos
+        if: env.COM_FLUXOS == '1'
+        id: token-fluxos
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.KALANGO_RELEASE_APP_ID }}
+          private-key: ${{ secrets.KALANGO_RELEASE_APP_KEY }}
+          owner: kalangoos
+          repositories: kalango-fluxos
+          permission-contents: read
+          # (revoked by hand in the next step, not at the end of the job)
+          skip-token-revoke: "true"
+      - name: Fonte do kalango-fluxos (e o token revogado)
+        if: env.COM_FLUXOS == '1'
+        env:
+          TOKEN: ${{ steps.token-fluxos.outputs.token }}
+        run: |
+          set -euo pipefail
+          # revoked whatever happens here: nothing that is compiled later on this machine finds a token that still works
+          trap 'curl -sSf -o /dev/null -X DELETE -H @<(printf "Authorization: Bearer %s" "$TOKEN") "${GITHUB_API_URL}/installation/token" && echo "token revogado" || echo "::warning::o token não foi revogado: vale até 1 h"' EXIT
+          # (git by hand and quiet: actions/checkout prints the title of the commit; the helper gives the token to this one
+          # command, so it is not in .git/config nor in any command line)
+          f=apps/kalango-fluxos
+          git init -q "$f"
+          # shellcheck disable=SC2016 # git's helper reads $TOKEN, from its environment
+          git -C "$f" -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$TOKEN"; }; f' \
+            fetch -q --depth 1 https://github.com/kalangoos/kalango-fluxos "$FLUXOS_REF"
+          git -C "$f" -c advice.detachedHead=false checkout -q FETCH_HEAD
+          [ "$(git -C "$f" rev-parse HEAD)" = "$FLUXOS_REF" ]
       - name: Espaço em disco (apagando em segundo plano, enquanto o resto prepara)
         run: |
           # the image, its squashfs, the ISO and the test VM's disk need ~15 GB
@@ -532,8 +643,11 @@ jobs:
           nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
       - uses: ./.github/actions/apt
         with:
+          # (second line: what the niri binary is linked to. The image build runs "niri --version" to check that it is the
+          # pinned commit, which an ISO to publish requires; without these libraries it does not start)
           pacotes: >-
             mmdebstrap squashfs-tools fakeroot e2fsprogs xorriso mtools grub-pc-bin grub-efi-amd64-bin
+            libinput10 libseat1 libpipewire-0.3-0t64 libpangocairo-1.0-0 libgbm1 libxkbcommon0
             qemu-system-x86 qemu-utils ovmf python3
       - name: Usuário sem root, namespaces e KVM
         run: |
@@ -564,6 +678,13 @@ jobs:
           repository: kalangoos/kalango-mind
           ref: ${{ env.MIND_REF }}
           path: apps/kalango-mind
+          persist-credentials: false
+      # (VirtualDesk's launcher, icons and licence, and its source, which goes next to the ISO: GPL-3.0, section 6)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kalangoos/kalango-virtualdesk
+          ref: ${{ env.VIRTUALDESK_REF }}
+          path: apps/kalango-virtualdesk
           persist-credentials: false
       # every piece comes from the job that built it, by the exact key; a miss is an error, never a silent rebuild
       - name: Kernel (do cache)
@@ -632,6 +753,15 @@ jobs:
             pecas-manifesto/mind.txt
           key: ${{ needs.mind.outputs.chave }}
           fail-on-cache-miss: true
+      - name: Kalango VirtualDesk (do cache)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/kalango-virtualdesk/target/release/kalango-virtualdesk
+            apps/kalango-virtualdesk/target/release/DEPENDENCIAS.txt
+            pecas-manifesto/virtualdesk.txt
+          key: ${{ needs.virtualdesk.outputs.chave }}
+          fail-on-cache-miss: true
       # the OS binaries of this very run (job binarios): the same crates, compiled once
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -642,7 +772,7 @@ jobs:
           set -euo pipefail
           # each cached piece against the manifest written by the run that built it (SHA-256 of every file); the manifests
           # travel with the ISO (PROVENIENCIA-PECAS.txt), so the published ISO says which run built each piece
-          for p in niri llama remote audio mind rootfs; do imagem/manifesto-pecas.sh conferir "$p"; done
+          for p in niri llama remote audio mind virtualdesk rootfs; do imagem/manifesto-pecas.sh conferir "$p"; done
           mkdir -p dist-iso
           { echo "KalangoOS: peças da ISO vindas de cache, com o run e o commit que as construíram e o SHA-256 de cada arquivo."
             echo "A atestação de origem do GitHub cobre a montagem (este run); estas peças foram construídas em runs anteriores."
@@ -652,7 +782,7 @@ jobs:
             apps/kalango-remote/target/release/kalango-remote apps/kalango-remote/target/release/kalango-remote-core \
             apps/kalango-remote/kalangoos/.deps/bin/cloudflared apps/kalango-audio/target/release/kalango-audio \
             apps/kalango-mind/target/release/kalango-knowd apps/kalango-mind/target/release/kalango-mind \
-            apps/kalango-mind/target/release/kalango-mind-app
+            apps/kalango-mind/target/release/kalango-mind-app apps/kalango-virtualdesk/target/release/kalango-virtualdesk
           for f in target/release/kalango-shell target/release/kalangod target/release/kalango-agente target/release/kalango-aprovacao \
                    target/release/kalango-entrada target/release/kalango-instalador target/release/kalango-tela \
                    poc/.deps/src/niri/target/release/niri poc/.deps/moli/moli rootfs/raiz.tar \
@@ -662,17 +792,56 @@ jobs:
           ls -l kernel/out/*.deb
           while pgrep -x rm > /dev/null; do sleep 2; done   # the disk cleanup started at the beginning
           df -h / /mnt
+      - uses: ./.github/actions/preparar
+        if: env.COM_FLUXOS == '1'
+        with:
+          gtk: "false"
+          # (this job never saves a cache: the private source would be in it)
+          cargo-cache: "false"
+      - name: Compilar o Kalango Fluxos
+        if: env.COM_FLUXOS == '1'
+        run: |
+          set -euo pipefail
+          # the log of this repository is public: the compiler's messages (which quote the source) stay in a file that no step
+          # publishes; on a failure only the error codes come out, and the rest is seen by building the commit locally
+          log="$RUNNER_TEMP/fluxos-build.log"
+          f=apps/kalango-fluxos
+          if ! { (cd "$f" && cargo build --release --locked -p kalango-fluxosd && cargo fetch --locked --target x86_64-unknown-linux-gnu) \
+                 && imagem/lista-crates.sh "$f" > "$f/target/release/DEPENDENCIAS.txt"; } > "$log" 2>&1; then
+            echo "::error::o kalango-fluxos ${FLUXOS_REF} não compilou (códigos de erro abaixo; compile esse commit localmente para ver o resto)"
+            sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -oE '^error(\[E[0-9]+\])?' | sort | uniq -c || true
+            exit 1
+          fi
+          rm -f "$log"
+          imagem/manifesto-pecas.sh gravar fluxos "$f/target/release/kalango-fluxosd" "$f/target/release/DEPENDENCIAS.txt"
+          { echo; echo "# Kalango Fluxos: compilado neste run, do commit ${FLUXOS_REF} de um repositório privado"
+            cat pecas-manifesto/fluxos.txt; } >> dist-iso/PROVENIENCIA-PECAS.txt
+      - name: Código-fonte do VirtualDesk (GPL)
+        run: |
+          set -euo pipefail
+          nome="kalango-virtualdesk-${VIRTUALDESK_REF}"
+          git -C apps/kalango-virtualdesk archive --format=tar.gz --prefix="$nome/" -o "$PWD/dist-iso/$nome-src.tar.gz" "$VIRTUALDESK_REF"
+          echo "KALANGO_VIRTUALDESK_FONTE=$PWD/dist-iso/$nome-src.tar.gz" >> "$GITHUB_ENV"
       - name: Montar a ISO
         env:
           KALANGO_REMOTE_DIR: ${{ github.workspace }}/apps/kalango-remote
           KALANGO_AUDIO_DIR: ${{ github.workspace }}/apps/kalango-audio
           KALANGO_MIND_DIR: ${{ github.workspace }}/apps/kalango-mind
+          KALANGO_VIRTUALDESK_DIR: ${{ github.workspace }}/apps/kalango-virtualdesk
+          KALANGO_FLUXOS_DIR: ${{ github.workspace }}/apps/kalango-fluxos
+          KALANGO_IMAGEM_VIRTUALDESK: "1"
+          KALANGO_IMAGEM_FLUXOS: ${{ env.COM_FLUXOS }}
+          # what an ISO needs to be published (licences, crate lists, commits, the GPL source) is an error when missing
+          KALANGO_IMAGEM_PUBLICAVEL: "1"
           KALANGO_IMAGEM_ISO: "1"
           KALANGO_IMAGEM_TMP: /mnt/kalango/build
           KALANGO_IMAGEM_BASE: ${{ github.workspace }}/rootfs/raiz.tar
           # no local model in the ISO the CI publishes (its licence is being reviewed): the agent gets it later
           KALANGO_MODELOS: /nenhum
         run: imagem/construir.sh
+      - name: Apagar o fonte do Kalango Fluxos
+        if: always()
+        run: rm -rf apps/kalango-fluxos "$RUNNER_TEMP/fluxos-build.log"
       - name: Testar a ISO (ao vivo, instalar, ligar o sistema instalado)
         run: imagem/testar-iso.sh instalar
       - name: Registros do teste
@@ -693,6 +862,11 @@ jobs:
           mkdir -p dist-iso
           mv target/iso/kalangoos.iso "dist-iso/kalangoos-${VERSAO}-amd64.iso"
           (cd dist-iso && sha256sum ./*.iso > SHA256SUMS-iso.txt && cat SHA256SUMS-iso.txt)
+          # (in a file of its own: "sha256sum -c SHA256SUMS-iso.txt" must pass for who downloads only the ISO)
+          (cd dist-iso && sha256sum ./*-src.tar.gz > SHA256SUMS-fontes.txt && cat SHA256SUMS-fontes.txt)
+          # an artifact can be downloaded by anyone with an account: outside a tag, an ISO with Kalango Fluxos is built and
+          # tested but not handed out (run this workflow on a branch for an ISO to try, without Fluxos)
+          if [ "$COM_FLUXOS" = 1 ] && [ "$GITHUB_REF_TYPE" != tag ]; then rm -f dist-iso/*.iso; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-iso
@@ -743,4 +917,4 @@ jobs:
           case "$VERSAO" in 0.*|*-*) prerelease="--prerelease" ;; esac
           gh release create "$TAG" dist/* --draft $prerelease --verify-tag \
             --title "KalangoOS $VERSAO" \
-            --notes "KalangoOS $VERSAO: a ISO para instalar (x86_64, UEFI; testada numa VM: sessão ao vivo, instalação e o primeiro boot do sistema instalado) e os binários. Em desenvolvimento: veja o README."
+            --notes "KalangoOS $VERSAO: a ISO para instalar (x86_64, UEFI; testada numa VM: sessão ao vivo, instalação e o primeiro boot do sistema instalado), com o Kalango VirtualDesk (GPL-3.0-or-later; o código-fonte está em kalango-virtualdesk-*-src.tar.gz) e o serviço dos Fluxos, e os binários. Em desenvolvimento: veja o README."
