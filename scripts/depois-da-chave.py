@@ -48,6 +48,8 @@ NOT_RUN = {("imagem/niri-confere.sh", '"$BIN"')}
 # a folder of ours in front of the others, for one step: imagem/construir.sh writes there one script, that calls /usr/bin/xorriso
 PATHS = {("imagem/construir.sh", 'PATH="$GRANDE:$PATH"')}
 # mmdebstrap's own commands in a hook: they copy files in and out of the root
+UPLOAD = re.compile(r"upload (imagem/[a-z0-9-]+\.py) (/tmp/[a-z0-9-]+\.py)")
+RUN_UPLOADED = re.compile(r'python3 -I "\$1(/tmp/[a-z0-9-]+\.py)"(?: [a-z]+)?(?: "\$1")?(?: > "\$1/tmp/[a-z]+\.lista")?')
 HOOK_COMMANDS = {"copy-in", "copy-out", "sync-in", "sync-out", "tar-in", "tar-out", "upload", "download"}
 # inside the root that mmdebstrap makes (a process namespace of its own): Ubuntu's tools, on Ubuntu's packages and our kernel
 IN_ROOT = set("""chpasswd passwd useradd usermod groupadd getent dpkg locale-gen systemctl glib-compile-schemas update-desktop-database
@@ -423,10 +425,9 @@ class Audit:
             self.fail(where, f"changes where programs come from: {w}")
 
     def hooks(self, where, words):
-        # (a script of this repository that one hook puts in the root, for the next ones to run: the file there -> the one here)
-        if any(re.match(r"""^["']?--[a-z]+-hook=""", w) for w in words):
-            self.uploaded = {}
+        before = None   # the hook just before, when it is an upload of a script of this repository: its kind, the file, where to
         for w in words:
+            uploaded, before = before, None
             m = re.match(r"""^["']?--[a-z]+-hook=(.*)$""", w, re.S)
             if m:
                 # (the quotes may hold the whole word or only what comes after the =)
@@ -436,9 +437,17 @@ class Audit:
                 # (a hook kept in a variable: every text this file gives it)
                 given = re.findall(rf"(?m)(?:^|[;\s]){var.group(1)}=('[^']*')", (self.root / where).read_text()) if var and (self.root / where).is_file() else []
                 for b in [unquoted(g) for g in given] or [body]:
-                    up = re.fullmatch(r"upload (\S+) (/\S+)", b)
-                    if up:
-                        self.uploaded[up.group(2)] = self.repo_file(up.group(1))
+                    kind = re.match(r"""["']?--([a-z]+)-hook=""", w).group(1)
+                    up = UPLOAD.fullmatch(b)
+                    if up and not given and self.repo_file(up.group(1)):
+                        before = (kind, up.group(1), up.group(2))
+                    # (it runs in the next hook, which does only that: in between, or with anything else in the command, another
+                    # file could take its place in the root)
+                    ran = RUN_UPLOADED.fullmatch(b)
+                    if ran and not given and uploaded and uploaded[::2] == (kind, ran.group(1)):
+                        self.script(uploaded[1])
+                        self.ran(f"{where} (mmdebstrap)", "python3")
+                        continue
                     self.shell(f"{where} (mmdebstrap)", b, in_root=True)
 
     def command(self, where, words, functions, in_root):
@@ -542,9 +551,7 @@ class Audit:
             if "-c" in rest:
                 self.python(where, unquoted(rest[rest.index("-c") + 1]))
             else:
-                given = next((w for w in rest if not w.startswith("-")), "")
-                there = re.fullmatch(r'"\$1(/[^"$`*?]+)"', given)
-                f = self.uploaded.get(there.group(1)) if in_root and there else self.repo_file(given)
+                f = next((self.repo_file(w) for w in rest if not w.startswith("-")), None)
                 if f:
                     self.script(f)
                 else:
@@ -568,7 +575,13 @@ class Audit:
         except SyntaxError as e:
             self.fail(where, f"Python this check cannot read ({e})")
             return
+        # (a module, or a function of it that starts a program, kept under another name: the calls below would not be seen)
+        called, owners = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}, {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
         for n in ast.walk(tree):
+            if isinstance(n, ast.Name) and n.id in ("os", "subprocess", "sys") and id(n) not in owners:
+                self.fail(where, f"line {n.lineno}: {n.id} given to something else")
+            if isinstance(n, ast.Attribute) and id(n) not in called and re.match(r"^(os\.(system|popen|exec|spawn|posix_spawn)|subprocess\.(run|call|check_|getoutput|getstatus|Popen)|sys\.modules)", ast.unparse(n)):
+                self.fail(where, f"line {n.lineno}: {ast.unparse(n)} given to something else")
             if isinstance(n, (ast.Import, ast.ImportFrom)):
                 for m in [n.module or ""] if isinstance(n, ast.ImportFrom) else [a.name for a in n.names]:
                     beside = (self.root / where).parent / (m.replace(".", "/") + ".py")
@@ -578,7 +591,7 @@ class Audit:
                         self.fail(where, f"imports {m}")
                     renamed = isinstance(n, ast.ImportFrom) or any(a.asname for a in n.names)
                     # (under another name the calls below would not be seen)
-                    if m.split(".")[0] in ("ctypes", "pty", "multiprocessing") or renamed and m.split(".")[0] in ("os", "subprocess", "importlib", "runpy") and m != "os.path":
+                    if m.split(".")[0] in ("ctypes", "pty", "multiprocessing", "runpy", "builtins") or renamed and m.split(".")[0] in ("os", "subprocess", "importlib", "runpy") and m != "os.path":
                         self.fail(where, f"imports {m}")
             if not isinstance(n, ast.Call):
                 continue
@@ -662,7 +675,20 @@ def tests():
             key = {"name": "chave", "env": {"K": "${{ secrets.K }}"}, "run": "curl x"}
             return {"jobs": {"j": {"steps": [before or {"uses": "a/b@1"}, key, {"name": "depois", "run": run, **more}]}}}
 
-        good = ["mmdebstrap --customize-hook='upload imagem/bom.py /tmp/x.py' --customize-hook='python3 -I \"$1/tmp/x.py\" listar \"$1\"'", "imagem/bom.sh", "a=$(sed -n 1p x) && echo \"$a\"", "for p in a b; do imagem/bom.sh \"$p\"; done", "case \"$x\" in a|b) ls ;; *) echo não; exit 1 ;; esac",
+        up, run = "--customize-hook='upload imagem/bom.py /tmp/x.py'", "--customize-hook='python3 -I \"$1/tmp/x.py\" listar \"$1\" > \"$1/tmp/x.lista\"'"
+        # (between the copy and the run, something else in its place, or another way to say the same path)
+        between = ["upload  target/x.py /tmp/x.py", "upload target/x.py /tmp/x.py", "upload target/x.py /tmp/./x.py", "upload target/x.py /tmp/../tmp/x.py", "copy-in target/x.py /tmp",
+                   "upload imagem/bom.py target/x.py /tmp/x.py", "tar-in target/x.tar /tmp", "sync-in target /tmp", "cp target/x.py \"$1/tmp/x.py\"", "cat target/x.py > \"$1/tmp/x.py\"",
+                   "ln -sf /x \"$1/tmp/x.py\"", "true"]
+        REPLACED = [f"mmdebstrap {up} --customize-hook='{b}' {run}" for b in between] + [
+            f"mmdebstrap {run}", f"mmdebstrap {run} {up}", f"mmdebstrap {up}\nmmdebstrap {run}", f"mmdebstrap {up} {run} {run}",
+            f"mmdebstrap {up} {run.replace('customize', 'setup')}", f"mmdebstrap {up.replace('customize', 'setup')} {run}", f"mmdebstrap {up} {run.replace('-I ', '')}",
+            f"mmdebstrap {up.replace('bom', 'ruim')} {run}", f"mmdebstrap {up.replace('imagem/bom', 'target/x')} {run}", f"mmdebstrap {up.replace('upload imagem', 'upload  imagem')} {run}",
+            f"mmdebstrap {up} {run.replace('tmp/x.py', 'tmp/y.py')}", f"mmdebstrap {up} {run.replace('tmp/x.py', 'tmp/./x.py')}",
+            *[f"mmdebstrap {up} --customize-hook='{c}'" for c in ("cp target/x.py \"$1/tmp/x.py\"; python3 -I \"$1/tmp/x.py\"", "cd target; python3 -I \"$1/tmp/x.py\"",
+              "A=1 python3 -I \"$1/tmp/x.py\"", "python3 -I \"$1/tmp/x.py\"; ./x", "python3 -I \"$1/tmp/x.py\" \"$(./x)\"", "python3 -I \"$1/tmp/x.py\" > \"$1/tmp/x.py\"")],
+        ]
+        good = [f"mmdebstrap {up} {run}", "imagem/bom.sh", "a=$(sed -n 1p x) && echo \"$a\"", "for p in a b; do imagem/bom.sh \"$p\"; done", "case \"$x\" in a|b) ls ;; *) echo não; exit 1 ;; esac",
                 "cat > f <<'X'\n./nada\nX\nls", "f() { grep x; }; f a", "find . -name x -exec rm {} +", "trap 'rm -rf \"$f\"' EXIT", "x() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/mmdebstrap \"$@\"; }\nx"]
         for r in good:
             p, _ = check("w.yml", wf(r), d)
@@ -671,10 +697,9 @@ def tests():
                "cat <<X\n$(./x)\nX", "cat <(./x)", "true && sudo -n ./x", "env A=b ./x", "timeout 5 ./x", "nohup ./x &", "echo a | xargs -n 1 ./x", "sh -c './x'", "bash < x", "curl x | bash",
                "find . -exec ./x {} +", "trap './x' EXIT", "if ! ./x; then ls; fi", "case a in a) ./x ;; esac", "f() { ./x; }; f", "eval \"$a\"", "PATH=$PWD:$PATH ls", "export LD_PRELOAD=x; ls",
                "LD_PRELOAD=x ls", "echo $PWD >> \"$GITHUB_PATH\"", "chroot x ls", "mmdebstrap --customize-hook='\"$1\"/usr/bin/niri'", "mmdebstrap --customize-hook='chroot \"$1\" niri'", "python3 x.py", "python3 -c 'from subprocess import run; run([\"./x\"])'", "python3 -c 'import subprocess as s; s.run([\"./x\"])'", "python3 -c 'import os; os.system(\"x\")'",
-               "programa-que-ninguem-conhece", "mmdebstrap --customize-hook='python3 -I \"$1/tmp/x.py\"'",
-               "mmdebstrap --customize-hook='upload imagem/ruim.py /tmp/x.py' --customize-hook='python3 -I \"$1/tmp/x.py\"'",
-               "mmdebstrap --customize-hook='upload imagem/bom.py /tmp/x.py' --customize-hook='python3 -I \"$1/tmp/y.py\"'",
-               "mmdebstrap --customize-hook='upload imagem/bom.py /tmp/x.py' --customize-hook='upload target/x.py /tmp/x.py' --customize-hook='python3 -I \"$1/tmp/x.py\"'",
+               "programa-que-ninguem-conhece", *REPLACED,
+               *[f"python3 -c '{c}'" for c in ("import os; getattr(os, \"system\")(\"./x\")", "import os; f = os.system; f(\"./x\")", "import os; o = os; o.system(\"./x\")",
+                 "import runpy; runpy.run_path(\"x\")", "import subprocess; r = subprocess.run; r([\"./x\"])", "import sys; sys.modules[\"os\"].system(\"./x\")")],
                "H=(--customize-hook='./x')", "cd a; (./x)", "[[ a = a ]] && ./x", "exec ./x", "A=1 ./x", ". ./x", "cargo build"]
         for r in bad:
             p, _ = check("w.yml", wf(r), d)
