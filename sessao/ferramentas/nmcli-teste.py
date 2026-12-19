@@ -58,6 +58,8 @@ def main(a):
             campos = a.pop(0).split(",")
         elif o == "-g":
             valor = a.pop(0)
+        elif o == "--wait":
+            a.pop(0)
     ativa = e.get("ativa")
     if a[:1] == ["radio"]:
         if len(a) >= 3:

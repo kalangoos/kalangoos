@@ -51,9 +51,16 @@ fn waits_for_the_network(args: &[&str]) -> bool {
     matches!(args, ["connection", "up" | "down", ..] | ["device", "connect" | "disconnect", ..] | ["device", "wifi", "connect", ..])
 }
 
+/// How long nmcli may follow one connection, in seconds. It answers as soon as NetworkManager is done; its own 90 s are not
+/// enough, because the time the person takes to type the password again, when the network asks (nm_agent), counts too.
+const FOLLOW: u64 = 300;
+
 fn nm(args: &[&str]) -> Result<String, String> {
-    let limit = if waits_for_the_network(args) { crate::sistema::CONNECT_LIMIT } else { crate::sistema::STATUS_LIMIT };
-    let o = crate::sistema::output_timeout(kalango_proc::command(nmcli()).args(args).env("LC_ALL", "C"), limit)
+    let (wait, limit) = match waits_for_the_network(args) {
+        true => (vec!["--wait".to_string(), FOLLOW.to_string()], std::time::Duration::from_secs(FOLLOW + 10)),
+        false => (vec![], crate::sistema::STATUS_LIMIT),
+    };
+    let o = crate::sistema::output_timeout(kalango_proc::command(nmcli()).args(wait).args(args).env("LC_ALL", "C"), limit)
         .map_err(|e| e.to_string())?;
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
@@ -945,6 +952,7 @@ impl Rede {
     /// nmcli in the background; `escolhas`: what the password dialog asked (connect automatically, agents allowed),
     /// applied to the new connection once it is up.
     fn conectar_com(self: &Rc<Self>, ssid: String, args: Vec<String>, escolhas: Option<(bool, bool)>) {
+        crate::nm_agent::forget_canceled();
         self.p_conectar.set_sensitive(false);
         self.p_conectar.set_label(tr("Connecting…"));
         self.erro("");
@@ -974,6 +982,11 @@ impl Rede {
                 Err(e) => {
                     if depurando() {
                         eprintln!("debug rede: não conectou {ssid}: {e}");
+                    }
+                    // (the person already said no when the network asked again: neither another dialog nor an error)
+                    if crate::nm_agent::was_canceled(&ssid) {
+                        r.atualizar();
+                        return;
                     }
                     match r.rede_escolhida().filter(|x| refused(&e) && x.ssid == ssid) {
                         // the password was wrong: the dialog asks again, in coral

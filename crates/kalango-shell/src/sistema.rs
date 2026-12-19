@@ -100,9 +100,8 @@ pub fn output_timeout(cmd: &mut Command, limit: std::time::Duration) -> std::io:
 /// How long a status command may take (nmcli, bluetoothctl, wpctl…): they answer in milliseconds when they work.
 pub const STATUS_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How long a command that talks to another device may take: joining a network waits for its answer and for an address (nmcli
-/// itself gives up after 90 s), and pairing waits for the other side. Cut at the limit of a status command, the connection
-/// goes on by itself and the screen says it failed.
+/// How long a command that talks to another device may take: pairing waits for the other side. Cut at the limit of a status
+/// command, it goes on by itself and the screen says it failed. (Joining a network has its own: configuracoes_rede.)
 pub const CONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(100);
 
 fn sh(prog: &str, args: &[&str]) -> Option<String> {
