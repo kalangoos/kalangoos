@@ -134,7 +134,7 @@ pub fn ditar() {
             if let Some(s) = crate::shell_atual() {
                 s.notificacoes().dispensar(id);
             }
-            crate::voz::finish(rec, |r| match r {
+            crate::voz::finish(rec, move |r| match r {
                 Ok(t) if !t.is_empty() => {
                     // (pasted, never typed: no field takes it as hers, whoever spoke)
                     let (t, _) = t.into_parts();
