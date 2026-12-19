@@ -665,6 +665,24 @@ O que esses testes não pegam: o laço do modelo no `ask` (que ele entregue as c
 faz com a resposta) e o que só aparece com o modelo real escolhendo as ferramentas. Isso fica com os testes com o LFM3
 (`tests/mind.rs`) e com a revisão.
 
+## A conta do convidado
+
+A conta `convidado` tem sempre o mesmo uid: o que um convidado deixasse seria do próximo. Quando a sessão dele termina, e de
+novo antes de outra abrir, o PAM do greetd pede a limpeza a um serviço (`kalangod convidado-limpar`, fora da sessão que
+termina, que senão levaria a limpeza junto). Nesta ordem:
+
+1. sai o que começaria programas de novo: a permanência sem sessão (`loginctl enable-linger`, que qualquer conta pode pedir
+   para si) e o que está agendado;
+2. terminam todos os processos da conta, com qualquer dos quatro uids. O logind sozinho não faz isso (`KillUserProcesses` é
+   `no`). Se depois de 20 s ainda houver um, a limpeza falha;
+3. saem as montagens dela, a pasta pessoal (recriada vazia), o que é dela em `/tmp`, `/var/tmp`, `/dev/shm`, `/dev/mqueue`,
+   `/run/lock`, `/var/crash` e `/var/spool`, a foto da conta e a memória compartilhada (System V);
+4. o `kalangod` esquece as respostas "Sempre" e as pastas liberadas da conta, e o que está na linha do tempo deixa de ser
+   dela: o próximo convidado não vê nem desfaz. O registro continua lá, para o root.
+
+Se algo falha antes de uma sessão abrir, ela não abre. Fora do alcance: arquivos que o convidado pôs num disco externo ou
+num lugar que outra conta deixou aberto para ele.
+
 ## Processo
 
 - Divulgação responsável em `kalangoos.com/seguranca` (a publicar), com resposta em até 5 dias úteis.

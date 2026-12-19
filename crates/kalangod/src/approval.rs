@@ -204,6 +204,15 @@ impl Approvals {
         self.inner.lock().unwrap().standing.iter().filter(|s| uid == 0 || s.uid == uid).cloned().collect()
     }
 
+    /// The account starts again from nothing (the guest): its "always" answers go.
+    pub fn forget(&self, uid: u32) {
+        let mut g = self.inner.lock().unwrap();
+        g.standing.retain(|s| s.uid != uid);
+        let all = g.standing.clone();
+        drop(g);
+        self.save(&all);
+    }
+
     /// Takes back an "always" answer (the n-th of the person's list). Taking one back only removes permission.
     pub fn revoke(&self, uid: u32, n: usize) -> Result<Standing, String> {
         let mut g = self.inner.lock().unwrap();

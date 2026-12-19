@@ -6496,5 +6496,12 @@
  "the package lists took too long to arrive: the ones that were here stay": "软件包列表下载时间过长：保留原有的列表",
  "the search for updates gave way to a change that was waiting: try again in a moment": "更新检查已让位于等待中的更改：请稍后再试",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "有未向您显示的内容被移除：{packages}。允许后将全部恢复原状",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "由于系统服务终止，恢复到还原点 {id} 的操作中途停止：部分 /etc 和软件包可能已更改"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "由于系统服务终止，恢复到还原点 {id} 的操作中途停止：部分 /etc 和软件包可能已更改",
+ "the guest has an open session": "访客有一个打开的会话",
+ "programs of the guest are still running: {pids}": "访客的程序仍在运行：{pids}",
+ "{folder} is still mounted": "{folder} 仍处于挂载状态",
+ "shared memory of the guest is still there": "访客的共享内存仍然存在",
+ "the guest left, and nothing of it stays": "访客已离开，没有留下任何内容",
+ "only for root": "仅限 root",
+ "{folder} belongs to another account: run this as that person, without sudo": "{folder} 属于另一个帐户：请以该用户身份运行，不要使用 sudo"
 }

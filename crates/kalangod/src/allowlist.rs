@@ -298,6 +298,16 @@ impl Store {
         changed || t.len() != m
     }
 
+    /// The account starts again from nothing (the guest): its folders and the grants of its tasks go.
+    pub fn forget(&self, uid: u32) {
+        let mut g = self.projects.lock().unwrap();
+        g.retain(|p| p.uid != uid);
+        let all = g.clone();
+        drop(g);
+        self.save(&all);
+        self.grants.lock().unwrap().retain(|t| t.uid != uid);
+    }
+
     pub fn grant_task(&self, peer: &Peer, caminho: PathBuf, id: (u64, u64)) {
         let Some(start) = start_time(peer.pid) else { return };
         let mut g = self.grants.lock().unwrap();

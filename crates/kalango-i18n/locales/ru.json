@@ -6496,5 +6496,12 @@
  "the package lists took too long to arrive: the ones that were here stay": "списки пакетов загружались слишком долго: остаются прежние",
  "the search for updates gave way to a change that was waiting: try again in a moment": "поиск обновлений уступил место ожидавшему изменению: повторите попытку чуть позже",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "удалено то, что вам не показывали: {packages}. Разрешите, чтобы вернуть всё как было",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "возврат к точке {id} остановился на полпути, потому что системная служба завершилась: часть /etc и пакетов могла измениться"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "возврат к точке {id} остановился на полпути, потому что системная служба завершилась: часть /etc и пакетов могла измениться",
+ "the guest has an open session": "у гостя открыт сеанс",
+ "programs of the guest are still running: {pids}": "программы гостя всё ещё работают: {pids}",
+ "{folder} is still mounted": "{folder} всё ещё подключена",
+ "shared memory of the guest is still there": "общая память гостя всё ещё на месте",
+ "the guest left, and nothing of it stays": "гость вышел, и от него ничего не осталось",
+ "only for root": "только для root",
+ "{folder} belongs to another account: run this as that person, without sudo": "{folder} принадлежит другой учётной записи: выполните это от её имени, без sudo"
 }

@@ -6496,5 +6496,12 @@
  "the package lists took too long to arrive: the ones that were here stay": "Die Paketlisten brauchten zu lange: Die bisherigen bleiben",
  "the search for updates gave way to a change that was waiting: try again in a moment": "Die Suche nach Aktualisierungen hat einer wartenden Änderung Platz gemacht: Versuchen Sie es gleich noch einmal",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "Etwas wurde entfernt, das Ihnen nicht gezeigt worden war: {packages}. Erlauben Sie, alles wieder so herzustellen, wie es war",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "Die Rückkehr zum Punkt {id} brach mittendrin ab, weil der Systemdienst endete: Ein Teil von /etc und der Pakete kann geändert sein"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "Die Rückkehr zum Punkt {id} brach mittendrin ab, weil der Systemdienst endete: Ein Teil von /etc und der Pakete kann geändert sein",
+ "the guest has an open session": "der Gast hat eine offene Sitzung",
+ "programs of the guest are still running: {pids}": "Programme des Gasts laufen noch: {pids}",
+ "{folder} is still mounted": "{folder} ist noch eingehängt",
+ "shared memory of the guest is still there": "gemeinsamer Speicher des Gasts ist noch vorhanden",
+ "the guest left, and nothing of it stays": "der Gast ist weg, und nichts von ihm bleibt",
+ "only for root": "nur für root",
+ "{folder} belongs to another account: run this as that person, without sudo": "{folder} gehört einem anderen Konto: Führen Sie dies als diese Person aus, ohne sudo"
 }

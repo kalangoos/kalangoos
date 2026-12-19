@@ -39,6 +39,7 @@ mod deb822;
 mod remoto;
 mod conector;
 mod guard;
+mod guest;
 mod limits;
 mod peer;
 mod person_fs;
@@ -107,6 +108,10 @@ fn main() {
         // Kalango Mind as the caller (`tools::conhecimento`): one request to the service, with the caller's uid and gid
         ["__mind", sock, ms] => tools::conhecimento::helper_main(sock, ms),
         ["__tarefa", plano] => limits::task_main(plano),
+        ["convidado-limpar"] => {
+            trusted::clean_environment();
+            guest::clean(|uid| rpc("kalango/convidado_saiu", json!({"uid": uid})).map(drop)).map(|()| println!("{}", kalango_i18n::tr("the guest left, and nothing of it stays")))
+        }
         ["servir", rest @ ..] => {
             // (a relative path on the command line is from where kalangod was started, which it leaves)
             let started_in = std::env::current_dir().unwrap_or_else(|_| "/".into());
@@ -164,6 +169,7 @@ fn main() {
         },
         ["conector", "entrar", m] => conector::Manifesto::load(std::path::Path::new(m)).and_then(|m| remoto::login(&m))
             .map(|v| println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default())),
+        ["cofre", ..] if cofre::own_folder().is_err() => cofre::own_folder(),
         ["cofre", "guardar", nome] => cofre::read_secret_stdin().and_then(|v| cofre::put(nome, &v)).map(|onde| println!("{}", trf("'{name}' saved ({place})", &[("name", nome.to_string()), ("place", onde.to_string())]))),
         ["cofre", "apagar", nome] => cofre::delete(nome).map(|ok| println!("{}", if ok { trf("'{name}' deleted", &[("name", nome.to_string())]) } else { trf("'{name}' did not exist", &[("name", nome.to_string())]) })),
         // (only the models' download token can be read back this way: other secrets are not handed out by the command line)

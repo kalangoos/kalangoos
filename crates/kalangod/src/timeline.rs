@@ -43,6 +43,23 @@ pub struct Timeline {
     lock: Mutex<u64>,
 }
 
+/// The record that the account in `args.uid` starts again from nothing (the guest left).
+pub const STARTS_AGAIN: &str = "convidado.saiu";
+/// Whose the records of an account that started again are: nobody's. Only root sees them.
+const NOBODY: u32 = u32::MAX;
+
+/// What an account did before it started again is not the next person's: not to be seen, and not to be undone.
+fn disown(mut all: Vec<Entry>) -> Vec<Entry> {
+    for i in 0..all.len() {
+        if all[i].tool == STARTS_AGAIN && all[i].uid == 0 {
+            if let Some(uid) = all[i].args["uid"].as_u64() {
+                all[..i].iter_mut().filter(|e| e.uid != 0 && u64::from(e.uid) == uid).for_each(|e| e.uid = NOBODY);
+            }
+        }
+    }
+    all
+}
+
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -73,7 +90,7 @@ impl Timeline {
 
     pub fn all(&self) -> Vec<Entry> {
         let _g = self.lock.lock().unwrap();
-        Self::read_all_from(&self.path)
+        disown(Self::read_all_from(&self.path))
     }
 
     pub fn get(&self, id: u64) -> Option<Entry> {
@@ -87,5 +104,27 @@ impl Timeline {
 
     pub fn is_undone(&self, id: u64) -> bool {
         self.all().iter().any(|e| e.status == "desfeito" && e.args.get("id").and_then(Value::as_u64) == Some(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_guest_did_is_not_of_the_next_one() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Timeline::open(d.path()).unwrap();
+        let add = |uid: u32, tool: &str, args: Value| {
+            t.append(Entry { id: 0, time: 0, caller: "x".into(), uid, pid: 1, tool: tool.into(), level: "usuario".into(), args, status: "ok".into(), summary: String::new(),
+                inverse: None, restore_point: None, miniatura: None, startup: None })
+        };
+        let (first, person) = (add(997, "arquivos.mover", Value::Null), add(1000, "arquivos.mover", Value::Null));
+        // (only root's record counts: a guest does not write off its own actions)
+        add(997, STARTS_AGAIN, serde_json::json!({"uid": 1000}));
+        assert_eq!(t.get(person).unwrap().uid, 1000);
+        add(0, STARTS_AGAIN, serde_json::json!({"uid": 997}));
+        let second = add(997, "arquivos.mover", Value::Null);
+        assert_eq!((t.get(first).unwrap().uid, t.get(person).unwrap().uid, t.get(second).unwrap().uid), (NOBODY, 1000, 997));
     }
 }

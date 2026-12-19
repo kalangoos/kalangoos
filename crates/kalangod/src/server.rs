@@ -463,6 +463,23 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
             }
         }
         // the folders no agent reaches (the agents center shows them as "never")
+        // the guest's session ended and the account starts again (kalangod convidado-limpar)
+        "kalango/convidado_saiu" => {
+            let uid = params.get("uid").and_then(Value::as_u64).and_then(|u| u32::try_from(u).ok()).filter(|u| *u != 0);
+            match uid {
+                Some(uid) if peer.uid == 0 => {
+                    st.approvals.forget(uid);
+                    st.folders.forget(uid);
+                    st.timeline.append(crate::timeline::Entry {
+                        id: 0, time: 0, caller: peer.exe.clone(), uid: 0, pid: peer.pid, tool: crate::timeline::STARTS_AGAIN.into(), level: "auditoria".into(),
+                        args: json!({"uid": uid}), status: "ok".into(), summary: kalango_i18n::tr("the guest left, and nothing of it stays").into(),
+                        inverse: None, restore_point: None, miniatura: None, startup: None,
+                    });
+                    ok(id, json!({"esquecido": uid}))
+                }
+                _ => err(id, -32003, kalango_i18n::tr("only for root")),
+            }
+        }
         "kalango/protegidas" => {
             // (`%t` as the caller's runtime folder, so the privacy panel shows a place, not a placeholder)
             let pastas: Vec<String> = st.cfg.protected_paths.iter().map(|p| if p.starts_with("%t/") { crate::policy::expand(p, &peer.home).display().to_string() } else { p.clone() }).collect();
