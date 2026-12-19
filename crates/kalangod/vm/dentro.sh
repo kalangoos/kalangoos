@@ -20,6 +20,8 @@ echo 'NAME="Outro"' > /home/home/vm-disco/etc/os-release; echo carta > /home/hom
 mknod /home/home/vm-disco/home/ana/Documentos/disco b 7 0; ln -s /etc/vm-prova-segredo /home/home/vm-disco/home/ana/Imagens
 truncate -s 5G /run/vm-disco.img; echo ',,L' | sfdisk -q /run/vm-disco.img
 L=$(losetup -fP --show /run/vm-disco.img); export VM_DISCO="${L}p1"; mkfs.ext4 -q -E lazy_itable_init=1,lazy_journal_init=1 -d /home/home/vm-disco "$VM_DISCO"
+# (sem udev na VM, o lsblk não diz o tipo do disco: a nota que o udev deixaria)
+mkdir -p /run/udev/data; printf 'I:1\nE:ID_FS_TYPE=ext4\n' > "/run/udev/data/b$(stat -c '%Hr:%Lr' "$VM_DISCO")"
 cat > /usr/bin/kalango-virtualdesk <<'VD'
 #!/usr/bin/python3 -I
 import json, sys
