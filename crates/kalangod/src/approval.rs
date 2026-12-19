@@ -72,6 +72,11 @@ impl FromOutside {
     pub fn during(read: bool) -> FromOutside {
         FromOutside(FROM_OUTSIDE.replace(read))
     }
+
+    /// Whether this thread's request is of such a conversation: what asks on another thread takes it along.
+    pub fn now() -> bool {
+        FROM_OUTSIDE.get()
+    }
 }
 
 impl Drop for FromOutside {

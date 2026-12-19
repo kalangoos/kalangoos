@@ -31,17 +31,26 @@ pub struct State {
     pub later: Later,
 }
 
-/// Undo requests that wait for nobody: who the action was of, its number in the Timeline, and why.
+/// An undo request that waits for nobody: who the action was of, its number in the Timeline, why, and whether the
+/// conversation that made it had read from outside (the mark is the thread's, and this one is asked on another).
+struct UndoLater {
+    peer: Peer,
+    rule: CallerRule,
+    record: u64,
+    why: String,
+    from_outside: bool,
+}
+
 #[derive(Default)]
-pub struct Later(std::sync::Mutex<std::collections::VecDeque<(Peer, CallerRule, u64, String)>>, std::sync::Condvar);
+pub struct Later(std::sync::Mutex<std::collections::VecDeque<UndoLater>>, std::sync::Condvar);
 
 impl Later {
     fn add(&self, peer: &Peer, rule: &CallerRule, record: u64, why: String) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).push_back((peer.clone(), rule.clone(), record, why));
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push_back(UndoLater { peer: peer.clone(), rule: rule.clone(), record, why, from_outside: crate::approval::FromOutside::now() });
         self.1.notify_one();
     }
 
-    fn next(&self) -> (Peer, CallerRule, u64, String) {
+    fn next(&self) -> UndoLater {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             match all.pop_front() {
@@ -55,9 +64,11 @@ impl Later {
 /// Asks the person, each request on its own, since an answer may take as long as the limit.
 fn ask_later(st: Arc<State>) {
     loop {
-        let (peer, rule, record, why) = st.later.next();
-        let st = st.clone();
-        std::thread::spawn(move || drop(call_because(&st, &peer, &rule, "linha_do_tempo.desfazer", &json!({"id": record}), Some(why))));
+        let (one, st) = (st.later.next(), st.clone());
+        std::thread::spawn(move || {
+            let _read = crate::approval::FromOutside::during(one.from_outside);
+            drop(call_because(&st, &one.peer, &one.rule, "linha_do_tempo.desfazer", &json!({"id": one.record}), Some(one.why)));
+        });
     }
 }
 
@@ -1244,6 +1255,29 @@ mod from_outside_tests {
             assert_eq!((shown.tool.as_str(), shown.de_fora, shown.no_always), ("sysctl.definir", read, read));
             st.approvals.decide(shown.id, false, false, &peer(777), false, &[], Duration::from_secs(1)).unwrap();
             assert_eq!(asker.join().unwrap()["result"]["isError"], true);
+        }
+        // the undo kalangod asks for later, on a thread of its own, is of the same conversation
+        std::thread::spawn({ let st = st.clone(); move || ask_later(st) });
+        for read in [true, false] {
+            let (who, rule) = (peer(4242), st.cfg.callers[0].clone());
+            let record = log(&st, &who, &rule, "sysctl.definir", Level::Sistema, &json!({}), "ok", "x", Some(json!({"ferramenta": "sysctl.definir", "argumentos": {"chave": "vm.swappiness", "valor": "60"}})), None);
+            {
+                let _read = crate::approval::FromOutside::during(read);
+                st.later.add(&who, &rule, record, "why".into());
+            }
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            let shown = loop {
+                if let Some(p) = st.approvals.list().first() {
+                    break p.clone();
+                }
+                assert!(std::time::Instant::now() < end, "nobody was asked");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!((shown.tool.as_str(), shown.de_fora, shown.reason.contains("why")), ("linha_do_tempo.desfazer", read, true));
+            st.approvals.decide(shown.id, false, false, &peer(777), false, &[], Duration::from_secs(1)).unwrap();
+            while !st.approvals.list().is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         // in the arguments it is an undeclared key: refused, nobody asked
         let r = dispatch(&st, &peer(4242), &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sysctl.definir", "arguments": {"chave": "vm.swappiness", "valor": "10", "de_fora": false}}})).unwrap();

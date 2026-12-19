@@ -1,5 +1,7 @@
 """Testes do kalangod como root dentro da VM (eBPF LSM ligado, cgroups, usuários, firewall, pontos, btrfs)."""
 import json, os, socket, subprocess, sys, threading, time, hashlib
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tar_estranho
 
 K = os.environ["KALANGOD"]
 SOCK = "/run/kalango/mcp.sock"
@@ -20,14 +22,14 @@ class Cliente:
     def call(self, nome, args=None, aprovar=False):
         t = None
         if aprovar:
-            t = threading.Thread(target=aprova, args=(self.sock,)); t.start()
+            t = threading.Thread(target=aprova, args=(self.sock, nome)); t.start()
         r = self.rpc("tools/call", {"name": nome, "arguments": args or {}})["result"]
         if t: t.join()
         return r
 
-def aprova(sock):
+def aprova(sock, nome): # (só o pedido desta chamada: o kalangod também pergunta sozinho se a pessoa quer desfazer)
     for _ in range(400):
-        c = Cliente(sock); p = c.rpc("kalango/pendentes")["result"]
+        c = Cliente(sock); p = [x for x in c.rpc("kalango/pendentes")["result"] if x["tool"] == nome]
         if p:
             subprocess.run([K, "aprovar", str(p[0]["id"])], env={**os.environ, "KALANGOD_SOCKET": sock}, capture_output=True); return
         time.sleep(0.05)
@@ -292,6 +294,9 @@ def prepara_pacotes():
     faz("vm-cafe", "1.0", arquivos={"/usr/share/vm-café/á": "a"}); faz("vm-mente-cafe", "1.0", "Replaces: vm-cafe\n", {"/usr/share/vm-café/á": "b"})
     faz("vm-dono", "1.0", arquivos={"/usr/share/vm-d/b": "b"}); faz("vm-desviado", "1.0", arquivos={"/usr/share/vm-d/a": "a"})
     faz("vm-mente-logo", "1.0", "Replaces: vm-velho\n", {"/usr/share/vm-velho/a": "e"})
+    # tars que dois leitores podem ler de dois jeitos, cada um com um arquivo do vm-velho escondido (o índice não diz nada)
+    for caso, tar in tar_estranho.casos(b"./usr/share/vm-velho/a").items():
+        open(f"{r}/vm-mente-tar-{caso}.deb", "wb").write(tar_estranho.deb(f"Package: vm-mente-tar-{caso}\nVersion: 1.0\nArchitecture: all\nMaintainer: t <t@example.invalid>\nReplaces: vm-velho\nDescription: t\n".encode(), tar))
     # um repositório assinado
     r3 = "/srv/vm-repo3"; os.makedirs(r3); faz("vm-assinado", "1.0", r=r3); faz("vm-assinado", "2.0", r=r3)
     indice = subprocess.run(["dpkg-scanpackages", "-m", "."], cwd=r3, capture_output=True, check=True).stdout; open(f"{r3}/Packages", "wb").write(indice)
@@ -414,6 +419,13 @@ def parte_pacotes():
         ok, r = recusa("pacotes.instalar", {"nomes": [novo]})
         check(f"o Sempre não deixa {novo} pegar o arquivo de {dono}", ok and dono in str(r) and versao(dono) == "1.0" and versao(novo) is None, r)
     raiz("dpkg-divert --local --no-rename --remove /usr/share/vm-d/a")
+    # um tar que o dpkg poderia ler de outro jeito não entra, nem com o Sempre
+    pede("pacotes.remover", {"nomes": ["vm-mente"]}); pede("pacotes.instalar", {"nomes": ["vm-velho"]})
+    entraram = []
+    for caso in tar_estranho.casos(b"./usr/x/a"):
+        ok, r = recusa("pacotes.instalar", {"nomes": [f"vm-mente-tar-{caso}"]})
+        if not ok or versao(f"vm-mente-tar-{caso}") or not versao("vm-velho") or open("/usr/share/vm-velho/a").read() != "a": entraram.append((caso, r))
+    check("um pacote com um tar que se lê de dois jeitos não entra, nem com o Sempre", not entraram, entraram)
     # um repositório assinado: instala, e um arquivo trocado depois da assinatura não entra
     raiz(f"echo 'deb [signed-by=/srv/vm-chave.gpg] file:/srv/vm-repo3 ./' > /etc/apt/sources.list.d/vm3.list; {atualiza('vm3.list')}")
     r, card = pede("pacotes.instalar", {"nomes": ["vm-assinado"]}, sempre=True)

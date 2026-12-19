@@ -419,7 +419,9 @@ impl Machine {
         let told = self.changes(&args).and_then(|changes| {
             // (what will run is the same with every version written: asked too, so that it does not fail after the approval)
             let exact = exact(&args, &changes)?;
-            if exact != args && self.changes(&exact)? != changes {
+            let again = if exact == args { changes.clone() } else { self.changes(&exact)? };
+            if again != changes {
+                eprintln!("kalangod: apt-get {args:?} and {exact:?} differ: {changes:?} and {again:?}");
                 return Err(tr("apt cannot do exactly what it says it would: ask for fewer packages at a time").into());
             }
             let status = paragraphs(&self.status()?);
@@ -538,7 +540,7 @@ fn plain(name: &str) -> String {
 }
 
 /// The files of a package, as it has them.
-fn files_of(deb: &Path) -> Result<Vec<Vec<u8>>, String> {
+pub(crate) fn files_of(deb: &Path) -> Result<Vec<Vec<u8>>, String> {
     let mut child = kalango_proc::command("dpkg-deb").arg("--fsys-tarfile").arg(deb).stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| format!("dpkg-deb: {e}"))?;
     let mut out = std::io::BufReader::with_capacity(1 << 16, child.stdout.take().ok_or("stdout")?);
