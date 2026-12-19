@@ -82,7 +82,9 @@ fn bridge() -> std::io::Result<()> {
     let s = UnixStream::connect(socket_path())?;
     let mut to_sock = s.try_clone()?;
     let from_sock = s;
-    let t = std::thread::spawn(move || {
+    let (done, answered) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let _done = done;
         let mut out = std::io::stdout();
         for line in BufReader::new(from_sock).lines().map_while(Result::ok) {
             if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
@@ -93,8 +95,10 @@ fn bridge() -> std::io::Result<()> {
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         writeln!(to_sock, "{line}")?;
     }
+    // The agent is gone. Closing this side tells kalangod at once, which drops what it was asking the person for it
+    // (`approval::Asker`); the answers already on their way are still written, and then the bridge leaves, answered or not.
     let _ = to_sock.shutdown(std::net::Shutdown::Write);
-    let _ = t.join();
+    let _ = answered.recv_timeout(std::time::Duration::from_secs(2));
     Ok(())
 }
 

@@ -2562,3 +2562,80 @@ fn turning_on_and_replacing_the_key_ask_with_a_card_that_says_who_asked() {
         assert!(!asked[1].as_str().unwrap().is_empty(), "{tool}: {asked}");
     }
 }
+
+/// An agent behind `kalangod mcp`, asking to write a file that runs at login. Returns the bridge, with its input and
+/// output open, the request's number and the file (written only if the request is approved), once the request is shown.
+fn asked_through_the_bridge(d: &Daemon) -> (std::process::Child, u64, PathBuf) {
+    let f = d.area.join(".bashrc");
+    let mut bridge = Command::new(BIN).arg("mcp").env("KALANGOD_SOCKET", &d.sock).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    writeln!(bridge.stdin.as_mut().unwrap(), "{}", json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "arquivos.escrever", "arguments": {"caminho": f, "conteudo": "alias la=ls\n"}}})).unwrap();
+    (bridge, wait_pending(d, true).unwrap(), f)
+}
+
+/// Waits up to 10 s for a request to be on the list (its number), or for the list to be empty.
+fn wait_pending(d: &Daemon, want: bool) -> Option<u64> {
+    let mut c = Client::new(&d.sock);
+    for _ in 0..200 {
+        let first = c.rpc("kalango/pendentes", json!({}))["result"].as_array().unwrap().first().and_then(|p| p["id"].as_u64());
+        if first.is_some() == want {
+            return first;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the list of requests did not become {}", if want { "used" } else { "empty" });
+}
+
+/// The agent behind the bridge ends (its side of the bridge's input closes; the bridge itself is not killed): the request
+/// leaves the screen, approving it does nothing, and the bridge leaves too.
+#[test]
+fn a_request_goes_with_the_agent_behind_the_bridge() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    drop(bridge.stdin.take());
+    wait_pending(&d, false);
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    let left = (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        bridge.try_wait().unwrap().is_some()
+    });
+    let _ = bridge.kill();
+    assert!(left, "the bridge leaves with its agent");
+    assert!(!out.status.success() && !file.exists(), "{out:?}");
+    // what is recorded is what happened: she let nothing expire
+    let record = Client::new(&d.sock).call("linha_do_tempo.listar", json!({})).to_string();
+    assert!(record.contains("quem pediu saiu antes da resposta") && !record.contains("sem resposta do usuário"), "{record}");
+}
+
+/// The same when it is the bridge that is killed.
+#[test]
+fn a_request_goes_with_a_killed_bridge() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    bridge.kill().unwrap();
+    bridge.wait().unwrap();
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    wait_pending(&d, false);
+    assert!(!out.status.success() && !file.exists(), "{out:?}");
+}
+
+/// A bridge whose agent is there keeps its request, for as long as she takes; and what it was asked just before its input
+/// closed is still answered, when nobody has to be asked.
+#[test]
+fn the_bridge_of_a_live_agent_keeps_its_request() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    std::thread::sleep(Duration::from_secs(2));
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut answers = BufReader::new(bridge.stdout.take().unwrap());
+    let mut line = String::new();
+    answers.read_line(&mut line).unwrap();
+    assert!(serde_json::from_str::<Value>(&line).unwrap()["result"]["isError"] == false && file.exists(), "{line}");
+    let mut input = bridge.stdin.take().unwrap();
+    writeln!(input, "{}", json!({"jsonrpc": "2.0", "id": 2, "method": "ping"})).unwrap();
+    drop(input);
+    line.clear();
+    answers.read_line(&mut line).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], 2);
+    bridge.wait().unwrap();
+}

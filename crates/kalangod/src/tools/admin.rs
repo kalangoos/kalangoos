@@ -801,6 +801,7 @@ fn task_run(c: &Ctx, a: &Value) -> Result<Out, String> {
         match st.approvals.request(p, std::time::Duration::from_secs(c.cfg.approval_timeout_s)) {
             crate::approval::Outcome::Approved => {}
             crate::approval::Outcome::Denied => return Err(trf("the person did not let {what} write outside the work folders (inside a project folder no approval is needed: python -m venv .venv, npm install without -g, cargo build — with the agents' own caches)", &[("what", i.what.to_string())])),
+            crate::approval::Outcome::Gone => return Err(crate::approval::gone_text().into()),
             crate::approval::Outcome::Timeout => return Err(tr("no approval within the time limit").into()),
             crate::approval::Outcome::TooLarge => return Err(crate::approval::too_large_text()),
         }

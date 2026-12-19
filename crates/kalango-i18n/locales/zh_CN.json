@@ -6471,5 +6471,7 @@
  "the connector {name} says: “{text}”": "连接器 {name} 说：“{text}”",
  "There is more below: scroll to the end to allow": "下方还有内容：滚动到末尾才能允许",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "此操作太大，无法由本人审阅（超过 {n} KiB）：未询问也未执行任何操作；请拆分为更小的操作",
- "refused without asking: {caller} asked for {tool} with a request too large to review": "未询问即拒绝：{caller} 以过大无法审阅的请求调用 {tool}"
+ "refused without asking: {caller} asked for {tool} with a request too large to review": "未询问即拒绝：{caller} 以过大无法审阅的请求调用 {tool}",
+ "the program that asked is no longer there: its request was dropped and nothing was done": "发出请求的程序已不在：其请求已取消，未执行任何操作",
+ "whoever asked left before the answer": "请求方在答复之前已离开"
 }

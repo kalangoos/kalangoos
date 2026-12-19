@@ -6471,5 +6471,7 @@
  "the connector {name} says: “{text}”": "le connecteur {name} dit : “{text}”",
  "There is more below: scroll to the end to allow": "Il y a plus bas : faites défiler jusqu’à la fin pour autoriser",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "cette action est trop grande pour que la personne la vérifie (plus de {n} Kio) : rien n’a été demandé ni fait ; divisez-la en actions plus petites",
- "refused without asking: {caller} asked for {tool} with a request too large to review": "refusé sans demander : {caller} a demandé {tool} avec une requête trop grande pour être vérifiée"
+ "refused without asking: {caller} asked for {tool} with a request too large to review": "refusé sans demander : {caller} a demandé {tool} avec une requête trop grande pour être vérifiée",
+ "the program that asked is no longer there: its request was dropped and nothing was done": "le programme qui a fait la demande n'est plus là : sa demande a été abandonnée et rien n'a été fait",
+ "whoever asked left before the answer": "le demandeur est parti avant la réponse"
 }
