@@ -352,7 +352,7 @@ fn start_spatial(target: &str) -> Result<(), String> {
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&f, spatial_conf(target, tr("Spatial audio"))).map_err(|e| e.to_string())?;
+    kalango_files::replace_state(&f, spatial_conf(target, tr("Spatial audio"))).map_err(|e| e.to_string())?;
     kalango_proc::command(pipewire_cmd()).arg("-c").arg(&f)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .spawn().map(|_| ()).map_err(|e| e.to_string())
@@ -445,7 +445,7 @@ context.modules = [
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(&p, conf);
+        let _ = kalango_files::replace(&p, conf);
     } else {
         let _ = std::fs::remove_file(&p);
     }
@@ -654,9 +654,10 @@ impl Som {
             glib::Propagation::Proceed
         });
         let w = Rc::downgrade(self);
+        crate::kept::slider(&self.sistema);
         self.sistema.connect_value_changed(move |sc| {
             if w.upgrade().is_some_and(|s| !s.lendo.get()) {
-                crate::configuracoes::salvar_ajuste("sons_do_sistema", json!((sc.value() * 100.0).round() / 100.0));
+                crate::configuracoes::save_while_dragging("sons_do_sistema", json!((sc.value() * 100.0).round() / 100.0));
             }
         });
         for (sw, chave) in [(&self.baixar, "baixar_musica_em_chamadas"), (&self.som_volume, "som_ao_mudar_volume")] {

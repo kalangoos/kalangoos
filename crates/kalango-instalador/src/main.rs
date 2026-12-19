@@ -1105,8 +1105,9 @@ impl Instalador {
         let exe = std::env::current_exe().unwrap_or_else(|_| "kalango-instalador".into());
         let real = std::env::var("KALANGO_INSTALADOR_REAL").as_deref() == Ok("1");
         let mut cmd = if real {
-            let mut c = std::process::Command::new("pkexec");
-            c.args(["env", "KALANGO_INSTALADOR_REAL=1"]).arg(&exe);
+            // (full paths: pkexec looks a bare name up in the PATH of whoever calls it, and this one would run as root)
+            let mut c = std::process::Command::new("/usr/bin/pkexec");
+            c.args(["/usr/bin/env", "KALANGO_INSTALADOR_REAL=1"]).arg(&exe);
             c
         } else {
             std::process::Command::new(&exe)

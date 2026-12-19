@@ -71,7 +71,7 @@ pub fn serve(cfg: Config) -> std::io::Result<()> {
     // a network the person keeps the agents off, joined while sandbox copies run: they are turned off
     {
         let st = state.clone();
-        let every = std::env::var("KALANGOD_VIGIA_REDE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
+        let every = crate::trusted::text("KALANGOD_VIGIA_REDE_MS").and_then(|v| v.parse().ok()).unwrap_or(2000);
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(every));
             crate::tools::maquinas::stop_copies_on_blocked_networks(&st.cfg.state_dir, &st.timeline);
@@ -370,7 +370,7 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
                 // the person's choice: an agent (or anything in the agents' slice) cannot change it
                 Some(_) if peer.cgroup.contains("/kalango-agentes.slice") => Err(kalango_i18n::tr("agents cannot change this").to_string()),
                 Some(rede) => crate::redes::definir(&st.cfg.state_dir, peer.uid, rede, params.get("permitir").and_then(Value::as_bool).unwrap_or(true)),
-                None => Ok(crate::redes::lista(&st.cfg.state_dir, peer.uid)),
+                None => crate::redes::lista(&st.cfg.state_dir, peer.uid),
             };
             match r {
                 // and which of them this computer is on now (VirtualDesk asks before starting a machine for an agent)

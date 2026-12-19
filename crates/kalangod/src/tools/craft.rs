@@ -436,7 +436,7 @@ pub fn reapply_installed(cfg: &crate::policy::Config, peer: &Peer, gc: GrantCont
 /// A test session without a test installation of Flatpak (`KALANGO_CRAFT_FLATPAK_USER_DIR`): the flatpak kalangod runs
 /// is the real installation's (`flatpak_como`), so what is made again by itself (not asked for by the person) is not.
 fn touches_real_installation(peer: &Peer) -> bool {
-    peer.home != peer.passwd_home && std::env::var_os("KALANGO_CRAFT_FLATPAK_USER_DIR").is_none()
+    peer.home != peer.passwd_home && crate::trusted::variable("KALANGO_CRAFT_FLATPAK_USER_DIR").is_none()
 }
 
 // ------------------------------------------------------------------------------------------------ what was granted
@@ -791,7 +791,7 @@ pub fn pasta_segura(cfg: &crate::policy::Config, peer: &Peer, nome: &str) -> Res
 /// O flatpak, como a pessoa (o uid e a casa dela; o barramento e a pasta de execução dela, para o Flatpak achar o
 /// portal). `KALANGO_FLATPAK` (testes) troca o programa.
 fn flatpak_como(peer: &Peer) -> Command {
-    let mut cmd = kalango_proc::command(std::env::var("KALANGO_FLATPAK").unwrap_or_else(|_| "flatpak".into()));
+    let mut cmd = kalango_proc::command(crate::trusted::stand_in("KALANGO_FLATPAK", "flatpak"));
     if nix::unistd::geteuid().is_root() && peer.uid != 0 {
         use std::os::unix::process::CommandExt;
         cmd.uid(peer.uid).gid(peer.gid);
@@ -811,13 +811,13 @@ fn flatpak_como(peer: &Peer) -> Command {
         .env("FLATPAK_USER_DIR", casa.join(".local/share/flatpak"))
         .env("FLATPAK_CONFIG_DIR", "/etc/flatpak")
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-        .env("LANG", std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()));
+        .env("LANG", crate::trusted::text("LANG").unwrap_or_else(|| "C.UTF-8".into()));
     if casa.is_dir() {
         cmd.current_dir(casa);
     }
     // (uma instalação de teste do Flatpak, só numa sessão de teste: com a casa do teste, para os dados do app em
     // ~/.var/app não irem para a pasta pessoal de verdade)
-    if let Some(d) = std::env::var_os("KALANGO_CRAFT_FLATPAK_USER_DIR").filter(|_| peer.home != peer.passwd_home) {
+    if let Some(d) = crate::trusted::variable("KALANGO_CRAFT_FLATPAK_USER_DIR").filter(|_| peer.home != peer.passwd_home) {
         cmd.env("FLATPAK_USER_DIR", d).env("HOME", &peer.home);
     }
     cmd
@@ -1072,7 +1072,7 @@ fn iniciar_sessao(cfg: &crate::policy::Config, peer: &Peer, gc: GrantContext, ap
         if let Some(t) = &app.token {
             cmd.env(t, ficha());
         }
-        cmd.env("WAYLAND_DISPLAY", std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".into()));
+        cmd.env("WAYLAND_DISPLAY", crate::trusted::text("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-1".into()));
     }
     // (logo antes de iniciar: o que foi escrito depois das permissões refeitas também vale)
     verificar_override_global(peer, app)?;
@@ -1890,7 +1890,7 @@ done
             return true;
         }
         assert!(
-            std::env::var_os("KALANGO_TESTE_SEM_FLATPAK").is_some(),
+            crate::trusted::variable("KALANGO_TESTE_SEM_FLATPAK").is_some(),
             "flatpak is not installed: install it, or set KALANGO_TESTE_SEM_FLATPAK=1 to skip these tests"
         );
         eprintln!("SKIPPED: no flatpak on this machine");

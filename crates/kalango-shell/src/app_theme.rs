@@ -77,14 +77,14 @@ fn ensure_import(gtk_css: &Path) {
         return;
     }
     let novo = if own.is_empty() { format!("{IMPORT}\n") } else { format!("{IMPORT}\n{own}") };
-    let _ = std::fs::write(gtk_css, novo);
+    let _ = kalango_files::replace(gtk_css, novo);
 }
 
 fn write_if_changed(p: &Path, text: &str) -> bool {
     if std::fs::read_to_string(p).ok().as_deref() == Some(text) {
         return false;
     }
-    std::fs::write(p, text).is_ok()
+    kalango_files::replace(p, text).is_ok()
 }
 
 fn config_dir() -> PathBuf {

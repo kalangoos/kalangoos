@@ -99,15 +99,28 @@ pub fn kdl_path() -> PathBuf {
     dir().join("entrada.kdl")
 }
 
+static INPUT: crate::kept::Store = crate::kept::Store {
+    path: || dir().join("entrada.json"),
+    read: |p| {
+        let v: InputSettings = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        serde_json::to_value(v).unwrap_or_else(|_| serde_json::json!({}))
+    },
+    write: |p, t| kalango_files::replace_read_as::<InputSettings>(p, t),
+    // (niri reads its own file again at each write)
+    after: Some(|| {
+        if let Err(e) = kalango_files::replace(kdl_path(), kdl(&read())) {
+            eprintln!("kalango-shell: entrada: {e}");
+        }
+    }),
+};
+
 pub fn read() -> InputSettings {
-    std::fs::read(dir().join("entrada.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    serde_json::from_value(INPUT.now()).unwrap_or_default()
 }
 
-/// Keeps the settings and writes niri's input section (niri reloads it).
-pub fn save(s: &InputSettings) -> Result<(), String> {
-    std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
-    std::fs::write(dir().join("entrada.json"), serde_json::to_string_pretty(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::write(kdl_path(), kdl(s)).map_err(|e| e.to_string())
+/// Keeps a change of the page, which has sliders (kept.rs), and then niri's input section.
+pub fn save_later(before: &InputSettings, now: &InputSettings) {
+    INPUT.later(crate::kept::changed(before, now));
 }
 
 fn option<'a>(table: &'a [(&str, &str, &str)], id: &str) -> &'a str {

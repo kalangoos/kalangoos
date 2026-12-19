@@ -233,8 +233,10 @@ fn private_tmp(unit: &str, uid: u32, gid: u32) -> Result<PathBuf, String> {
 /// Monta o comando: escolhe systemd (root), cgroupfs direto (root sem systemd) ou systemd do usuário.
 pub fn prepare_command(p: Pedido, prefixo: &str) -> Result<Preparado, String> {
     let lim = &p.limites;
-    // (started by systemd-run: the file on disk; started here: this very program, even if its file was replaced)
-    let me = crate::sandbox::exe_on_disk()?;
+    // (systemd-run starts it by name: the name is of this very program, as the kernel holds it open, not of the file now
+    // at its place — as root that file would run as root, whoever put it there. With --scope it is started from here, by
+    // a child of this process, while this process waits)
+    let me = format!("/proc/{}/exe", std::process::id());
     let root = nix::unistd::geteuid().is_root();
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     let unit = format!("{prefixo}-{}-{n}", std::process::id());
@@ -289,7 +291,7 @@ pub fn prepare_command(p: Pedido, prefixo: &str) -> Result<Preparado, String> {
         c.args(["--user", "--scope", "--quiet", "--collect", "--slice=kalango-agentes.slice"]).arg(format!("--unit={unit}"));
         // the person's user manager is on the user bus; a nested session (dbus-run-session: development, tests) has its
         // own session bus, where there is no systemd
-        if let Some(bus) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("bus")).filter(|b| b.exists()) {
+        if let Some(bus) = crate::trusted::variable("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("bus")).filter(|b| b.exists()) {
             c.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", bus.display()));
         }
         props(&mut c, lim);
@@ -389,7 +391,7 @@ fn end_scope(dir: Option<&Path>, modo: &str, unit: &str) {
         let mut c = kalango_proc::command("systemctl");
         if modo == "systemd --user" {
             c.arg("--user");
-            if let Some(bus) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("bus")).filter(|b| b.exists()) {
+            if let Some(bus) = crate::trusted::variable("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("bus")).filter(|b| b.exists()) {
                 c.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", bus.display()));
             }
         }
@@ -487,6 +489,8 @@ pub fn task_main(arg: &str) -> ! {
     }
     if let Some(env) = &plano.ambiente {
         // nada do ambiente de quem chamou (tokens, chaves) passa adiante sem estar declarado
+        // (read here only to be removed)
+        #[allow(clippy::disallowed_methods)]
         for (k, _) in std::env::vars_os() {
             std::env::remove_var(k);
         }

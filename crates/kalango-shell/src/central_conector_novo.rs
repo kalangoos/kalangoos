@@ -929,7 +929,7 @@ impl NovoConector {
             }
             let dir = crate::central_ajustes::pasta();
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            std::fs::write(dir.join(format!("{nome}.toml")), toml::to_string(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            kalango_files::replace(dir.join(format!("{nome}.toml")), toml::to_string(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             // destructive tools start at "never"; the rest as set here (or their defaults)
             for (t, p) in padroes.iter().chain(&perms) {
                 let _ = kalango_proc::command(&bin).args(["permissao", t, p]).status();

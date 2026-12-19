@@ -74,6 +74,12 @@ fn kalangod_socket() -> PathBuf {
     std::env::var_os("KALANGOD_SOCKET").map(PathBuf::from).unwrap_or_else(|| "/run/kalango/mcp.sock".into())
 }
 
+/// The kalangod in use is the system's service (root), not one the person runs: its socket is root's.
+pub fn kalangod_is_root() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(kalangod_socket()).is_ok_and(|m| m.uid() == 0)
+}
+
 /// Acompanha os pedidos de aprovação do kalangod (espera longa); `None` quando ele não responde.
 pub fn ouvir_kalangod(tx: Sender<Msg>) {
     std::thread::spawn(move || loop {
