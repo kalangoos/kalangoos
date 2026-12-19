@@ -42,6 +42,8 @@ const XML: &str = r#"<node>
 thread_local! {
     /// the connection NetworkManager is asking about, and its network: a cancel names the connection
     static PENDING: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    /// the network whose dialog the person closed without a password
+    static CANCELED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 const ALLOW_INTERACTION: u32 = 0x1;
@@ -122,6 +124,16 @@ fn apply_choices(uuid: Option<String>, ssid: String, autoconnect: bool, agents: 
     });
 }
 
+/// A new attempt starts: what was canceled before does not count.
+pub fn forget_canceled() {
+    CANCELED.with(|c| c.borrow_mut().take());
+}
+
+/// Whether the person closed the dialog of this network without a password since the attempt started.
+pub fn was_canceled(ssid: &str) -> bool {
+    CANCELED.with(|c| c.borrow().as_deref() == Some(ssid))
+}
+
 fn get_secrets(params: &glib::Variant, inv: gio::DBusMethodInvocation) {
     let conn: Settings = params.child_value(0).get().unwrap_or_default();
     let path: String = params.child_value(1).get::<glib::variant::ObjectPath>().map(|p| p.as_str().to_string()).unwrap_or_default();
@@ -154,7 +166,10 @@ fn get_secrets(params: &glib::Variant, inv: gio::DBusMethodInvocation) {
             apply_choices(uuid, ssid, a.autoconnect, a.agents);
             inv.return_value(Some(&reply(&setting, &security, a.identity, a.password)));
         }
-        None => inv.return_dbus_error("org.freedesktop.NetworkManager.SecretAgent.UserCanceled", tr("The person canceled")),
+        None => {
+            CANCELED.with(|c| *c.borrow_mut() = Some(ssid));
+            inv.return_dbus_error("org.freedesktop.NetworkManager.SecretAgent.UserCanceled", tr("The person canceled"));
+        }
         }
     });
 }
