@@ -32,6 +32,7 @@ static ENGLISH_FOR_TESTS: extern "C" fn() = {
 
 mod allowlist;
 mod approval;
+mod apt;
 mod cofre;
 mod d1_marks;
 mod remoto;

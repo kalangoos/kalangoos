@@ -203,33 +203,13 @@ pub fn safe_name(v: &str) -> Result<&str, String> {
     if ok { Ok(v) } else { Err(kalango_i18n::trf("invalid name: {v}", &[("v", format!("{v:?}"))])) }
 }
 
-/// A package of the repositories or a unit systemd already has, never a path: `apt-get install` takes `/home/ana/x.deb`
-/// and runs its scripts as root, and `systemctl enable` takes `/home/ana/x.service`. The person would be approving what
-/// reads as a package or a service, from a file an agent can write (and change after the approval).
-pub fn repository_name(v: &str) -> Result<&str, String> {
+/// A unit systemd already has, never a path: `systemctl enable` takes `/home/ana/x.service`. The person would be approving
+/// what reads as a service, from a file an agent can write (and change after the approval). (Packages: `crate::apt`.)
+pub fn unit_name(v: &str) -> Result<&str, String> {
     if v.contains('/') {
         return Err(kalango_i18n::trf("invalid name: {v}", &[("v", format!("{v:?}"))]));
     }
     safe_name(v)
-}
-
-/// A package by its exact name. `apt-get` takes a name it does not know as something else: with a `.` as a regular
-/// expression (`x.deb` installs every package that matches), with `+` or `-` at the end as "install" or "remove" the
-/// package without it. Such a name goes on only when a package really has it (`g++`, `python3.12`).
-pub fn package_name(v: &str) -> Result<&str, String> {
-    package_name_in(v, |base| {
-        kalango_proc::command("apt-cache").args(["pkgnames", base]).env("LC_ALL", "C").output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l == base))
-    })
-}
-
-fn package_name_in(v: &str, exists: impl Fn(&str) -> bool) -> Result<&str, String> {
-    let (base, arch) = v.split_once(':').map_or((v, None), |(b, a)| (b, Some(a)));
-    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
-    let ok = base.len() > 1 && base.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && base.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-.".contains(c)) && arch.is_none_or(plain)
-        && v.len() < 200 && (!(base.contains('.') || base.ends_with(['+', '-'])) || exists(base));
-    if ok { Ok(v) } else { Err(kalango_i18n::trf("invalid name: {v}", &[("v", format!("{v:?}"))])) }
 }
 
 /// Executa (ou, em simulação, só descreve) um comando que muda o sistema.
@@ -336,22 +316,6 @@ mod check_args_tests {
             let s = (t.schema)();
             assert_eq!(s["type"], "object", "{}", t.name);
             let _ = check_args(&s, &json!({}));
-        }
-    }
-}
-
-#[cfg(test)]
-mod name_tests {
-    use super::package_name_in;
-
-    #[test]
-    fn a_package_is_an_exact_name_never_a_pattern() {
-        let known = |n: &str| ["g++", "python3.12", "libstdc++6"].contains(&n);
-        for good in ["vim", "g++", "python3.12", "libstdc++6", "libc6:amd64", "0ad"] {
-            assert!(package_name_in(good, known).is_ok(), "{good}");
-        }
-        for bad in ["", "x.deb", "v.m", "vim+", "vim-", "-y", "./x.deb", "/home/ana/x.deb", "Vim", "vim*", "vim=1", "vim/stable", "vim:", "vim:amd64-", "x.deb:amd64", "a b"] {
-            assert!(package_name_in(bad, known).is_err(), "{bad}");
         }
     }
 }

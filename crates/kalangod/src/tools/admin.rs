@@ -95,8 +95,19 @@ fn user_name(v: &str) -> Result<&str, String> {
 fn port(v: &str) -> Result<&str, String> {
     let (p, proto) = v.split_once('/').unwrap_or((v, ""));
     let num = p.split(':').all(|x| x.parse::<u16>().is_ok_and(|n| n > 0));
-    let svc = !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !p.starts_with('-');
+    // (a name only if it is a service's: `ufw allow any`, `ufw allow in` are words of ufw's, and open everything)
+    let svc = !p.is_empty() && !p.starts_with(|c: char| !c.is_ascii_alphanumeric()) && is_service(p, &std::fs::read_to_string("/etc/services").unwrap_or_default());
     if (num || (svc && proto.is_empty())) && ["", "tcp", "udp"].contains(&proto) { Ok(v) } else { Err(kalango_i18n::trf("invalid port: {v}", &[("v", format!("{v:?}"))])) }
+}
+
+/// Whether /etc/services has this name (or alias).
+fn is_service(name: &str, services: &str) -> bool {
+    const UFW: [&str; 12] = ["any", "in", "out", "on", "from", "to", "port", "proto", "app", "log", "log-all", "comment"];
+    !UFW.contains(&name) && services.lines().map(|l| l.split('#').next().unwrap_or("")).any(|l| {
+        let mut w = l.split_whitespace();
+        let first = w.next();
+        first == Some(name) || w.skip(1).any(|x| x == name)
+    })
 }
 
 fn conn_name(v: &str) -> Result<&str, String> {
@@ -444,7 +455,7 @@ fn current_zone() -> String {
 fn time_zone(c: &Ctx, a: &Value) -> Result<Out, String> {
     let fuso = s(a, "fuso")?.trim();
     // only a zone the system has (no path tricks)
-    if fuso.contains("..") || !std::path::Path::new("/usr/share/zoneinfo").join(fuso).is_file() {
+    if fuso.contains("..") || fuso.starts_with(['/', '-']) || !std::path::Path::new("/usr/share/zoneinfo").join(fuso).is_file() {
         return Err(trf("unknown time zone: {zone}", &[("zone", fuso.to_string())]));
     }
     let antes = current_zone();
@@ -636,17 +647,6 @@ fn versions() -> std::collections::BTreeMap<String, String> {
         .filter(|l| l.starts_with("ii")).filter_map(|l| { let f: Vec<&str> = l.split('\t').collect(); Some((f.get(1)?.to_string(), f.get(2)?.to_string())) }).collect()
 }
 
-fn apt_run(c: &Ctx, args: &[&str]) -> Result<String, String> {
-    if c.cfg.dry_run {
-        return Ok(format!("[simulado] apt-get {}", args.join(" ")));
-    }
-    let o = kalango_proc::command("apt-get").args(args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
-    if !o.status.success() {
-        return Err(format!("apt-get {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
-}
-
 /// Compara versões antes e depois e monta o inverso (voltar às versões anteriores).
 fn version_change(before: &std::collections::BTreeMap<String, String>) -> (Vec<Value>, Vec<String>) {
     let after = versions();
@@ -662,17 +662,8 @@ fn version_change(before: &std::collections::BTreeMap<String, String>) -> (Vec<V
 }
 
 fn upd_apply(c: &Ctx, a: &Value) -> Result<Out, String> {
-    let pkgs: Vec<String> = strings(a, "pacotes").iter().map(|p| package_name(p).map(str::to_string)).collect::<Result<_, _>>()?;
     let before = versions();
-    let mut args = vec!["-y", "-q"];
-    if pkgs.is_empty() {
-        args.insert(0, "upgrade");
-    } else {
-        args.insert(0, "install");
-        args.push("--only-upgrade");
-        args.extend(pkgs.iter().map(String::as_str));
-    }
-    let r = apt_run(c, &args)?;
+    let r = crate::apt::run("atualizacoes.aplicar", a, c.cfg.dry_run)?;
     let (changed, back) = version_change(&before);
     let n = changed.len();
     Ok(Out { value: json!({"atualizados": changed, "saida": r.lines().filter(|l| l.contains("upgraded")).collect::<Vec<_>>()}), summary: trf("{n} packages updated", &[("n", n.to_string())]),
@@ -680,18 +671,8 @@ fn upd_apply(c: &Ctx, a: &Value) -> Result<Out, String> {
 }
 
 fn pkg_versions(c: &Ctx, a: &Value) -> Result<Out, String> {
-    let list = strings(a, "versoes");
-    for v in &list {
-        let (p, ver) = v.split_once('=').ok_or(kalango_i18n::trf("use package=version: {v}", &[("v", format!("{v:?}"))]))?;
-        package_name(p)?;
-        if ver.is_empty() || ver.starts_with('-') || !ver.chars().all(|ch| ch.is_ascii_alphanumeric() || ".+-:~_".contains(ch)) {
-            return Err(kalango_i18n::trf("invalid version: {v}", &[("v", format!("{v:?}"))]));
-        }
-    }
     let before = versions();
-    let mut args = vec!["install", "-y", "-q", "--allow-downgrades", "--no-install-recommends"];
-    args.extend(list.iter().map(String::as_str));
-    let r = apt_run(c, &args)?;
+    let r = crate::apt::run("pacotes.versoes", a, c.cfg.dry_run)?;
     let (changed, back) = version_change(&before);
     Ok(Out { value: json!({"mudancas": changed, "saida": r.lines().filter(|l| l.contains("upgraded") || l.contains("downgraded")).collect::<Vec<_>>()}),
         summary: trf("{n} packages at exact versions", &[("n", changed.len().to_string())]),
@@ -965,4 +946,16 @@ mod install_reason_tests {
         let r = install_reason("npm", &["~/a\u{202e}b\nok\u{2009}".into(), "~/.local".into()]);
         assert!(!r.chars().any(kalango_i18n::is_hidden) && r.contains("\\u{202e}") && r.contains("\\u{a}") && r.contains("\\u{2009}") && r.contains("~/.local"), "{r:?}");
     }
+
+    #[test]
+    fn a_firewall_rule_is_for_a_port_or_a_known_service() {
+        let file = "ssh\t\t22/tcp\t\t\t# SSH\nhttp\t80/tcp\twww\t# any\nany 1/tcp\n";
+        assert!(is_service("ssh", file) && is_service("www", file));
+        for bad in ["any", "in", "out", "log", "from", "22/tcp", "nada", ""] {
+            assert!(!is_service(bad, file), "{bad}");
+        }
+        assert!(port("8080/tcp").is_ok() && port("6000:6007/udp").is_ok());
+        assert!(port("any").is_err() && port("in").is_err() && port("0").is_err());
+    }
+
 }

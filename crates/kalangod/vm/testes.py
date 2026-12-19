@@ -128,8 +128,40 @@ def parte_programas():
     check("um flatpak dito por uma variável não roda", rodou("flatpak") is None, rodou("flatpak"))
     c.rpc("kalango/navegador", {"acao": "html", "conteudo": "<h1>ola</h1>"}); c.rpc("kalango/navegador", {"acao": "fechar"})
     check("um navegador dito por uma variável não roda", rodou("moli") is None, rodou("moli"))
-    r = c.call("pacotes.instalar", {"nomes": ["vm-pacote.deb"]}, aprovar=True)
-    check("pacotes.instalar só aceita o nome exato", r["isError"] and "invalid name" in str(r), r)
+
+def prepara_pacotes():
+    """Como root, antes de tudo: um repositório local, para o apt de verdade sem rede."""
+    r = "/srv/vm-repo"; os.makedirs(r, exist_ok=True)
+    def faz(nome, versao, extra=""):
+        d = f"/srv/vm-{nome}_{versao}"; os.makedirs(f"{d}/DEBIAN")
+        open(f"{d}/DEBIAN/control", "w").write(f"Package: {nome}\nVersion: {versao}\nArchitecture: all\nMaintainer: t <t@example.invalid>\n{extra}Description: t\n")
+        subprocess.run(["dpkg-deb", "--root-owner-group", "-b", d, f"{r}/{nome}_{versao}.deb"], capture_output=True, check=True)
+    faz("vm-um", "1.0"); faz("vm-um", "2.0"); faz("vm-briga", "1.0", "Conflicts: vm-um\n")
+    faz("vm-oferecea", "1.0", "Provides: vm-virtual\n"); faz("vm-ofereceb", "1.0", "Provides: vm-virtual\n"); faz("vm-mais++", "1.0")
+    pk = subprocess.run(["dpkg-scanpackages", "-m", "."], cwd=r, capture_output=True, text=True, check=True).stdout
+    open(f"{r}/Packages", "w").write(pk)
+    f = "/etc/apt/sources.list.d/vm.list"; open(f, "w").write(f"deb [trusted=yes] file:{r} ./\n")
+    o = subprocess.run(["apt-get", "update", "-o", f"Dir::Etc::sourcelist={f}", "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=0"], capture_output=True, text=True)
+    check("o repositório local existe para o apt", "vm-um" in subprocess.run(["apt-cache", "policy", "vm-um"], capture_output=True, text=True).stdout, o.stdout + o.stderr)
+
+def parte_pacotes():
+    """Como uid 1000, com o apt de verdade: só nomes e versões exatos, e instalar não remove."""
+    c = Cliente()
+    def versao(n):
+        o = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}${Version}", n], capture_output=True, text=True).stdout
+        return o[3:] if o.startswith("ii") else None
+    def recusa(nome, args, motivo="invalid"):
+        r = c.call(nome, args, aprovar=True); return r["isError"] and motivo in str(r), r
+    for n in ("vm+um", "vm-u.", "vm-um-", "vm-um+", "vm-virtual", "vm-nada"):
+        ok, r = recusa("pacotes.instalar", {"nomes": [n]}, "invalid name"); check(f"pacotes.instalar recusa {n}", ok and versao("vm-um") is None, r)
+    r = c.call("pacotes.instalar", {"nomes": ["vm-um:all", "vm-mais++"]}, aprovar=True)
+    check("instala pelo nome exato (nome:arquitetura e nome com +)", not r["isError"] and versao("vm-um") == "2.0" and versao("vm-mais++") == "1.0", r)
+    for x in ("vm-um=1.0-", "vm-um=1.0+", "vm-um=3.0", "vm-u.=1.0"):
+        ok, r = recusa("pacotes.versoes", {"versoes": [x]}); check(f"pacotes.versoes recusa {x}", ok and versao("vm-um") == "2.0", r)
+    r = c.call("pacotes.versoes", {"versoes": ["vm-um=1.0"]}, aprovar=True)
+    check("pacotes.versoes troca pela versão exata", not r["isError"] and versao("vm-um") == "1.0", r)
+    ok, r = recusa("pacotes.instalar", {"nomes": ["vm-briga"]}, "remove")
+    check("instalar nunca remove outro pacote", ok and versao("vm-um") == "1.0" and versao("vm-briga") is None, r)
 
 def parte_sistema(c):
     bloq = [e for e in linha_do_tempo(c) if e["tool"] == "auditoria.bloqueio"]
@@ -229,12 +261,14 @@ def parte_btrfs():
 
 def main():
     # parte do agente roda como uid 1000 num processo filho
+    prepara_pacotes()
     pid = os.fork()
     if pid == 0:
         os.setgroups([]); os.setgid(1000); os.setuid(1000)
         os.environ["HOME"] = "/home/home"
         c = parte_agente()
         parte_programas()
+        parte_pacotes()
         sys.exit(1 if falhas else 0)
     _, st = os.waitpid(pid, 0)
     if os.waitstatus_to_exitcode(st) != 0:
