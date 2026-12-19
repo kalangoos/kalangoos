@@ -61,7 +61,8 @@ pub fn tools() -> Vec<Tool> {
         t("atualizacoes.aplicar", n_("Applies updates (all or only the given ones); the inverse goes back to the previous versions"), Sistema, Escreve, true,
             || obj(json!({"pacotes": {"type": "array", "items": {"type": "string"}, "maxItems": 200}}), &[]), upd_apply),
         t("pacotes.versoes", n_("Installs exact package versions (including older ones)"), Sistema, Escreve, true,
-            || obj(json!({"versoes": {"type": "array", "items": {"type": "string", "description": "pacote=versão"}, "minItems": 1, "maxItems": 500}}), &["versoes"]), pkg_versions),
+            || obj(json!({"versoes": {"type": "array", "items": {"type": "string", "description": "pacote=versão"}, "minItems": 1, "maxItems": 500},
+                "remover": {"type": "array", "items": {"type": "string"}, "maxItems": 500, "description": "pacotes a remover antes"}}), &["versoes"]), pkg_versions),
         // ---------------------------------------------------------------- tarefas
         t("tarefas.executar", n_("Runs a program as you, with memory, CPU, process and time limits; it reads your files (not the protected ones) and writes only in the work folders (Documentos, Downloads…), the project folders, its own TMPDIR, its own build caches (cargo, npm, Go, pip) and its own shared memory (/dev/shm, only when kalangod runs as root)"), Usuario, Destrutiva, false,
             || obj(json!({
@@ -637,46 +638,29 @@ fn upd_list(_: &Ctx, _: &Value) -> Result<Out, String> {
 }
 
 fn upd_check(c: &Ctx, _: &Value) -> Result<Out, String> {
-    let r = act(c, "apt-get", &["update", "-q"])?;
+    let r = crate::apt::refresh(c.cfg.dry_run)?;
     let n = if c.cfg.dry_run { 0 } else { upgradable().map(|v| v.len()).unwrap_or(0) };
     Ok(Out { value: json!({"saida": r.lines().last().unwrap_or(""), "disponiveis": n}), summary: trf("index refreshed: {n} updates", &[("n", n.to_string())]), inverse: None })
 }
 
-fn versions() -> std::collections::BTreeMap<String, String> {
-    exec("dpkg-query", &["-W", "-f", "${db:Status-Abbrev}\t${Package}:${Architecture}\t${Version}\n"]).unwrap_or_default().lines()
-        .filter(|l| l.starts_with("ii")).filter_map(|l| { let f: Vec<&str> = l.split('\t').collect(); Some((f.get(1)?.to_string(), f.get(2)?.to_string())) }).collect()
-}
-
-/// Compara versões antes e depois e monta o inverso (voltar às versões anteriores).
-fn version_change(before: &std::collections::BTreeMap<String, String>) -> (Vec<Value>, Vec<String>) {
-    let after = versions();
-    let mut changed = Vec::new();
-    let mut back = Vec::new();
-    for (k, old) in before {
-        if let Some(new) = after.get(k).filter(|n| *n != old) {
-            changed.push(json!({"pacote": k, "antes": old, "depois": new}));
-            back.push(format!("{k}={old}"));
-        }
-    }
-    (changed, back)
+/// The packages at another version, and the rest of what came of it.
+fn version_change(r: &crate::apt::Ran, key: &str) -> (usize, Value) {
+    let changed: Vec<Value> = r.changed().into_iter().map(|(k, old, new)| json!({"pacote": k, "antes": old, "depois": new})).collect();
+    let mut value = json!({key: changed, "saida": r.output.lines().filter(|l| l.contains("upgraded")).collect::<Vec<_>>()});
+    r.tell(&mut value);
+    (changed.len(), value)
 }
 
 fn upd_apply(c: &Ctx, a: &Value) -> Result<Out, String> {
-    let before = versions();
-    let r = crate::apt::run("atualizacoes.aplicar", a, c.cfg.dry_run)?;
-    let (changed, back) = version_change(&before);
-    let n = changed.len();
-    Ok(Out { value: json!({"atualizados": changed, "saida": r.lines().filter(|l| l.contains("upgraded")).collect::<Vec<_>>()}), summary: trf("{n} packages updated", &[("n", n.to_string())]),
-        inverse: (!back.is_empty()).then(|| json!({"ferramenta": "pacotes.versoes", "argumentos": {"versoes": back}})) })
+    let r = crate::apt::run_tool(c, "atualizacoes.aplicar", a)?;
+    let (n, value) = version_change(&r, "atualizados");
+    Ok(Out { value, summary: trf("{n} packages updated", &[("n", n.to_string())]), inverse: r.back() })
 }
 
 fn pkg_versions(c: &Ctx, a: &Value) -> Result<Out, String> {
-    let before = versions();
-    let r = crate::apt::run("pacotes.versoes", a, c.cfg.dry_run)?;
-    let (changed, back) = version_change(&before);
-    Ok(Out { value: json!({"mudancas": changed, "saida": r.lines().filter(|l| l.contains("upgraded") || l.contains("downgraded")).collect::<Vec<_>>()}),
-        summary: trf("{n} packages at exact versions", &[("n", changed.len().to_string())]),
-        inverse: (!back.is_empty()).then(|| json!({"ferramenta": "pacotes.versoes", "argumentos": {"versoes": back}})) })
+    let r = crate::apt::run_tool(c, "pacotes.versoes", a)?;
+    let (n, value) = version_change(&r, "mudancas");
+    Ok(Out { value, summary: trf("{n} packages at exact versions", &[("n", n.to_string())]), inverse: r.back() })
 }
 
 // ------------------------------------------------------------------ tarefas
@@ -916,7 +900,7 @@ fn points_list(c: &Ctx, _: &Value) -> Result<Out, String> {
 
 fn points_create(c: &Ctx, a: &Value) -> Result<Out, String> {
     let d = a.get("descricao").and_then(Value::as_str).unwrap_or("criado por um agente");
-    let p = restore::store(c.cfg).create(d, c.cfg.dry_run)?;
+    let p = restore::store(c.cfg).create(d, c.cfg.dry_run, &[])?;
     Ok(Out { summary: trf("point {id} ({kind})", &[("id", p.id.clone()), ("kind", p.tipo.clone())]), value: json!({"ponto": p}), inverse: None })
 }
 
@@ -924,16 +908,12 @@ fn points_restore(c: &Ctx, a: &Value) -> Result<Out, String> {
     let id = s(a, "id")?;
     let store = restore::store(c.cfg);
     if a.get("so_plano").and_then(Value::as_bool).unwrap_or(false) || c.cfg.dry_run {
-        let v = store.restore(id, true)?;
-        return Ok(Out::read(v, trf("plan to go back to point {id}", &[("id", id.to_string())])));
+        return Ok(Out::read(store.preview(id, !c.cfg.dry_run)?, trf("plan to go back to point {id}", &[("id", id.to_string())])));
     }
-    // a própria restauração vira desfazível: guarda o estado de agora antes
-    let antes = store.create(&kalango_i18n::trf("before restoring {id}", &[("id", id.to_string())]), false)?;
-    let v = store.restore(id, false)?;
-    let mut v = v;
-    v["ponto_anterior"] = json!(antes.id);
-    Ok(Out { value: v, summary: trf("went back to point {id} (the previous state is in point {previous})", &[("id", id.to_string()), ("previous", antes.id.clone())]),
-        inverse: Some(json!({"ferramenta": "pontos.restaurar", "argumentos": {"id": antes.id}})) })
+    let v = store.restore(id, c.apt.ok_or_else(crate::apt::changed_since)?, &json!({"uid": c.peer.uid, "pid": c.peer.pid, "quem": format!("{} ({})", c.rule.name, c.peer.exe)}))?;
+    let before = v["ponto_anterior"].as_str().unwrap_or("").to_string();
+    Ok(Out { value: v, summary: trf("went back to point {id} (the previous state is in point {previous})", &[("id", id.to_string()), ("previous", before.clone())]),
+        inverse: Some(json!({"ferramenta": "pontos.restaurar", "argumentos": {"id": before}})) })
 }
 
 #[cfg(test)]
