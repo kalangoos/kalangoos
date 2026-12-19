@@ -6558,5 +6558,6 @@
  "NVIDIA's driver was not installed: {why}. What it had brought was taken out, and the card works with the open driver as before": "NVIDIA のドライバーはインストールされませんでした：{why}。追加されたものは取り除かれ、カードは以前と同じくオープンドライバーで動作します",
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "NVIDIA のドライバーはインストールされませんでした：{why}。一部が残っています：{error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "NVIDIA のドライバーを取り除きました。再起動後、カードはオープンドライバーで動作します",
- "it would also change {package}": "{package} も変更されます"
+ "it would also change {package}": "{package} も変更されます",
+ "NVIDIA: the open driver, nouveau": "NVIDIA: オープンドライバー nouveau"
 }

@@ -6558,5 +6558,6 @@
  "NVIDIA's driver was not installed: {why}. What it had brought was taken out, and the card works with the open driver as before": "NVIDIA 驱动未安装：{why}。它带来的内容已移除，显卡仍像以前一样使用开源驱动",
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "NVIDIA 驱动未安装：{why}。有一部分仍保留：{error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "已移除 NVIDIA 驱动；重启后显卡使用开源驱动",
- "it would also change {package}": "还会更改 {package}"
+ "it would also change {package}": "还会更改 {package}",
+ "NVIDIA: the open driver, nouveau": "NVIDIA：开源驱动 nouveau"
 }

@@ -6558,5 +6558,6 @@
  "NVIDIA's driver was not installed: {why}. What it had brought was taken out, and the card works with the open driver as before": "Драйвер NVIDIA не установлен: {why}. Всё, что он принёс, удалено, и карта, как и раньше, работает с открытым драйвером",
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "Драйвер NVIDIA не установлен: {why}. Часть его осталась: {error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "драйвер NVIDIA удалён; после перезагрузки карта работает с открытым",
- "it would also change {package}": "это изменило бы и {package}"
+ "it would also change {package}": "это изменило бы и {package}",
+ "NVIDIA: the open driver, nouveau": "NVIDIA: открытый драйвер nouveau"
 }

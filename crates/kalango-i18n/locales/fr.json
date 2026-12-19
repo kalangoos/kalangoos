@@ -6558,5 +6558,6 @@
  "NVIDIA's driver was not installed: {why}. What it had brought was taken out, and the card works with the open driver as before": "Le pilote de NVIDIA n’a pas été installé : {why}. Ce qu’il avait apporté a été retiré et la carte utilise le pilote libre comme avant",
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "Le pilote de NVIDIA n’a pas été installé : {why}. Une partie est restée : {error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "le pilote de NVIDIA a été retiré ; après un redémarrage, la carte utilise le pilote libre",
- "it would also change {package}": "cela modifierait aussi {package}"
+ "it would also change {package}": "cela modifierait aussi {package}",
+ "NVIDIA: the open driver, nouveau": "NVIDIA : le pilote libre, nouveau"
 }
