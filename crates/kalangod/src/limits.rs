@@ -216,16 +216,11 @@ pub struct Preparado {
 }
 
 /// Creates the task's temporary folder: an unguessable name under /tmp, created here (never one that already
-/// exists), only for the person.
-fn private_tmp(unit: &str, uid: u32, gid: u32) -> Result<PathBuf, String> {
+/// exists), with the person's rights and only for them.
+pub fn private_tmp(unit: &str, uid: u32, gid: u32) -> Result<PathBuf, String> {
     use std::os::unix::fs::DirBuilderExt;
-    let mut rnd = [0u8; 8];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut rnd)).map_err(|e| e.to_string())?;
-    let d = PathBuf::from(format!("/tmp/{unit}-{}", rnd.iter().map(|b| format!("{b:02x}")).collect::<String>()));
-    std::fs::DirBuilder::new().mode(0o700).create(&d).map_err(|e| format!("{}: {e}", d.display()))?;
-    if nix::unistd::geteuid().is_root() {
-        std::os::unix::fs::chown(&d, Some(uid), Some(gid)).map_err(|e| format!("{}: {e}", d.display()))?;
-    }
+    let d = PathBuf::from(format!("/tmp/{unit}-{}", crate::person_fs::random_name()?));
+    crate::person_fs::as_person(uid, gid, || std::fs::DirBuilder::new().mode(0o700).create(&d).map_err(|e| format!("{}: {e}", d.display())))?;
     Ok(d)
 }
 

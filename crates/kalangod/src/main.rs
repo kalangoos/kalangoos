@@ -35,11 +35,13 @@ mod approval;
 mod apt;
 mod cofre;
 mod d1_marks;
+mod deb822;
 mod remoto;
 mod conector;
 mod guard;
 mod limits;
 mod peer;
+mod person_fs;
 mod policy;
 mod redes;
 mod remote_control;
@@ -143,6 +145,9 @@ fn main() {
             }
             for p in list {
                 println!("{}", pending_line(&p));
+                if let Some(changes) = kalango_i18n::package_changes(&p["cartao"]) {
+                    println!("{changes}");
+                }
             }
         }),
         ["aprovar", id] | ["negar", id] | ["aprovar", id, "--sempre"] => {

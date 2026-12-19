@@ -1433,7 +1433,7 @@ mod tests {
         let (peer, r) = (the_service_program(), rule(Level::Sistema));
         let (d, cfg) = (tempfile::tempdir().unwrap(), crate::policy::Config::system_default());
         let tl = crate::timeline::Timeline::open(d.path()).unwrap();
-        let c = Ctx { cfg: &cfg, peer: &peer, rule: &r, timeline: &tl, lan: None, state: None, startup_ok: vec![] };
+        let c = Ctx { cfg: &cfg, peer: &peer, rule: &r, timeline: &tl, lan: None, state: None, startup_ok: vec![], apt: None };
         let (name, args) = ("gatilho_internet.autorizar_ampliacao", json!({"id": "gi-s", "o_que": "enable"}));
         let approve = || {
             let (_, card) = needs_approval_card(&peer, &r, None, name, &args).unwrap().unwrap();

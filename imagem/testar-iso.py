@@ -30,7 +30,7 @@ class Console:
         self.s.settimeout(1)
         self.n = 0
 
-    def read(self, seconds):
+    def raw(self, seconds):
         end, out = time.time() + seconds, b""
         while time.time() < end:
             try:
@@ -40,12 +40,21 @@ class Console:
             except (ConnectionResetError, BrokenPipeError):
                 # (a VM desligou e fechou o console: o que veio até ali vale)
                 break
+        return out
+
+    @staticmethod
+    def clean(out):
         return ESC.sub("", out.decode(errors="replace"))
 
+    def read(self, seconds):
+        return self.clean(self.raw(seconds))
+
     def until(self, pattern, seconds):
-        end, out = time.time() + seconds, ""
+        end, all_of_it, out = time.time() + seconds, b"", ""
         while time.time() < end:
-            out += self.read(2)
+            # (cleaned as a whole: a sequence, or a letter, may be cut between two reads)
+            all_of_it += self.raw(2)
+            out = self.clean(all_of_it)
             if re.search(pattern, out):
                 return out
         raise TimeoutError(f"não apareceu /{pattern}/ em {seconds} s; o fim do console:\n{out[-1500:]}")
@@ -72,13 +81,24 @@ class Console:
         """A saída de `cmd` e o código de saída dele."""
         self.n += 1
         tag = f"__KALANGO_{self.n}__"
-        self.send(f"{cmd}; echo {tag} $?")
+        # (the first mark: before it there may be the rest of what the shell wrote after the command before this one, such as
+        # half of a sequence with this machine's name)
+        self.send(f"echo {tag}; {cmd}; echo {tag} $?")
         if stdin is not None:
             time.sleep(1)
             self.send(stdin)
         out = self.until(rf"{tag} \d+", seconds)
         body, code = out.rsplit(tag, 1)
+        body = body.split(tag, 1)[-1]
         return body.strip(), int(code.split()[0])
+
+    def uid(self, user):
+        """O número da conta: os outros comandos são montados com ele."""
+        for _ in range(3):
+            out, _ = self.run(f"id -u {user}")
+            if re.fullmatch(r"[0-9]+", out):
+                return out
+        raise ValueError(f"id -u {user}: {out!r}")
 
 
 # what the portal and GTK say when a Settings request does not wait for the shell's backend, or waits for nothing; and
@@ -180,7 +200,7 @@ def optional_apps(c, user):
     in the installed system, check that they start; when they are not, say so and move on."""
     good = True
     have, _ = c.run("for f in /usr/bin/kalango-virtualdesk /usr/lib/kalango/kalango-fluxosd; do test -x $f && echo $f; done")
-    uid, _ = c.run(f"id -u {user}")
+    uid = c.uid(user)
     runtime = f"/run/user/{uid.strip()}"
     send_helper(c)
     call = CALL_KALANGOD
@@ -239,7 +259,7 @@ def embedded_models(c, user):
     time.sleep(45)
     mine, _ = c.run(f"ls -a /home/{user}/.local/share/kalango/modelos 2>/dev/null | grep -c -E '\\.gguf|\\.part'")
     good &= check(mine.strip() == "0", "os modelos da ISO não foram baixados de novo para a pasta da pessoa", mine)
-    uid, _ = c.run(f"id -u {user}")
+    uid = c.uid(user)
     log, _ = c.run(f"XDG_RUNTIME_DIR=/run/user/{uid.strip()} journalctl --user -u kalango-shell --no-pager 2>/dev/null | grep -i 'modelos' | tail -5")
     print("      registro do shell sobre modelos: " + (log.replace("\n", " | ") or "(nada)"))
     return good
@@ -259,7 +279,7 @@ def agents_guard(c, user):
     # e o teste seguia adiante)
     good &= check('"guarda_ebpf_ativa":true' in flat, "a guarda eBPF carregou no kernel (o verificador aceitou o programa)", out[:1500])
     good &= check('"guarda_ebpf_completa":true' in flat, "a guarda cobre todos os cgroups de agentes (nenhum ficou de fora do mapa)", out[:1500])
-    uid, _ = c.run(f"id -u {user}")
+    uid = c.uid(user)
     sysd = f"XDG_RUNTIME_DIR=/run/user/{uid.strip()} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid.strip()}/bus"
     # (o cgroup dos agentes da pessoa existe desde o início da sessão, e a guarda já o conhece: sem isso o primeiro processo de
     # um agente rodava sem a guarda por até 1 s)
@@ -411,7 +431,7 @@ def mind_background(c, user):
     """The Mind's heavy work (here an import of invented notes) runs in a process of its own (the service's own binary),
     in a scope the service makes for each job (kalango-conhecimento-<pid>-<n>.scope, in app.slice, with the limits of
     the Mind's plan), and answers as before."""
-    uid = c.run(f"id -u {user}")[0].strip()
+    uid = c.uid(user)
     rt = f"/run/user/{uid}"
     app = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
     vault = f"/home/{user}/Cofre-de-teste"
@@ -456,7 +476,7 @@ def mind_background(c, user):
 def bus_action(c, user, app_id, action, pid=None):
     """Activates an app's action (org.gtk.Actions) on the person's session bus: by its name for a unique app, by the
     connection of `pid` for one that is not (Kalango Audio). Returns (output, exit code)."""
-    uid = c.run(f"id -u {user}")[0].strip()
+    uid = c.uid(user)
     bus = f"XDG_RUNTIME_DIR=/run/user/{uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus busctl --user"
     dest = app_id if pid is None else f"$({bus} list --no-legend | awk '$2 == {pid} && $1 ~ /^:/ {{print $1; exit}}')"
     path = "/" + app_id.replace(".", "/")
@@ -517,7 +537,7 @@ def session_limits(c, user, password):
     default for user@.service did); the shell, the approval screen and niri are in session.slice; and a test app that
     forces memory pressure in app.slice is ended by systemd-oomd, alone, the session staying up."""
     good = True
-    uid = c.run(f"id -u {user}")[0].strip()
+    uid = c.uid(user)
     rt = f"/run/user/{uid}"
     sysd = f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus"
     mgr = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"
@@ -616,7 +636,7 @@ def mind_oomd(c, user, password):
     oomd), and that reads a file of its own over and over (the oomd acts only with pages being reclaimed: see
     session_limits), is moved into the job's scope, as root, before it allocates. The Mind's own import of 6000 notes
     peaks at 63 MB: no real vault of a test gets near the ceiling."""
-    uid = c.run(f"id -u {user}")[0].strip()
+    uid = c.uid(user)
     rt = f"/run/user/{uid}"
     sysd = f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus"
     app = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
@@ -677,7 +697,7 @@ def model_server_scope(c, user, password):
     if "SEM-MODELOS" in out:
         print("      (esta ISO não traz modelo: o escopo do servidor do modelo não foi exercitado)")
         return True
-    uid = c.run(f"id -u {user}")[0].strip()
+    uid = c.uid(user)
     procs = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/session.slice/kalango-shell.service/cgroup.procs"
     as_root = f"echo {shlex.quote(password)} | sudo -S -p '' "
     # (a server already up — the shell's own engine starts one after the login — is printed and ended: the engine of
@@ -722,7 +742,7 @@ def remote_and_audio(c, user, vm_dir, password):
     (PR_SET_DUMPABLE=0, what kalangod asks of it), so the app asks the chooser from a short-lived copy of its binary that
     does only that (kalango-remote --choose-file), and its GTK asks the portal nothing."""
     good = True
-    uid = c.run(f"id -u {user}")[0].strip()
+    uid = c.uid(user)
     rt = f"/run/user/{uid}"
     gui = "cd / && python3 /tmp/gio-kalango.py --shell"
     niri = f"NIRI_SOCKET=$(ls {rt}/niri.*.sock | head -1) niri msg"
@@ -892,7 +912,7 @@ def mind_up(c, user):
     """Kalango Mind in a session: its socket is open from the start, the service is not running before the first request,
     and the first request through the socket starts it (socket activation: nothing else starts it here) and gets its
     answer. Returns (good, the service's pid)."""
-    uid = c.run(f"id -u {user}")[0].strip()
+    uid = c.uid(user)
     sysd = f"XDG_RUNTIME_DIR=/run/user/{uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"
     out, _ = c.run(f"{sysd} systemctl --user is-active kalango-knowd.socket kalango-knowd.service; stat -c '%a %U' /run/user/{uid}/kalango/know.sock")
     lines = [l.strip() for l in out.splitlines()]
@@ -919,7 +939,7 @@ def mind(c, user, vm_dir):
     the launcher and the Central de Apps find it; and what it opens through the portal goes to the system's chooser,
     Editor and Arquivos."""
     good = True
-    uid = c.run(f"id -u {user}")[0].strip()
+    uid = c.uid(user)
     rt = f"/run/user/{uid}"
     sysd = f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus"
     me = f"XDG_RUNTIME_DIR={rt}"
@@ -945,6 +965,14 @@ def mind(c, user, vm_dir):
                   and "StartupWMClass=os.kalango.Mind" in out and "ConditionUser=!@system" in out and "skel 700" in out,
                   "Mind: os três programas (sem biblioteca faltando), as unidades com o soquete ligado só para contas de gente, os limites, "
                   "o atalho, o ícone, a licença, as crates e o commit do MIND_REF da release", out)
+    # ---- the licences of the other two apps that come from repositories of their own, and where their source is
+    for app, licence, key, more in (("remote", "GNU AFFERO GENERAL PUBLIC LICENSE", "REMOTE_REF", "TERCEIROS.txt TERCEIROS-cloudflared.txt TERCEIROS-C.txt"), ("audio", "GNU GENERAL PUBLIC LICENSE", "AUDIO_REF", "")):
+        d = f"/usr/share/doc/kalango/{app}"
+        want = re.search(key + r":\s*([0-9a-f]{40})", open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github/workflows/release.yml")).read())
+        out, _ = c.run(f"for f in LICENSE DEPENDENCIAS.txt COMMIT FONTE.txt {more}; do test -s {d}/$f || echo FALTA $f; done; head -1 {d}/LICENSE; echo commit $(cat {d}/COMMIT); "
+                       f"grep -c . {d}/DEPENDENCIAS.txt; grep -o 'commit [0-9a-f]*' {d}/FONTE.txt | head -1")
+        good &= check("FALTA" not in out and licence in out and want is not None and out.count(f"commit {want.group(1)}") == 2,
+                      f"{app}: a licença, as crates e a oferta do código-fonte do commit do {key} da release", out)
     # ---- the service, on demand
     up, pid = mind_up(c, user)
     good &= up

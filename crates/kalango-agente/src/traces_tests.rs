@@ -17,6 +17,8 @@ enum Mode {
     Stall,
     /// answers this status
     Status(u16),
+    /// answers 200, this long after the request was read (and is in `bodies`)
+    Late(Duration),
 }
 
 struct Receiver {
@@ -78,6 +80,9 @@ impl Receiver {
                         }
                         if head_end > 0 {
                             b.lock().unwrap().push(String::from_utf8_lossy(&buf[head_end..]).to_string());
+                        }
+                        if let Mode::Late(wait) = mode {
+                            std::thread::sleep(wait);
                         }
                         let (code, text) = match mode {
                             Mode::Status(c) => (c, "x"),
@@ -365,6 +370,8 @@ fn fast() -> Tuning {
         retry_max: Duration::from_millis(80),
         linger: Duration::from_millis(20),
         io_timeout: Duration::from_secs(5),
+        // (the tests of what closes by itself set their own)
+        switch_look: Duration::from_secs(600),
         ..Tuning::default()
     }
 }
@@ -2621,17 +2628,20 @@ fn a_full_queue_gives_up_its_starts_before_any_finished_span() {
     call_tool(&c, "arquivos.listar", json!({}), true, "ok");
     assert_eq!(queue(), (vec![false, true, false], 1), "full: B's call and its end, C's call, C's start");
     let _clock = c.clock();
-    assert_eq!(queue(), (vec![false, true, false], 1), "a new start takes an old one's place");
+    assert_eq!(queue(), (vec![false, true, false], 2), "a turn's own start takes nobody's place");
     // (a tool whose own start was given up ends while another's start waits)
     c.observe(&Event::ToolStart { tool: "arquivos.listar".into(), args: json!({}), level: "usuario".into(), description: String::new() });
     let _clock = c.clock();
     c.observe(&Event::ToolDone { tool: "arquivos.listar".into(), ok: true, text: "ok".into(), summary: String::new() });
-    assert_eq!(queue(), (vec![false, true, false, false], 0), "no finished span was lost, B's end least of all");
+    assert_eq!(queue(), (vec![false, true, false, false], 1), "no finished span was lost, B's end least of all");
     assert_eq!(s.sink.counters().dropped, 0);
     let _clock = c.clock();
-    assert_eq!(queue(), (vec![false, true, false, false], 0), "no start waits: the new one is left out");
+    assert_eq!(queue(), (vec![false, true, false, false], 1), "no call's start waits: the new one is left out");
+    assert!(s.sink.shared.q.lock().unwrap().starts[0].parent.is_none(), "the one that stays is the turn's own");
+    let _d = begin(&s, Config::default(), "D");
+    assert_eq!(queue(), (vec![false, true, false, false], 2), "a new turn is announced however full it is");
     call_tool(&c, "arquivos.listar", json!({}), true, "ok");
-    assert_eq!((queue(), s.sink.counters().dropped), ((vec![true, false, false, false], 0), 1), "only finished spans: the oldest goes");
+    assert_eq!((queue(), s.sink.counters().dropped), ((vec![true, false, false, false], 2), 1), "only finished spans: the oldest goes");
 }
 
 #[test]
@@ -2680,6 +2690,214 @@ fn turning_the_collection_off_in_the_middle_of_a_turn_holds_at_once() {
     begin(&s, Config::default(), "PEDIDO-DOIS").end(&Ok(()));
     s.sink.flush(Duration::from_secs(10));
     assert!(rx.raw().contains("PEDIDO-DOIS") && !rx.raw().contains("-UM"));
+}
+
+fn start_of(span: &SpanData, parent: Option<[u8; 8]>) -> StartData {
+    StartData { trace_id: span.trace_id, span_id: span.span_id, parent, what: Began::Turn, start_ns: span.start_ns, privacy: span.privacy, turn: span.turn }
+}
+
+/// A batch goes in several requests and the collection changes between two of them: what already arrived whole is not
+/// ended again (the receiver keeps the last end, and ours has no content).
+#[test]
+fn an_end_that_arrived_is_not_followed_by_another() {
+    let done = span_with(Attr::Str("CONTEUDO".into()));
+    let mut cut = done.clone();
+    cut.span_id = [9; 8];
+    let mut opened = Opened::default();
+    opened.arrived(&[Cow::Owned(Queued::Start(start_of(&done, Some([3; 8])))), Cow::Owned(Queued::Start(start_of(&cut, Some([3; 8]))))], now_ns());
+    let batch = [Queued::End(done.clone()), Queued::End(cut)];
+    // the first request took the first end; the second was not sent
+    opened.arrived(&[Cow::Borrowed(&batch[0])], now_ns());
+    let closing = opened.settle(&batch, |_| true);
+    assert_eq!(closing.iter().map(|c| c.start.span_id).collect::<Vec<_>>(), [[9; 8]], "only the one that did not arrive");
+    // the same for a turn's own end
+    let mut opened = Opened::default();
+    opened.arrived(&[Cow::Owned(Queued::Start(start_of(&done, None)))], now_ns());
+    opened.arrived(&[Cow::Borrowed(&batch[0])], now_ns());
+    assert!(opened.settle(&batch, |_| true).is_empty() && opened.starts.is_empty());
+}
+
+/// Turned off while a call is running (or waits for her approval), what was shown as running is closed then, not when
+/// something of the turn next ends. The turn itself only ends at its end, with what only it knows.
+#[test]
+fn turning_the_collection_off_closes_what_runs_at_once() {
+    let (rx, mut s, now) = switched();
+    let read = now.clone();
+    let path = s.sink.shared.path.clone();
+    s.sink = Sink::start(&path, Tuning { switch_look: Duration::from_millis(20), ..fast() }, move || *read.lock().unwrap());
+    let closed = || -> Vec<Value> {
+        let all = rx.requests();
+        all.iter().flat_map(|r| r["resourceSpans"][0]["scopeSpans"][0]["spans"].as_array().unwrap().clone()).filter(is_closing).collect()
+    };
+    let wait = |n: usize| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while closed().len() < n && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        closed()
+    };
+    let t = begin(&s, Config::default(), "PEDIDO");
+    let _clock = t.clock();
+    t.observe(&Event::ToolStart { tool: "web.ler".into(), args: json!({}), level: "usuario".into(), description: String::new() });
+    rx.wait_for_starts(2);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(closed().is_empty(), "on: nothing is closed");
+    *now.lock().unwrap() = Config { record: false, ..Config::default() };
+    let ends = wait(1);
+    assert!(!ends.is_empty(), "the call is closed");
+    assert!(ends.iter().all(|e| e["name"] != "kalango.turn"), "the turn still runs: {ends:?}");
+    let before = ends.len();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(closed().len(), before, "once");
+    // it read a page after that: the turn's end says so
+    t.observe(&Event::ToolDone { tool: "web.ler".into(), ok: true, text: "PAGINA".into(), summary: String::new() });
+    t.end(&Ok(()));
+    s.sink.flush(Duration::from_secs(10));
+    let all = wait(before + 1);
+    let last = all.last().unwrap();
+    assert!(all.len() == before + 1 && last["name"] == "kalango.turn", "{all:?}");
+    assert!(list_attr(last, "kalango.taint").is_some_and(|k| !k.is_empty()), "{last}");
+    assert!(!rx.raw().contains("PAGINA"));
+}
+
+/// A secret read before or after the collection goes off: the turn's end never goes without saying so. An engine killed in
+/// between sends none, and then the receiver withholds the content (`a_turn_killed_after_the_switch_off_shows_nothing`).
+#[test]
+fn a_turn_never_ends_without_saying_there_was_a_secret() {
+    for before in [true, false] {
+        let (rx, mut s, now) = switched();
+        let read = now.clone();
+        let path = s.sink.shared.path.clone();
+        s.sink = Sink::start(&path, Tuning { switch_look: Duration::from_millis(20), ..fast() }, move || *read.lock().unwrap());
+        let ends = || -> Vec<Value> { rx.spans().into_iter().map(|(sp, _)| sp).filter(|sp| sp["name"] == "kalango.turn" && sp["endTimeUnixNano"].is_string()).collect() };
+        let secret = |t: &Turn| call_tool(t, "cofre.ler", json!({}), true, "x");
+        let t = begin(&s, Config::default(), "PEDIDO");
+        if before {
+            secret(&t);
+        }
+        let _clock = t.clock();
+        rx.wait_for_starts(2);
+        *now.lock().unwrap() = Config { record: false, ..Config::default() };
+        std::thread::sleep(Duration::from_millis(300));
+        if !before {
+            secret(&t);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        // (the engine killed here sends nothing more: what went until now is all there is)
+        assert!(ends().is_empty(), "secret before: {before}: {:?}", ends());
+        t.end(&Ok(()));
+        s.sink.flush(Duration::from_secs(10));
+        let all = ends();
+        assert_eq!(all.len(), 1, "secret before: {before}: {all:?}");
+        assert_eq!(attr(&all[0]["attributes"], "kalango.secret_in_context").unwrap()["boolValue"], true, "secret before: {before}");
+    }
+}
+
+/// The engine that `a_turn_killed_after_the_switch_off_shows_nothing` kills: a turn with an answer, the collection off while
+/// a step runs, a secret before or after that, and no end.
+#[test]
+fn killed_after_the_switch_off() {
+    let (Some(sock), Ok(order)) = (std::env::var_os("KALANGO_TESTE_TRAIN_SOQUETE"), std::env::var("KALANGO_TESTE_TRAIN_ORDEM")) else { return };
+    let nap = |ms| std::thread::sleep(Duration::from_millis(ms));
+    let now = Arc::new(Mutex::new(Config::default()));
+    let read = now.clone();
+    let mut s = setup_at(tempfile::tempdir().unwrap(), Path::new(&sock), Tuning::default());
+    s.sink = Sink::start(Path::new(&sock), Tuning::default(), move || *read.lock().unwrap());
+    let t = begin(&s, Config::default(), &format!("PEDIDO-{order}"));
+    let c = t.clock();
+    t.chat(&msgs("oi"), c, &reply(&format!("CONTEUDO-{order}"), &[]));
+    nap(1300);
+    let secret = || call_tool(&t, "cofre.ler", json!({}), true, "x");
+    if order == "antes" {
+        secret();
+        nap(1300);
+    }
+    let _clock = t.clock();
+    nap(1300);
+    if order != "ligada" {
+        *now.lock().unwrap() = Config { record: false, ..Config::default() };
+        nap(1500);
+    }
+    if order == "depois" {
+        secret();
+        nap(1500);
+    }
+    if order == "ligada" {
+        // (the control: a turn that ends, with nothing to hide, is shown)
+        t.end(&Ok(()));
+        s.sink.flush(Duration::from_secs(10));
+    }
+    unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+}
+
+/// Against the real receiver (`KALANGO_TESTE_TRAIN=<the kalango-train program>`; it takes the two minutes the receiver waits
+/// for a turn it hears no more of): the engine killed after the switch-off leaves no content of a turn with a secret.
+#[test]
+fn a_turn_killed_after_the_switch_off_shows_nothing() {
+    use kalango_proc::command;
+    use std::process::Stdio;
+    let Some(train) = std::env::var_os("KALANGO_TESTE_TRAIN") else {
+        eprintln!("(sem KALANGO_TESTE_TRAIN: pulado)");
+        return;
+    };
+    struct Ended(std::process::Child);
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    // (the receiver refuses a socket in a folder others can enter)
+    std::fs::set_permissions(home.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let (data, sock) = (home.path().join("dados"), home.path().join("t.sock"));
+    let cli = || {
+        let mut c = command(&train);
+        c.env_clear().env("HOME", home.path()).env("PATH", "/usr/bin").arg("--data-dir").arg(&data).stdout(Stdio::null()).stderr(Stdio::null());
+        c
+    };
+    assert!(cli().arg("init").status().unwrap().success());
+    let _daemon = Ended(cli().arg("daemon").arg("--socket").arg(&sock).spawn().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !sock.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(sock.exists(), "the receiver did not start");
+    for order in ["ligada", "antes", "depois"] {
+        let test = std::thread::current().name().unwrap().replace("a_turn_killed_after_the_switch_off_shows_nothing", "killed_after_the_switch_off");
+        let end = command(std::env::current_exe().unwrap())
+            .args(["--exact", &test])
+            .env("KALANGO_TESTE_TRAIN_SOQUETE", &sock)
+            .env("KALANGO_TESTE_TRAIN_ORDEM", order)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        let signal = std::os::unix::process::ExitStatusExt::signal(&end);
+        assert_eq!(signal, Some(libc::SIGKILL), "{order}: the engine was killed, not ended: {end}");
+    }
+    let read = || -> Value {
+        let script = "import json, sqlite3, sys\nc = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)\n\
+            print(json.dumps([[r[0], r[1], [x[0] for x in c.execute('select output from observations where trace_tid = ?', (r[2],))]] \
+            for r in c.execute('select run_state, withheld, tid from traces order by start_ns')]))";
+        let out = command("python3").arg("-c").arg(script).arg(data.join("train.db")).output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))
+    };
+    let shown = |t: &Value| t[2].to_string().contains("CONTEUDO-");
+    // (the receiver closes a turn it hears no more of after a while)
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut traces = read();
+    while traces.as_array().unwrap().iter().any(|t| t[0] == 1) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_secs(2));
+        traces = read();
+    }
+    eprintln!("(run_state, withheld, textos): {traces}");
+    let t = traces.as_array().unwrap();
+    assert_eq!(t.len(), 3, "{traces}");
+    assert!(shown(&t[0]), "a turn that ended, with no secret, is shown: {traces}");
+    for (i, order) in [(1, "antes"), (2, "depois")] {
+        assert!(!shown(&t[i]) && t[i][1] != 0, "secret {order} the switch-off: {traces}");
+        assert_ne!(t[i][0], 0, "it did not end well: {traces}");
+    }
 }
 
 /// With the receiver down, a start that could not go does not hold back the finished spans behind it.
@@ -2874,6 +3092,29 @@ fn the_starts_already_sent_are_closed_when_the_collection_goes_off() {
         assert!(!rx.raw().contains("-TEXTO"), "{}", rx.raw());
         assert_eq!(s.sink.counters().sent, 0);
     }
+}
+
+/// Turned off after the receiver has a start and before its answer comes: the step is closed all the same, and nothing says
+/// how long the answer took, which is already after the switch-off.
+#[test]
+fn a_switch_off_before_the_answer_closes_the_step_and_tells_no_time() {
+    let (_, mut s, now) = switched();
+    let path = s.sink.shared.path.clone();
+    let read = now.clone();
+    let rx = Receiver::start(&path, Mode::Late(Duration::from_millis(400)));
+    s.sink = Sink::start(&path, Tuning { switch_look: Duration::from_millis(20), ..fast() }, move || *read.lock().unwrap());
+    let t = begin(&s, Config::default(), "PEDIDO");
+    let _clock = t.clock();
+    let starts = rx.wait_for_starts(2);
+    let off = now_ns();
+    *now.lock().unwrap() = Config { record: false, ..Config::default() };
+    let got = rx.wait_for(1);
+    assert_eq!(got.len(), 1, "{got:?}");
+    let step = &got[0].0;
+    assert!(is_closing(step) && starts.iter().any(|s| s["spanId"] == step["spanId"]) && step["name"] != "kalango.turn", "{step}");
+    let (a, b) = times(step);
+    assert!(a <= b && b <= off, "it ended {} ms after the switch-off", b.saturating_sub(off) / 1_000_000);
+    t.end(&Ok(()));
 }
 
 /// Off and on again between two requests: the sender never saw it off, and the turn that had the interval still sends nothing

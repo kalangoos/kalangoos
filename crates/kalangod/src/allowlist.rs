@@ -606,26 +606,50 @@ pub fn cache_scope(caller: &str, roots: &[PathBuf]) -> String {
     format!("{name}-{h:016x}")
 }
 
-/// Opens (making it when missing) a folder `name` in `parent`, as the person, without following links; a folder of
-/// someone else is refused (root's own, just made, is given to the person).
+/// Opens (making it when missing) a folder `name` in `parent`, with the person's rights and without following links; a
+/// folder that is not theirs is refused, whoever it belongs to: root also has its own inside their folders
+/// (`person_fs::RootStaging`), and none is ever given to them.
 fn mkdir_as(parent: &std::os::fd::OwnedFd, name: &str, uid: u32, gid: u32, mode: u32) -> Option<std::os::fd::OwnedFd> {
     use nix::fcntl::{openat2, OFlag, OpenHow, ResolveFlag};
     use std::os::fd::{AsRawFd, FromRawFd};
-    match nix::sys::stat::mkdirat(Some(parent.as_raw_fd()), name, nix::sys::stat::Mode::from_bits_truncate(mode)) {
-        Ok(()) | Err(nix::errno::Errno::EEXIST) => {}
-        Err(_) => return None,
-    }
-    let fd = openat2(parent.as_raw_fd(), name, OpenHow::new().flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
-        .resolve(ResolveFlag::RESOLVE_NO_SYMLINKS | ResolveFlag::RESOLVE_BENEATH)).ok()?;
-    let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
-    let st = nix::sys::stat::fstat(fd.as_raw_fd()).ok()?;
-    if st.st_uid != uid {
-        if !nix::unistd::geteuid().is_root() || st.st_uid != 0 {
-            return None;
+    let fd = crate::person_fs::as_person(uid, gid, || {
+        match nix::sys::stat::mkdirat(Some(parent.as_raw_fd()), name, nix::sys::stat::Mode::from_bits_truncate(mode)) {
+            Ok(()) | Err(nix::errno::Errno::EEXIST) => {}
+            Err(e) => return Err(e.to_string()),
         }
-        nix::unistd::fchown(fd.as_raw_fd(), Some(nix::unistd::Uid::from_raw(uid)), Some(nix::unistd::Gid::from_raw(gid))).ok()?;
-    }
-    Some(fd)
+        openat2(parent.as_raw_fd(), name, OpenHow::new().flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
+            .resolve(ResolveFlag::RESOLVE_NO_SYMLINKS | ResolveFlag::RESOLVE_BENEATH)).map_err(|e| e.to_string())
+    }).ok()?;
+    let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+    (nix::sys::stat::fstat(fd.as_raw_fd()).ok()?.st_uid == uid).then_some(fd)
+}
+
+/// Opens (making it when missing) a file `name` in `dir` to write, as `mkdir_as` does a folder: only a regular file of
+/// the person's with no other name (a FIFO or a device there is refused, without waiting for anyone at the other end).
+fn file_as(dir: &std::os::fd::OwnedFd, name: &str, uid: u32, gid: u32) -> Option<std::fs::File> {
+    use nix::fcntl::{openat2, OFlag, OpenHow, ResolveFlag};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::fs::MetadataExt;
+    let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK | OFlag::O_NOCTTY;
+    let fd = crate::person_fs::as_person(uid, gid, || openat2(dir.as_raw_fd(), name, OpenHow::new().flags(flags).mode(nix::sys::stat::Mode::from_bits_truncate(0o600))
+        .resolve(ResolveFlag::RESOLVE_NO_SYMLINKS | ResolveFlag::RESOLVE_BENEATH)).map_err(|e| e.to_string())).ok()?;
+    let f = unsafe { std::fs::File::from_raw_fd(fd) };
+    f.metadata().is_ok_and(|m| m.is_file() && m.uid() == uid && m.nlink() == 1).then_some(f)
+}
+
+/// What a file of the person's says, read with their rights (empty: not there, not a regular file, or too big).
+pub fn read_as(p: &Path, uid: u32, gid: u32) -> String {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut text = String::new();
+    let _ = crate::person_fs::as_person(uid, gid, || {
+        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(p).map_err(|e| e.to_string())?;
+        if f.metadata().is_ok_and(|m| m.is_file() && m.len() < 1 << 20) {
+            f.take(1 << 20).read_to_string(&mut text).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    });
+    text
 }
 
 /// Makes `p` (a folder in the home) and the folders on the way, as the person, without following links.
@@ -682,7 +706,6 @@ pub fn cargo_settings(person: &str) -> String {
 /// so commands get no cache.
 pub fn agents_cache(home: &Path, scope: &str, uid: u32, gid: u32) -> Option<PathBuf> {
     use std::io::Write;
-    use std::os::fd::{AsRawFd, FromRawFd};
     let home = real_home(home);
     let h: std::os::fd::OwnedFd = std::fs::File::open(&home).ok()?.into();
     let cache = mkdir_as(&h, ".cache", uid, gid, 0o700)?;
@@ -702,23 +725,14 @@ pub fn agents_cache(home: &Path, scope: &str, uid: u32, gid: u32) -> Option<Path
     }
     let go = mkdir_as(&grant, "go", uid, gid, 0o700)?;
     mkdir_as(&go, "pkg", uid, gid, 0o700)?;
-    // the files cargo changes in its home (made empty), and its settings: replaced each time, never followed
-    let open_new = |name: &str, trunc: bool| -> Option<std::fs::File> {
-        use nix::fcntl::{openat2, OFlag, OpenHow, ResolveFlag};
-        let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW | if trunc { OFlag::O_TRUNC } else { OFlag::empty() };
-        let fd = openat2(cargo.as_raw_fd(), name, OpenHow::new().flags(flags).mode(nix::sys::stat::Mode::from_bits_truncate(0o600))
-            .resolve(ResolveFlag::RESOLVE_NO_SYMLINKS | ResolveFlag::RESOLVE_BENEATH)).ok()?;
-        let f = unsafe { std::fs::File::from_raw_fd(fd) };
-        if nix::unistd::geteuid().is_root() {
-            nix::unistd::fchown(f.as_raw_fd(), Some(nix::unistd::Uid::from_raw(uid)), Some(nix::unistd::Gid::from_raw(gid))).ok()?;
-        }
-        Some(f)
-    };
+    // the files cargo changes in its home (made empty), and its settings: replaced each time
     for f in CARGO_FILES {
-        open_new(f, false)?;
+        file_as(&cargo, f, uid, gid)?;
     }
-    let person = std::fs::read_to_string(home.join(".cargo/config.toml")).or_else(|_| std::fs::read_to_string(home.join(".cargo/config"))).unwrap_or_default();
-    open_new("config.toml", true)?.write_all(cargo_settings(&person).as_bytes()).ok()?;
+    let person = ["config.toml", "config"].map(|f| read_as(&home.join(".cargo").join(f), uid, gid)).into_iter().find(|t| !t.is_empty()).unwrap_or_default();
+    let mut settings = file_as(&cargo, "config.toml", uid, gid)?;
+    settings.set_len(0).ok()?;
+    settings.write_all(cargo_settings(&person).as_bytes()).ok()?;
     Some(home.join(".cache/kalango-agentes").join(scope))
 }
 
@@ -879,7 +893,9 @@ pub fn prune_caches(st: &crate::server::State) -> Vec<String> {
         if e.scope.contains('/') || e.scope.starts_with('.') || identity(&p, &real_home(&e.home)).is_none() {
             continue;
         }
-        if remove_tree(&p).is_ok() {
+        // (with the person's rights: what is not theirs stays)
+        let gid = nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(e.uid)).ok().flatten().map_or(e.uid, |u| u.gid.as_raw());
+        if crate::person_fs::as_person(e.uid, gid, || remove_tree(&p).map_err(|e| e.to_string())).is_ok() {
             removed.push(p.display().to_string());
         }
     }
@@ -1151,5 +1167,38 @@ mod tests {
         assert_eq!(g.writes, vec![home.join("go/bin")]);
         assert_eq!(g.unset, &["GOPATH"]);
         assert!(installs_for_user("cargo", &a(&["build"]), home).is_none());
+    }
+
+    /// What is in the place of the cache's folders and files and is not the person's own stops the cache: it is neither
+    /// followed, nor written, nor waited for.
+    #[test]
+    fn the_cache_is_made_only_of_the_persons_own_folders_and_files() {
+        use std::os::unix::fs::symlink;
+        let (uid, gid) = (nix::unistd::getuid().as_raw(), nix::unistd::getgid().as_raw());
+        let made = |prepare: &dyn Fn(&Path)| {
+            let d = tempfile::tempdir().unwrap();
+            let cargo = d.path().join(".cache/kalango-agentes/a/cargo");
+            std::fs::create_dir_all(&cargo).unwrap();
+            std::fs::write(d.path().join("outro"), "fica").unwrap();
+            prepare(d.path());
+            let ok = agents_cache(d.path(), "a", uid, gid).is_some();
+            assert_eq!(std::fs::read_to_string(d.path().join("outro")).unwrap(), "fica");
+            ok
+        };
+        let cargo = |h: &Path| h.join(".cache/kalango-agentes/a/cargo");
+        let fifo = |p: &Path| nix::unistd::mkfifo(p, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+        assert!(made(&|_| {}));
+        assert!(!made(&|h| symlink(h, cargo(h).join("git")).unwrap()));
+        assert!(!made(&|h| symlink(h.join("outro"), cargo(h).join("config.toml")).unwrap()));
+        assert!(!made(&|h| std::fs::hard_link(h.join("outro"), cargo(h).join("config.toml")).unwrap()));
+        assert!(!made(&|h| fifo(&cargo(h).join("config.toml"))));
+        // (the person's own settings: a FIFO there is only not read)
+        assert!(made(&|h| {
+            std::fs::create_dir(h.join(".cargo")).unwrap();
+            fifo(&h.join(".cargo/config.toml"));
+        }));
+        if uid != 0 {
+            assert!(mkdir_as(&std::fs::File::open("/").unwrap().into(), "etc", uid, gid, 0o700).is_none(), "a folder of root's is not theirs");
+        }
     }
 }

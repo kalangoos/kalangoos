@@ -423,6 +423,9 @@ class Audit:
             self.fail(where, f"changes where programs come from: {w}")
 
     def hooks(self, where, words):
+        # (a script of this repository that one hook puts in the root, for the next ones to run: the file there -> the one here)
+        if any(re.match(r"""^["']?--[a-z]+-hook=""", w) for w in words):
+            self.uploaded = {}
         for w in words:
             m = re.match(r"""^["']?--[a-z]+-hook=(.*)$""", w, re.S)
             if m:
@@ -433,6 +436,9 @@ class Audit:
                 # (a hook kept in a variable: every text this file gives it)
                 given = re.findall(rf"(?m)(?:^|[;\s]){var.group(1)}=('[^']*')", (self.root / where).read_text()) if var and (self.root / where).is_file() else []
                 for b in [unquoted(g) for g in given] or [body]:
+                    up = re.fullmatch(r"upload (\S+) (/\S+)", b)
+                    if up:
+                        self.uploaded[up.group(2)] = self.repo_file(up.group(1))
                     self.shell(f"{where} (mmdebstrap)", b, in_root=True)
 
     def command(self, where, words, functions, in_root):
@@ -536,7 +542,9 @@ class Audit:
             if "-c" in rest:
                 self.python(where, unquoted(rest[rest.index("-c") + 1]))
             else:
-                f = next((self.repo_file(w) for w in rest if not w.startswith("-")), None)
+                given = next((w for w in rest if not w.startswith("-")), "")
+                there = re.fullmatch(r'"\$1(/[^"$`*?]+)"', given)
+                f = self.uploaded.get(there.group(1)) if in_root and there else self.repo_file(given)
                 if f:
                     self.script(f)
                 else:
@@ -647,13 +655,14 @@ def tests():
         (d / "imagem").mkdir()
         (d / "imagem/bom.sh").write_text("#!/bin/bash\nset -e\ncat a | sort > b\n")
         (d / "imagem/ruim.sh").write_text('#!/bin/bash\nBIN=$1\nif true; then\n  V=$("$BIN" --version)\nfi\n')
+        (d / "imagem/bom.py").write_text("import sys\nprint(sys.argv)\n")
         (d / "imagem/ruim.py").write_text("import subprocess\nsubprocess.run(['./x'])\n")
 
         def wf(run, before=None, **more):
             key = {"name": "chave", "env": {"K": "${{ secrets.K }}"}, "run": "curl x"}
             return {"jobs": {"j": {"steps": [before or {"uses": "a/b@1"}, key, {"name": "depois", "run": run, **more}]}}}
 
-        good = ["imagem/bom.sh", "a=$(sed -n 1p x) && echo \"$a\"", "for p in a b; do imagem/bom.sh \"$p\"; done", "case \"$x\" in a|b) ls ;; *) echo não; exit 1 ;; esac",
+        good = ["mmdebstrap --customize-hook='upload imagem/bom.py /tmp/x.py' --customize-hook='python3 -I \"$1/tmp/x.py\" listar \"$1\"'", "imagem/bom.sh", "a=$(sed -n 1p x) && echo \"$a\"", "for p in a b; do imagem/bom.sh \"$p\"; done", "case \"$x\" in a|b) ls ;; *) echo não; exit 1 ;; esac",
                 "cat > f <<'X'\n./nada\nX\nls", "f() { grep x; }; f a", "find . -name x -exec rm {} +", "trap 'rm -rf \"$f\"' EXIT", "x() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/mmdebstrap \"$@\"; }\nx"]
         for r in good:
             p, _ = check("w.yml", wf(r), d)
@@ -662,7 +671,11 @@ def tests():
                "cat <<X\n$(./x)\nX", "cat <(./x)", "true && sudo -n ./x", "env A=b ./x", "timeout 5 ./x", "nohup ./x &", "echo a | xargs -n 1 ./x", "sh -c './x'", "bash < x", "curl x | bash",
                "find . -exec ./x {} +", "trap './x' EXIT", "if ! ./x; then ls; fi", "case a in a) ./x ;; esac", "f() { ./x; }; f", "eval \"$a\"", "PATH=$PWD:$PATH ls", "export LD_PRELOAD=x; ls",
                "LD_PRELOAD=x ls", "echo $PWD >> \"$GITHUB_PATH\"", "chroot x ls", "mmdebstrap --customize-hook='\"$1\"/usr/bin/niri'", "mmdebstrap --customize-hook='chroot \"$1\" niri'", "python3 x.py", "python3 -c 'from subprocess import run; run([\"./x\"])'", "python3 -c 'import subprocess as s; s.run([\"./x\"])'", "python3 -c 'import os; os.system(\"x\")'",
-               "programa-que-ninguem-conhece", "H=(--customize-hook='./x')", "cd a; (./x)", "[[ a = a ]] && ./x", "exec ./x", "A=1 ./x", ". ./x", "cargo build"]
+               "programa-que-ninguem-conhece", "mmdebstrap --customize-hook='python3 -I \"$1/tmp/x.py\"'",
+               "mmdebstrap --customize-hook='upload imagem/ruim.py /tmp/x.py' --customize-hook='python3 -I \"$1/tmp/x.py\"'",
+               "mmdebstrap --customize-hook='upload imagem/bom.py /tmp/x.py' --customize-hook='python3 -I \"$1/tmp/y.py\"'",
+               "mmdebstrap --customize-hook='upload imagem/bom.py /tmp/x.py' --customize-hook='upload target/x.py /tmp/x.py' --customize-hook='python3 -I \"$1/tmp/x.py\"'",
+               "H=(--customize-hook='./x')", "cd a; (./x)", "[[ a = a ]] && ./x", "exec ./x", "A=1 ./x", ". ./x", "cargo build"]
         for r in bad:
             p, _ = check("w.yml", wf(r), d)
             see(f"recusa: {r[:60]!r}", bool(p))

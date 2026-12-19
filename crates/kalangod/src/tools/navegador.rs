@@ -16,11 +16,9 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-
-static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// (After the page’s requests settle — a page built by scripts fetches its content after loading.) The page’s own code: where it ended, its title, and its HTML without scripts, styles and pictures
 /// (450 KB at most: the task's output has a limit).
@@ -253,15 +251,7 @@ pub fn render_with(url: &str, uid: u32, gid: u32, local: Local, strict: bool) ->
     let moli = moli().ok_or_else(not_installed)?;
     let moli = std::fs::canonicalize(&moli).unwrap_or(moli);
     let proxy = Proxy::start(local).map_err(|e| format!("proxy: {e}"))?;
-    let dir = std::env::temp_dir().join(format!("kalango-navegador-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-    }
-    if nix::unistd::geteuid().is_root() {
-        let _ = nix::unistd::chown(&dir, Some(nix::unistd::Uid::from_raw(uid)), Some(nix::unistd::Gid::from_raw(gid)));
-    }
+    let dir = limits::private_tmp("kalango-navegador", uid, gid)?;
     let mut args: Vec<String> = ["fetch", "--eval", EXPORT, "--wait", "networkidle", "--timeout-ms", "15000", "--http-proxy", &format!("http://127.0.0.1:{}", proxy.port),
         "--http-max-response-size", "8388608", "--disable-subframes"].iter().map(|s| s.to_string()).collect();
     if strict {

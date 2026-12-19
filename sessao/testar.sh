@@ -4282,6 +4282,47 @@ ok "Área de transferência: Ctrl+P fixa o item (fica guardado)" 'grep -aq "debu
 # (the pasted text is not saved: the Editor asks, and "Não salvar")
 fechar_apps
 
+# dictation into another app (Super+H) is pasted: the words arrive, the person's copy stays on the clipboard and the words
+# never enter the history on disk; a terminal takes them too; with no field in use they stay on the clipboard, and she is told
+ditar() { local c0 g0; c0=$(grep -ac "debug colar: " "$T/shell.log"); g0=$(grep -ac "debug acessibilidade: ditado gravando" "$T/shell.log")
+  "$N" msg action spawn -- "$T/kalango-shell" ditar
+  for _ in $(seq 40); do [ "$(grep -ac "debug acessibilidade: ditado gravando" "$T/shell.log")" -gt "$g0" ] && break; sleep 0.3; done; sleep 1
+  "$N" msg action spawn -- "$T/kalango-shell" ditar
+  for _ in $(seq 200); do [ "$(grep -ac "debug colar: " "$T/shell.log")" -gt "$c0" ] && break; sleep 0.3; done
+  echo "  ($(grep -a "debug colar: \|debug acessibilidade: ditado «" "$T/shell.log" | tail -2 | tr '\n' ' ' | cut -c1-200))"; }
+copiar "copia da pessoa"
+abrir_ed
+for _ in $(seq 20); do "$N" msg -j windows | grep -q '"os.kalango.Editor"' && break; sleep 0.3; done
+sleep 1.5
+ditar
+FORA=$(python3 -c 'import json,sys; print(sum("disco" in i["content"].lower() for i in json.load(open(sys.argv[1]))))' "$HIST")
+xdotool key --window "$W" ctrl+End ctrl+v; sleep 0.8
+xdotool key --window "$W" ctrl+a ctrl+c
+no_hist() { python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))[0]["content"].lower(); sys.exit(not ("disco" in t and t.rstrip().endswith("copia da pessoa")))' "$HIST"; }
+for _ in $(seq 20); do no_hist && break; sleep 0.3; done
+ok "Ditado: as palavras chegam ao app em uso, e o que a pessoa tinha copiado continua na área de transferência" no_hist
+ok "Ditado: as palavras não ficam no histórico das cópias" '[ "$FORA" = 0 ]'
+fechar_apps
+"$N" msg action spawn -- "$T/kalango-shell" terminal "$X"
+for _ in $(seq 40); do grep -aq "debug terminal: aba [0-9]* em $X" "$T/shell.log" && break; sleep 0.3; done
+sleep 2
+read -r JX JY < <(janela_app os.kalango.Terminal)
+apontar $((JX + 300)) $((JY + 300)); sleep 0.2; xdotool click 1; sleep 0.4
+# (the shell of the terminal takes a moment to be ready: it has answered a command before the words come)
+for _ in $(seq 20); do
+  xdotool type --window "$W" --delay 40 "true"; xdotool key --window "$W" Return
+  sleep 3; grep -aq "debug terminal: «true» terminou com" "$T/shell.log" && break
+done
+xdotool type --window "$W" --delay 40 "echo "
+ditar
+xdotool key --window "$W" Return
+for _ in $(seq 20); do grep -aqi "debug terminal: «echo .*disco.*» terminou com" "$T/shell.log" && break; sleep 0.3; done
+ok "Ditado: no Terminal as palavras também chegam (Ctrl+Shift+V)" 'grep -aqi "debug terminal: «echo .*disco.*» terminou com" "$T/shell.log"'
+fechar_apps
+ditar
+ok "Ditado: sem um campo em uso, as palavras ficam num aviso e a área de transferência não muda" \
+  'grep -a "debug colar: " "$T/shell.log" | tail -1 | grep -q "guardado no aviso" && python3 -c "import json,sys; sys.exit(\"disco\" in json.load(open(sys.argv[1]))[0][\"content\"].lower() and not \"copia da pessoa\" in json.load(open(sys.argv[1]))[0][\"content\"])" "$HIST"'
+
 # 47. Super alone (niri patch 0003; the nested session's Mod is Alt) and voice mode (design "Modo voz"): a tap opens the
 #     search; held, the island listens (the test recorder "says" $KALANGO_TESTE_FALA) and on release the local model
 #     transcribes it; another key joining the hold makes it a shortcut and the recording goes away

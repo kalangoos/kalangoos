@@ -45,13 +45,15 @@ on:
       - "imagem/pacotes-virtualdesk.txt"
       - "imagem/construir.sh"
       - "imagem/manifesto-pecas.sh"
+      - "imagem/raiz-confere.py"
       - "poc/setup-deps.sh"
       - "kernel/**"
   schedule:
     # Mondays: the whole release run (ISO included), the dry run that finds release-only breakage
     - cron: "40 4 * * 1"
-    # every other day: only the pieces, so the caches of main are always fresh when a tag arrives (a cache is evicted after
-    # 7 days without access, and the keys of some pieces carry the month or the ISO week)
+    # every other day: the pieces, so the caches of main are always fresh when a tag arrives (a cache is evicted after
+    # 7 days without access, and the keys of some pieces carry the month or the ISO week); and the whole run too when what
+    # the ISO is made of changed since the last one that passed (job escopo): a push only builds the pieces, not the ISO
     - cron: "40 3 * * 0,2-6"
   workflow_dispatch:
     inputs:
@@ -61,6 +63,10 @@ on:
         default: ""
       somente-pecas:
         description: "Só constrói as peças e grava os caches (sem montar a ISO nem os binários); use depois de mesclar na main"
+        type: boolean
+        default: false
+      somente-kernel:
+        description: "Só compila o kernel deste ramo e guarda os pacotes por 3 dias (sem as outras peças, a ISO ou publicação)"
         type: boolean
         default: false
 
@@ -82,9 +88,35 @@ env:
   FLUXOS_REF: 7b4fb3183854f6eb5370183321738e1eea5494e2
 
 jobs:
+  escopo:
+    name: O que esta execução faz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read   # (the runs of this workflow, to find the last ISO that passed)
+      contents: read
+    outputs:
+      completo: ${{ steps.mudou.outputs.completo }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'schedule'
+        with:
+          persist-credentials: false
+      - name: O que a ISO leva mudou desde a última que passou?
+        id: mudou
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: imagem/iso-desde-a-ultima.sh "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
   binarios:
+    needs: [escopo]
     name: Binários (linux x86_64)
-    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6') }}
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || inputs.somente-kernel || github.event.schedule == '40 3 * * 0,2-6' && needs.escopo.outputs.completo != 'sim') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -198,10 +230,22 @@ jobs:
           ln -s /mnt/kernel-src kernel/src
           v=$(find kernel -maxdepth 1 -name 'config-*' -printf '%f\n' | sed 's/^config-//' | sort -V | tail -1)
           KALANGO_KERNEL_SEM_DBG=1 kernel/build.sh "$v" || { tail -80 "kernel/out/build-$v.log"; exit 1; }
-          rm -f kernel/out/linux-headers-*.deb kernel/out/linux-libc-dev_*.deb
+          # (the headers stay: a driver built on the installed system, such as NVIDIA's, compiles against exactly these)
+          rm -f kernel/out/linux-libc-dev_*.deb
+          ls -l kernel/out/*.deb
+      - name: Guardar os pacotes do kernel
+        if: inputs.somente-kernel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kernel
+          path: kernel/out/*.deb
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
 
   niri:
     name: Peça da imagem (niri)
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -260,6 +304,7 @@ jobs:
 
   llama:
     name: Peça da imagem (llama.cpp e Moli)
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -307,6 +352,7 @@ jobs:
 
   remote:
     name: Kalango Remote
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -324,8 +370,8 @@ jobs:
       - name: Chave do cache
         id: chave
         env:
-          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml') }}
-        run: echo "chave=remote-${REMOTE_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml', 'imagem/lista-crates.sh', 'imagem/licencas-go.sh', 'imagem/licencas-c.sh', 'imagem/licencas/**') }}
+        run: echo "chave=remote-v3-${REMOTE_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kalangoos/kalango-remote
@@ -343,6 +389,10 @@ jobs:
             apps/kalango-remote/target/release/kalango-remote-core
             apps/kalango-remote/kalangoos/.deps/bin/cloudflared
             apps/kalango-remote/kalangoos/.deps/root/usr/lib/x86_64-linux-gnu/libvpx.so.9
+            apps/kalango-remote/target/release/LICENCA-libvpx.txt
+            apps/kalango-remote/target/release/LICENCAS-cloudflared.txt
+            apps/kalango-remote/target/release/LICENCAS-C.txt
+            apps/kalango-remote/target/release/DEPENDENCIAS.txt
             pecas-manifesto/remote.txt
           key: ${{ steps.chave.outputs.chave }}
       # (no rust-cache here: the RustDesk core's target is ~5 GB and would eat the 10 GB cache budget of the repository;
@@ -368,13 +418,25 @@ jobs:
           so=kalangoos/.deps/root/usr/lib/x86_64-linux-gnu/libvpx.so.9
           cp -L "$so" "$so.tmp" && mv -f "$so.tmp" "$so"
           cd ../..
+          # (the crates and their licences, listed where they are downloaded, as in the Mind's job)
+          # (the licence of that libvpx: the copyright file of the package it came from)
+          cp apps/kalango-remote/kalangoos/.deps/root/usr/share/doc/libvpx-dev/copyright apps/kalango-remote/target/release/LICENCA-libvpx.txt
+          # (the crates of the whole workspace, which cargo metadata reads offline: the build fetches only some of them)
+          (cd apps/kalango-remote && cargo fetch --locked --target x86_64-unknown-linux-gnu)
+          imagem/lista-crates.sh apps/kalango-remote > apps/kalango-remote/target/release/DEPENDENCIAS.txt
+          # (and of what is inside the binaries: the Go modules of cloudflared, and the C libraries that crates compile in)
+          imagem/licencas-go.sh apps/kalango-remote/kalangoos/.deps/bin/cloudflared > apps/kalango-remote/target/release/LICENCAS-cloudflared.txt
+          imagem/licencas-c.sh apps/kalango-remote --features kalango-remote-core/linux-pkg-config > apps/kalango-remote/target/release/LICENCAS-C.txt
           imagem/manifesto-pecas.sh gravar remote apps/kalango-remote/target/release/kalango-remote \
-            apps/kalango-remote/target/release/kalango-remote-core apps/kalango-remote/kalangoos/.deps/bin/cloudflared "apps/kalango-remote/$so"
+            apps/kalango-remote/target/release/kalango-remote-core apps/kalango-remote/kalangoos/.deps/bin/cloudflared "apps/kalango-remote/$so" \
+            apps/kalango-remote/target/release/DEPENDENCIAS.txt apps/kalango-remote/target/release/LICENCA-libvpx.txt \
+            apps/kalango-remote/target/release/LICENCAS-cloudflared.txt apps/kalango-remote/target/release/LICENCAS-C.txt
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir remote
 
   audio:
     name: Kalango Audio
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -390,8 +452,8 @@ jobs:
       - name: Chave do cache
         id: chave
         env:
-          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml') }}
-        run: echo "chave=audio-${AUDIO_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml', 'imagem/lista-crates.sh') }}
+        run: echo "chave=audio-v2-${AUDIO_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kalangoos/kalango-audio
@@ -404,6 +466,7 @@ jobs:
         with:
           path: |
             apps/kalango-audio/target/release/kalango-audio
+            apps/kalango-audio/target/release/DEPENDENCIAS.txt
             pecas-manifesto/audio.txt
           key: ${{ steps.chave.outputs.chave }}
       - uses: ./.github/actions/preparar
@@ -415,12 +478,17 @@ jobs:
         run: |
           set -euo pipefail
           (cd apps/kalango-audio && cargo build --release --locked)
-          imagem/manifesto-pecas.sh gravar audio apps/kalango-audio/target/release/kalango-audio
+          # (the crates of the whole workspace, which cargo metadata reads offline: the build fetches only some of them)
+          (cd apps/kalango-audio && cargo fetch --locked --target x86_64-unknown-linux-gnu)
+          imagem/lista-crates.sh apps/kalango-audio > apps/kalango-audio/target/release/DEPENDENCIAS.txt
+          imagem/manifesto-pecas.sh gravar audio apps/kalango-audio/target/release/kalango-audio \
+            apps/kalango-audio/target/release/DEPENDENCIAS.txt
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir audio
 
   mind:
     name: Kalango Mind
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -482,6 +550,7 @@ jobs:
 
   virtualdesk:
     name: Kalango VirtualDesk
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -536,10 +605,11 @@ jobs:
 
   rootfs:
     name: Raiz de pacotes do Ubuntu
+    if: ${{ !inputs.somente-kernel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
-      chave: ${{ steps.chave.outputs.chave }}
+      chave: ${{ steps.raiz.outputs.chave }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -553,22 +623,39 @@ jobs:
       - name: Chave do cache
         id: chave
         env:
-          HASH: ${{ hashFiles('imagem/pacotes.txt', 'imagem/pacotes-virtualdesk.txt', 'imagem/construir.sh', '.github/actions/apt/action.yml') }}
-        run: echo "chave=rootfs-${HASH}-$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+          HASH: ${{ hashFiles('imagem/pacotes.txt', 'imagem/pacotes-virtualdesk.txt', 'imagem/construir.sh', 'imagem/raiz-confere.py', '.github/actions/apt/action.yml') }}
+        run: echo "chave=rootfs-v3-${HASH}-$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+      # (a saved cache cannot be written again: each build saves a new one, and the newest of the same content is restored. So
+      # a damaged one is rebuilt, and the next runs take the good one)
       - name: Cache da raiz
         id: cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             rootfs/raiz.tar
+            rootfs/raiz.tar.lista
             pecas-manifesto/rootfs.txt
-          key: ${{ steps.chave.outputs.chave }}
+          key: ${{ steps.chave.outputs.chave }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.chave.outputs.chave }}-
+      - name: A raiz guardada está inteira?
+        id: raiz
+        env:
+          GUARDADA: ${{ steps.cache.outputs.cache-matched-key }}
+          NOVA: ${{ steps.chave.outputs.chave }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [ -n "$GUARDADA" ] && imagem/manifesto-pecas.sh conferir rootfs && python3 -I imagem/raiz-confere.py conferir rootfs/raiz.tar rootfs/raiz.tar.lista; then
+            { echo "montar=nao"; echo "chave=$GUARDADA"; } >> "$GITHUB_OUTPUT"
+          else
+            [ -z "$GUARDADA" ] || echo "::warning::a raiz guardada em $GUARDADA está danificada: monto outra"
+            rm -rf rootfs pecas-manifesto/rootfs.txt
+            { echo "montar=sim"; echo "chave=$NOVA"; } >> "$GITHUB_OUTPUT"
+          fi
       - uses: ./.github/actions/apt
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.raiz.outputs.montar == 'sim'
         with:
           pacotes: mmdebstrap
       - name: Montar a raiz
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.raiz.outputs.montar == 'sim'
         env:
           KALANGO_IMAGEM_ISO: "1"
           # (with the packages VirtualDesk runs its machines with: QEMU, UEFI and TPM)
@@ -584,14 +671,23 @@ jobs:
           sudo mkdir -p /mnt/kalango && sudo chown "$USER" /mnt/kalango
           mkdir -p rootfs
           KALANGO_IMAGEM_BASE="$PWD/rootfs/raiz.tar" imagem/construir.sh base
-          imagem/manifesto-pecas.sh gravar rootfs rootfs/raiz.tar
+          imagem/manifesto-pecas.sh gravar rootfs rootfs/raiz.tar rootfs/raiz.tar.lista
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir rootfs
+      - name: Guardar a raiz
+        if: steps.raiz.outputs.montar == 'sim'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            rootfs/raiz.tar
+            rootfs/raiz.tar.lista
+            pecas-manifesto/rootfs.txt
+          key: ${{ steps.raiz.outputs.chave }}
 
   imagem:
     name: ISO (montar e instalar numa VM)
-    needs: [binarios, kernel, niri, llama, remote, audio, mind, virtualdesk, rootfs]
-    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || github.event.schedule == '40 3 * * 0,2-6') }}
+    needs: [escopo, binarios, kernel, niri, llama, remote, audio, mind, virtualdesk, rootfs]
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || inputs.somente-kernel || github.event.schedule == '40 3 * * 0,2-6' && needs.escopo.outputs.completo != 'sim') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # (to keep the App's key for main and the v* tags only: create the environment, move the key into it, and uncomment.
@@ -700,6 +796,7 @@ jobs:
         with:
           path: |
             rootfs/raiz.tar
+            rootfs/raiz.tar.lista
             pecas-manifesto/rootfs.txt
           key: ${{ needs.rootfs.outputs.chave }}
           fail-on-cache-miss: true
@@ -733,6 +830,10 @@ jobs:
             apps/kalango-remote/target/release/kalango-remote-core
             apps/kalango-remote/kalangoos/.deps/bin/cloudflared
             apps/kalango-remote/kalangoos/.deps/root/usr/lib/x86_64-linux-gnu/libvpx.so.9
+            apps/kalango-remote/target/release/LICENCA-libvpx.txt
+            apps/kalango-remote/target/release/LICENCAS-cloudflared.txt
+            apps/kalango-remote/target/release/LICENCAS-C.txt
+            apps/kalango-remote/target/release/DEPENDENCIAS.txt
             pecas-manifesto/remote.txt
           key: ${{ needs.remote.outputs.chave }}
           fail-on-cache-miss: true
@@ -741,6 +842,7 @@ jobs:
         with:
           path: |
             apps/kalango-audio/target/release/kalango-audio
+            apps/kalango-audio/target/release/DEPENDENCIAS.txt
             pecas-manifesto/audio.txt
           key: ${{ needs.audio.outputs.chave }}
           fail-on-cache-miss: true
@@ -775,6 +877,7 @@ jobs:
           # each cached piece against the manifest written by the run that built it (SHA-256 of every file); the manifests
           # travel with the ISO (PROVENIENCIA-PECAS.txt), so the published ISO says which run built each piece
           for p in niri llama remote audio mind virtualdesk rootfs; do imagem/manifesto-pecas.sh conferir "$p"; done
+          # (what is inside rootfs/raiz.tar is compared with its list by imagem/construir.sh, which starts from it)
           mkdir -p dist-iso
           { echo "KalangoOS: peças da ISO vindas de cache, com o run e o commit que as construíram e o SHA-256 de cada arquivo."
             echo "A atestação de origem do GitHub cobre a montagem (este run); estas peças foram construídas em runs anteriores."
@@ -875,10 +978,10 @@ jobs:
           KALANGO_IMAGEM_FLUXOS: ${{ steps.fluxos.outputs.incluir }}
           # what an ISO needs to be published (licences, crate lists, commits, the GPL source) is an error when missing
           KALANGO_IMAGEM_PUBLICAVEL: "1"
-          KALANGO_IMAGEM_ISO: "1"
-          KALANGO_IMAGEM_TMP: /mnt/kalango/build
           # the niri's version comes from its manifest, not from running it
           KALANGO_SEM_BINARIOS: "1"
+          KALANGO_IMAGEM_ISO: "1"
+          KALANGO_IMAGEM_TMP: /mnt/kalango/build
           KALANGO_IMAGEM_BASE: ${{ github.workspace }}/rootfs/raiz.tar
           # no local model in the ISO the CI publishes (its licence is being reviewed): the agent gets it later
           KALANGO_MODELOS: /nenhum
