@@ -2713,7 +2713,7 @@ fn an_end_that_arrived_is_not_followed_by_another() {
 }
 
 /// Turned off while a call is running (or waits for her approval), what was shown as running is closed then, not when
-/// something of the turn next ends. The turn's end still brings what only it knows.
+/// something of the turn next ends. The turn itself only ends at its end, with what only it knows.
 #[test]
 fn turning_the_collection_off_closes_what_runs_at_once() {
     let (rx, mut s, now) = switched();
@@ -2738,9 +2738,9 @@ fn turning_the_collection_off_closes_what_runs_at_once() {
     std::thread::sleep(Duration::from_millis(100));
     assert!(closed().is_empty(), "on: nothing is closed");
     *now.lock().unwrap() = Config { record: false, ..Config::default() };
-    let ends = wait(2);
-    assert_eq!(ends.iter().filter(|e| e["name"] == "kalango.turn").count(), 1, "{ends:?}");
-    assert!(ends.len() >= 2, "the call too: {ends:?}");
+    let ends = wait(1);
+    assert!(!ends.is_empty(), "the call is closed");
+    assert!(ends.iter().all(|e| e["name"] != "kalango.turn"), "the turn still runs: {ends:?}");
     let before = ends.len();
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(closed().len(), before, "once");
@@ -2753,6 +2753,141 @@ fn turning_the_collection_off_closes_what_runs_at_once() {
     assert!(all.len() == before + 1 && last["name"] == "kalango.turn", "{all:?}");
     assert!(list_attr(last, "kalango.taint").is_some_and(|k| !k.is_empty()), "{last}");
     assert!(!rx.raw().contains("PAGINA"));
+}
+
+/// A secret read before or after the collection goes off: the turn's end never goes without saying so. An engine killed in
+/// between sends none, and then the receiver withholds the content (`a_turn_killed_after_the_switch_off_shows_nothing`).
+#[test]
+fn a_turn_never_ends_without_saying_there_was_a_secret() {
+    for before in [true, false] {
+        let (rx, mut s, now) = switched();
+        let read = now.clone();
+        let path = s.sink.shared.path.clone();
+        s.sink = Sink::start(&path, Tuning { switch_look: Duration::from_millis(20), ..fast() }, move || *read.lock().unwrap());
+        let ends = || -> Vec<Value> { rx.spans().into_iter().map(|(sp, _)| sp).filter(|sp| sp["name"] == "kalango.turn" && sp["endTimeUnixNano"].is_string()).collect() };
+        let secret = |t: &Turn| call_tool(t, "cofre.ler", json!({}), true, "x");
+        let t = begin(&s, Config::default(), "PEDIDO");
+        if before {
+            secret(&t);
+        }
+        let _clock = t.clock();
+        rx.wait_for_starts(2);
+        *now.lock().unwrap() = Config { record: false, ..Config::default() };
+        std::thread::sleep(Duration::from_millis(300));
+        if !before {
+            secret(&t);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        // (the engine killed here sends nothing more: what went until now is all there is)
+        assert!(ends().is_empty(), "secret before: {before}: {:?}", ends());
+        t.end(&Ok(()));
+        s.sink.flush(Duration::from_secs(10));
+        let all = ends();
+        assert_eq!(all.len(), 1, "secret before: {before}: {all:?}");
+        assert_eq!(attr(&all[0]["attributes"], "kalango.secret_in_context").unwrap()["boolValue"], true, "secret before: {before}");
+    }
+}
+
+/// The engine that `a_turn_killed_after_the_switch_off_shows_nothing` kills: a turn with an answer, the collection off while
+/// a step runs, a secret before or after that, and no end.
+#[test]
+fn killed_after_the_switch_off() {
+    let (Some(sock), Ok(order)) = (std::env::var_os("KALANGO_TESTE_TRAIN_SOQUETE"), std::env::var("KALANGO_TESTE_TRAIN_ORDEM")) else { return };
+    let nap = |ms| std::thread::sleep(Duration::from_millis(ms));
+    let now = Arc::new(Mutex::new(Config::default()));
+    let read = now.clone();
+    let mut s = setup_at(tempfile::tempdir().unwrap(), Path::new(&sock), Tuning::default());
+    s.sink = Sink::start(Path::new(&sock), Tuning::default(), move || *read.lock().unwrap());
+    let t = begin(&s, Config::default(), &format!("PEDIDO-{order}"));
+    let c = t.clock();
+    t.chat(&msgs("oi"), c, &reply(&format!("CONTEUDO-{order}"), &[]));
+    nap(1300);
+    let secret = || call_tool(&t, "cofre.ler", json!({}), true, "x");
+    if order == "antes" {
+        secret();
+        nap(1300);
+    }
+    let _clock = t.clock();
+    nap(1300);
+    if order != "ligada" {
+        *now.lock().unwrap() = Config { record: false, ..Config::default() };
+        nap(1500);
+    }
+    if order == "depois" {
+        secret();
+        nap(1500);
+    }
+    if order == "ligada" {
+        // (the control: a turn that ends, with nothing to hide, is shown)
+        t.end(&Ok(()));
+        s.sink.flush(Duration::from_secs(10));
+    }
+    unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+}
+
+/// Against the real receiver (`KALANGO_TESTE_TRAIN=<the kalango-train program>`; it takes the two minutes the receiver waits
+/// for a turn it hears no more of): the engine killed after the switch-off leaves no content of a turn with a secret.
+#[test]
+fn a_turn_killed_after_the_switch_off_shows_nothing() {
+    use std::process::{Command, Stdio};
+    let Some(train) = std::env::var_os("KALANGO_TESTE_TRAIN") else {
+        eprintln!("(sem KALANGO_TESTE_TRAIN: pulado)");
+        return;
+    };
+    struct Ended(std::process::Child);
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let (data, sock) = (home.path().join("dados"), home.path().join("t.sock"));
+    let cli = || {
+        let mut c = Command::new(&train);
+        c.env_clear().env("HOME", home.path()).env("PATH", "/usr/bin").arg("--data-dir").arg(&data).stdout(Stdio::null()).stderr(Stdio::null());
+        c
+    };
+    assert!(cli().arg("init").status().unwrap().success());
+    let _daemon = Ended(cli().arg("daemon").arg("--socket").arg(&sock).spawn().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !sock.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for order in ["ligada", "antes", "depois"] {
+        let test = std::thread::current().name().unwrap().replace("a_turn_killed_after_the_switch_off_shows_nothing", "killed_after_the_switch_off");
+        let end = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test])
+            .env("KALANGO_TESTE_TRAIN_SOQUETE", &sock)
+            .env("KALANGO_TESTE_TRAIN_ORDEM", order)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!end.success(), "{order}: the engine was killed, not ended");
+    }
+    let read = || -> Value {
+        let script = "import json, sqlite3, sys\nc = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)\n\
+            print(json.dumps([[r[0], r[1], [x[0] for x in c.execute('select output from observations where trace_tid = ?', (r[2],))]] \
+            for r in c.execute('select run_state, withheld, tid from traces order by start_ns')]))";
+        let out = Command::new("python3").arg("-c").arg(script).arg(data.join("train.db")).output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))
+    };
+    let shown = |t: &Value| t[2].to_string().contains("CONTEUDO-");
+    // (the receiver closes a turn it hears no more of after a while)
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut traces = read();
+    while traces.as_array().unwrap().iter().skip(1).any(|t| t[0] == 1) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_secs(2));
+        traces = read();
+    }
+    eprintln!("(run_state, withheld, textos): {traces}");
+    let t = traces.as_array().unwrap();
+    assert_eq!(t.len(), 3, "{traces}");
+    assert!(shown(&t[0]), "a turn that ended, with no secret, is shown: {traces}");
+    for (i, order) in [(1, "antes"), (2, "depois")] {
+        assert!(!shown(&t[i]) && t[i][1] != 0, "secret {order} the switch-off: {traces}");
+        assert_ne!(t[i][0], 0, "it did not end well: {traces}");
+    }
 }
 
 /// With the receiver down, a start that could not go does not hold back the finished spans behind it.

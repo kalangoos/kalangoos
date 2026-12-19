@@ -413,8 +413,6 @@ impl Outgoing for Closing {
 #[derive(Default)]
 struct Opened {
     starts: VecDeque<StartData>,
-    /// the turns closed while they still ran: their own end still goes, with the marks known only then
-    closed: Vec<[u8; 8]>,
     /// when the last request arrived
     last_ns: u64,
 }
@@ -436,30 +434,24 @@ impl Opened {
         // (the real end is there, with its content: an end of ours after it would take the content away)
         let ended: HashSet<[u8; 8]> = sent.iter().filter_map(|q| if let Queued::End(s) = q.as_ref() { Some(s.span_id) } else { None }).collect();
         self.starts.retain(|s| !ended.contains(&s.span_id));
-        self.closed.retain(|id| !ended.contains(id));
     }
 
     /// Whether a switch that moved now would have something to close.
     fn waiting(&self) -> bool {
-        self.starts.iter().any(|s| !self.closed.contains(&s.span_id))
+        self.starts.iter().any(|s| s.parent.is_some())
     }
 
-    /// The collection was turned off with nothing ending: the ends of what `cut` says, at once. A turn's goes without the
-    /// marks only its end knows (a secret, the taint), so it stays here and goes again, with them, when the turn ends: the
-    /// receiver keeps the last one.
+    /// The collection was turned off with nothing ending: the ends of the steps `cut` says, at once. Never a turn's own: only
+    /// its end knows whether a secret came in, before or after this, and the engine may be killed before it. A turn without an
+    /// end is one whose content the receiver withholds; with an end and no mark, it would show it.
     fn close_now(&mut self, cut: impl Fn(TurnStamp) -> bool) -> Vec<Closing> {
         let mut closing = Vec::new();
         for start in std::mem::take(&mut self.starts) {
-            let root = start.parent.is_none();
-            if !cut(start.turn) || self.closed.contains(&start.span_id) {
+            if start.parent.is_some() && cut(start.turn) {
+                closing.push(Closing { start, root: None, end_ns: self.last_ns });
+            } else {
                 self.starts.push_back(start);
-                continue;
             }
-            if root {
-                self.closed.push(start.span_id);
-                self.starts.push_back(start.clone());
-            }
-            closing.push(Closing { start, root: None, end_ns: self.last_ns });
         }
         closing
     }
@@ -480,7 +472,6 @@ impl Opened {
                 self.starts.push_back(start);
             }
         }
-        self.closed.retain(|id| self.starts.iter().any(|s| s.span_id == *id));
         closing
     }
 }
@@ -892,7 +883,7 @@ fn worker_loop(s: &Shared) {
                     };
                     continue;
                 }
-                // something began and did not end: turning the collection off closes it now, not when the turn next ends
+                // a step began and did not end: turning the collection off closes it now, not when the turn next ends
                 // something (a long call, an approval waiting for her)
                 q = match s.cv.wait_timeout(q, s.tuning.switch_look) {
                     Ok((g, late)) if !late.timed_out() || g.len() > 0 || g.stop => g,
