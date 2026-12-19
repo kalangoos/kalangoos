@@ -51,6 +51,11 @@ fn parse_stat(stat: &[u8]) -> Option<(u8, u64)> {
     Some((*f.next()?.as_bytes().first()?, f.nth(18)?.parse().ok()?))
 }
 
+/// Whether the process is stopped ("Pausar agentes", SIGSTOP): it is there, but sees and does nothing.
+pub fn stopped(pid: i32) -> bool {
+    std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|s| parse_stat(&s)).is_some_and(|(state, _)| matches!(state, b'T' | b't'))
+}
+
 /// When the process started, which with the pid tells it from another one given the same number later. None when it is
 /// gone, a zombie included.
 pub fn start_time(pid: i32) -> Option<u64> {

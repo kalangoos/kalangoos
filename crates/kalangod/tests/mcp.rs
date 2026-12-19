@@ -2639,3 +2639,42 @@ fn the_bridge_of_a_live_agent_keeps_its_request() {
     assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], 2);
     bridge.wait().unwrap();
 }
+
+/// The bridge is stopped ("Pausar agentes") and the agent behind it ends: the bridge cannot see it, so the request is
+/// not approved; resumed, it sees it and the request leaves.
+#[test]
+fn a_request_of_a_paused_bridge_is_not_approved() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    let pid = bridge.id();
+    let signal = |s| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), s).unwrap();
+    signal(nix::sys::signal::Signal::SIGSTOP);
+    assert!((0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap().contains(") T ")
+    }));
+    drop(bridge.stdin.take());
+    let approve = || Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let out = approve();
+    signal(nix::sys::signal::Signal::SIGCONT);
+    assert!(!out.status.success() && !file.exists(), "{out:?}");
+    wait_pending(&d, false);
+    assert!(!approve().status.success() && !file.exists());
+    bridge.wait().unwrap();
+}
+
+/// What was asked before the client's side ended is answered, also when it takes longer than a moment and no person is
+/// asked.
+#[test]
+fn the_bridge_carries_the_answer_of_a_long_action() {
+    let d = start();
+    let mut bridge = Command::new(BIN).arg("mcp").env("KALANGOD_SOCKET", &d.sock).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    // (the long poll of the list of requests: 4 s with nothing new)
+    let since = Client::new(&d.sock).rpc("kalango/aguardar", json!({"max_s": 0}))["result"]["geracao"].as_u64().unwrap();
+    let mut input = bridge.stdin.take().unwrap();
+    writeln!(input, "{}", json!({"jsonrpc": "2.0", "id": 7, "method": "kalango/aguardar", "params": {"geracao": since, "max_s": 4}})).unwrap();
+    drop(input);
+    let out = bridge.wait_with_output().unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["id"], 7, "{out:?}");
+}

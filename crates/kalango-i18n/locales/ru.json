@@ -6473,5 +6473,6 @@
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "это действие слишком велико, чтобы человек мог его проверить (больше {n} КиБ): ничего не спрошено и ничего не сделано; разделите его на меньшие действия",
  "refused without asking: {caller} asked for {tool} with a request too large to review": "отклонено без вопроса: {caller} запросил {tool} со слишком большим запросом для проверки",
  "the program that asked is no longer there: its request was dropped and nothing was done": "программы, которая это запросила, больше нет: её запрос отменён, ничего не сделано",
- "whoever asked left before the answer": "тот, кто просил, ушёл до ответа"
+ "whoever asked left before the answer": "тот, кто просил, ушёл до ответа",
+ "the agent that asked is paused: resume it and then approve, or deny": "агент, который это запросил, приостановлен: возобновите его и затем разрешите, или откажите"
 }

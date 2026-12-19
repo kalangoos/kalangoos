@@ -79,17 +79,16 @@ fn rpc(method: &str, params: Value) -> Result<Value, String> {
 
 /// Ponte para clientes MCP que falam por stdio.
 fn bridge() -> std::io::Result<()> {
-    carry(std::io::stdin().lock(), std::io::stdout(), UnixStream::connect(socket_path())?, std::time::Duration::from_secs(2))
+    carry(std::io::stdin().lock(), std::io::stdout(), UnixStream::connect(socket_path())?)
 }
 
-/// Carries the client's lines to kalangod and its answers back, until the client's side ends; then waits for the answers
-/// still missing, `last_answers` at most.
-fn carry(from_client: impl BufRead, mut to_client: impl Write + Send + 'static, s: UnixStream, last_answers: std::time::Duration) -> std::io::Result<()> {
+/// Carries the client's lines to kalangod and its answers back, until the client's side ends; then until kalangod has
+/// answered what it had already been sent. Nothing there waits for the person (kalangod drops what it was asking as soon
+/// as this side closes), and an action that takes long still has its answer carried.
+fn carry(from_client: impl BufRead, mut to_client: impl Write + Send + 'static, s: UnixStream) -> std::io::Result<()> {
     let mut to_sock = s.try_clone()?;
     let from_sock = s;
-    let (done, answered) = std::sync::mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        let _done = done;
+    let answers = std::thread::spawn(move || {
         for line in BufReader::new(from_sock).lines().map_while(Result::ok) {
             if writeln!(to_client, "{line}").and_then(|_| to_client.flush()).is_err() {
                 break;
@@ -100,9 +99,9 @@ fn carry(from_client: impl BufRead, mut to_client: impl Write + Send + 'static, 
         writeln!(to_sock, "{line}")?;
     }
     // The agent is gone. Closing this side tells kalangod at once, which drops what it was asking the person for it
-    // (`approval::Asker`); the answers already on their way are still written, and then the bridge leaves, answered or not.
+    // (`approval::Asker`) and closes the connection after the last answer.
     let _ = to_sock.shutdown(std::net::Shutdown::Write);
-    let _ = answered.recv_timeout(last_answers);
+    let _ = answers.join();
     Ok(())
 }
 
@@ -238,7 +237,7 @@ mod bridge_tests {
         let (ours, theirs) = UnixStream::pair().unwrap();
         theirs.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         let (mut written, to_client) = UnixStream::pair().unwrap();
-        let t = std::thread::spawn(move || carry(&b"a request\n"[..], to_client, ours, Duration::from_secs(600)));
+        let t = std::thread::spawn(move || carry(&b"a request\n"[..], to_client, ours));
         let mut seen = String::new();
         std::io::Read::read_to_string(&mut &theirs, &mut seen).expect("the side is closed while the bridge waits");
         assert_eq!(seen, "a request\n");

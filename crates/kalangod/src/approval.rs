@@ -165,22 +165,41 @@ pub fn too_large_text() -> String {
 /// side (our clients keep theirs open while they wait; `kalangod mcp` closes it when the agent behind it is gone). The
 /// process, its pid with its start time, is the second check, for a connection that another process inherited.
 #[derive(Clone)]
-pub struct Asker(std::sync::Arc<dyn Fn() -> bool + Send + Sync>);
+pub struct Asker(std::sync::Arc<dyn Fn() -> Presence + Send + Sync>);
+
+/// What is known of who asked, at one moment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Presence {
+    There,
+    /// Stopped ("Pausar agentes"): the request stays, but is not approved meanwhile. A stopped `kalangod mcp` cannot see
+    /// that the agent behind it ended, so its open connection says nothing until it runs again.
+    Paused,
+    Gone,
+}
 
 impl Asker {
     /// The one at the other end of a connection just accepted: the start time is taken now, not when they ask, so a pid
     /// given to another process meanwhile is not taken for theirs.
     pub fn connected(stream: &std::os::unix::net::UnixStream, pid: i32) -> std::io::Result<Asker> {
         let (stream, start) = (stream.try_clone()?, crate::peer::start_time(pid));
-        Ok(Asker::new(move || !hung_up(&stream) && same_process(pid, start)))
+        Ok(Asker(std::sync::Arc::new(move || match !hung_up(&stream) && same_process(pid, start) {
+            false => Presence::Gone,
+            true if crate::peer::stopped(pid) => Presence::Paused,
+            true => Presence::There,
+        })))
     }
 
+    #[cfg(test)]
     pub fn new(there: impl Fn() -> bool + Send + Sync + 'static) -> Asker {
-        Asker(std::sync::Arc::new(there))
+        Asker(std::sync::Arc::new(move || if there() { Presence::There } else { Presence::Gone }))
+    }
+
+    fn presence(&self) -> Presence {
+        (self.0)()
     }
 
     fn there(&self) -> bool {
-        (self.0)()
+        self.presence() != Presence::Gone
     }
 
     /// While the returned value lives, every request for approval made on this thread is theirs (as `FromOutside`).
@@ -226,9 +245,9 @@ impl Inner {
         self.always.remove(&id)
     }
 
-    /// Whether who made the request is still there (a request with nobody behind it has nobody).
-    fn asker_there(&self, id: u64) -> bool {
-        self.askers.get(&id).is_some_and(Asker::there)
+    /// Who made the request, now (a request with nobody behind it has nobody).
+    fn asker(&self, id: u64) -> Presence {
+        self.askers.get(&id).map_or(Presence::Gone, Asker::presence)
     }
 }
 
@@ -312,7 +331,7 @@ impl Approvals {
             let left = deadline.saturating_duration_since(Instant::now());
             // (checked also after the answer: who left between her click and here gets nothing, not even the full level
             // that the click opened)
-            let there = g.asker_there(id);
+            let there = g.asker(id) != Presence::Gone;
             if decision.is_some() || !there || left.is_zero() {
                 let always = g.take(id);
                 if !there && decision == Some(true) && p.level == "total" {
@@ -390,7 +409,11 @@ impl Approvals {
             return Err(tr("“always” is only for approving system changes; full access is always temporary").into());
         }
         // under the lock, before anything is granted or kept
-        if !g.asker_there(id) {
+        let asker = g.asker(id);
+        if approve && asker == Presence::Paused {
+            return Err(tr("the agent that asked is paused: resume it and then approve, or deny").into());
+        }
+        if asker == Presence::Gone {
             g.take(id);
             self.cv.notify_all();
             return Err(tr("the program that asked is no longer there: its request was dropped and nothing was done").into());
@@ -690,5 +713,26 @@ mod decision_tests {
         c.kill().unwrap();
         c.wait().unwrap();
         assert!(!who.there());
+    }
+
+    /// A paused agent keeps its request, which is refused or left, but not approved until the agent runs again.
+    #[test]
+    fn a_paused_asker_keeps_the_request_and_gets_no_approval() {
+        let a = Approvals::default();
+        let now = std::sync::Arc::new(Mutex::new(Presence::Paused));
+        let of = |id: u64| {
+            let n = now.clone();
+            let mut g = a.inner.lock().unwrap();
+            g.pending.insert(id, Pending { id, ..asks("total") });
+            g.askers.insert(id, Asker(std::sync::Arc::new(move || *n.lock().unwrap())));
+        };
+        of(1);
+        of(2);
+        let answer = |id, yes| a.decide(id, yes, false, &peer(5000, 1000), false, &[], Duration::from_secs(60));
+        assert!(answer(1, true).unwrap_err().contains(tr("the agent that asked is paused: resume it and then approve, or deny")));
+        assert!(!a.has_total_grant(1000) && a.list().len() == 2, "kept, and nothing granted");
+        answer(2, false).unwrap();
+        *now.lock().unwrap() = Presence::There;
+        answer(1, true).unwrap();
     }
 }

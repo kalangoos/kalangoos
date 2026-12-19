@@ -6473,5 +6473,6 @@
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "esta acción es demasiado grande para que la persona la revise (más de {n} KiB): no se preguntó ni se hizo nada; divídela en acciones más pequeñas",
  "refused without asking: {caller} asked for {tool} with a request too large to review": "rechazado sin preguntar: {caller} pidió {tool} con una solicitud demasiado grande para revisar",
  "the program that asked is no longer there: its request was dropped and nothing was done": "el programa que pidió esto ya no está: su solicitud se descartó y no se hizo nada",
- "whoever asked left before the answer": "quien lo pidió se fue antes de la respuesta"
+ "whoever asked left before the answer": "quien lo pidió se fue antes de la respuesta",
+ "the agent that asked is paused: resume it and then approve, or deny": "el agente que pidió esto está en pausa: reanúdelo y después apruebe, o deniegue"
 }

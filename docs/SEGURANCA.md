@@ -662,7 +662,10 @@ Vale para todo pedido de aprovação do `kalangod` (`approval.rs`, `Asker`).
   reaproveitado por outro programa não é quem pediu.
 - A conferência é feita antes de mostrar, enquanto espera, no clique (antes de aprovar, de abrir o nível total e de
   guardar um "Sempre") e de novo antes de devolver a aprovação. Quem já tinha ido embora não recebe nada.
-- A ponte `kalangod mcp` fecha o lado dela assim que a entrada acaba, que é quando o agente atrás dela terminou, e sai.
+- A ponte `kalangod mcp` fecha o lado dela assim que a entrada acaba, que é quando o agente atrás dela terminou,
+  e sai depois das respostas que faltam.
+- Um agente pausado ("Pausar agentes") está lá, mas não vê nada: o pedido dele fica na tela, pode ser negado, e só é
+  aprovado depois que ele voltar a rodar. Uma ponte pausada também não vê que o agente dela terminou.
 - Um pedido feito fora de uma conexão não tem quem o espere: não é mostrado.
 - A linha do tempo e o registro dizem "quem pediu saiu antes da resposta", não que a pessoa deixou o prazo passar.
 
