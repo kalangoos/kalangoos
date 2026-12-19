@@ -813,6 +813,8 @@ mod tests {
     fn dictated_in_gtk_the_keyboard_types_only_what_she_said() {
         use crate::paste_keys::{Sent, SENT};
         let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        // (the keyboard takes the application there is)
+        let _app = stand.app();
         let k = Osk::new();
         let entry = gtk::Entry::new();
         let typed = crate::typed_input::TypedEntry::watch(&entry);

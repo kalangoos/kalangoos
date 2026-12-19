@@ -453,8 +453,7 @@ pub(crate) struct DictationStand(tempfile::TempDir);
 impl DictationStand {
     /// None where there is no display for the test (KALANGO_TESTE_GTK). It changes the environment: alone in its run.
     pub(crate) fn new() -> Option<DictationStand> {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return None;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -920,8 +919,7 @@ mod tests {
     /// computer speak, and start a dictation by its virtual keyboard). Needs a display, alone in its run, as the one above.
     #[test]
     fn text_put_in_gtk_during_a_session_is_not_hers_after_it() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         let says = |active: bool| KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": active, "sessoes": 1})))));
