@@ -283,11 +283,15 @@ def prepara_pacotes():
     faz("vm-oferecea", "1.0", "Provides: vm-virtual\n"); faz("vm-ofereceb", "1.0", "Provides: vm-virtual\n"); faz("vm-mais++", "1.0")
     # um que ocupa o lugar de outro, um com arquivo de configuração, um que demora, um que falha enquanto /run/vm-falha existe
     faz("vm-velho", "1.0", arquivos={"/usr/share/vm-velho/a": "a"}); faz("vm-novo", "1.0", "Replaces: vm-velho\n", {"/usr/share/vm-velho/a": "b"})
+    # um que diz numa linha de continuação que ocupa o lugar, e um de que o índice do repositório não diz nada (lido mais abaixo)
+    faz("vm-dobra", "1.0", "Replaces: vm-nada,\n vm-velho\n", {"/usr/share/vm-velho/a": "c"}); faz("vm-mente", "1.0", "Replaces: vm-velho\n", {"/usr/share/vm-velho/a": "d"})
     faz("vm-conf", "1.0", arquivos={"/etc/vm-conf.conf": "um\n"}); faz("vm-conf", "2.0", arquivos={"/etc/vm-conf.conf": "dois\n"})
     faz("vm-lento", "1.0", depois="sleep 4; date +%s%N > /run/vm-lento"); faz("vm-meio", "1.0", depois="test ! -e /run/vm-falha")
     faz("vm-fora", "1.0", r=r2)
     for x in (r, r2):
         open(f"{x}/Packages", "w").write(subprocess.run(["dpkg-scanpackages", "-m", "."], cwd=x, capture_output=True, text=True, check=True).stdout)
+    blocos = open(f"{r}/Packages").read().split("\n\n")
+    open(f"{r}/Packages", "w").write("\n\n".join("\n".join(l for l in b.split("\n") if not l.startswith("Replaces:")) if b.strip().startswith("Package: vm-mente\n") else b for b in blocos))
     # (uma versão que o repositório passa a ter durante um teste, escrita por quem testa)
     os.makedirs("/srv/vm-depois"); faz("vm-um", "3.0", r="/srv/vm-depois")
     open("/srv/vm-depois/Packages", "w").write(subprocess.run(["dpkg-scanpackages", "-m", "vm-depois"], cwd="/srv", capture_output=True, text=True, check=True).stdout.replace("vm-depois/", "../vm-depois/"))
@@ -301,21 +305,25 @@ def parte_pacotes():
     def versao(n):
         o = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}${Version}", n], capture_output=True, text=True).stdout
         return o[3:] if o.startswith("ii") else None
-    def pede(nome, args, enquanto=None):
+    def olha_e_aprova(nome, enquanto=None, sempre=False, visto=None):
+        for _ in range(2400):
+            p = [p for p in Cliente().rpc("kalango/pendentes")["result"] if p["tool"] == nome]
+            if p:
+                if enquanto: enquanto()
+                if visto is not None: visto.update(p[0])
+                subprocess.run([K, "aprovar", str(p[0]["id"])] + ["--sempre"] * sempre, capture_output=True); return p[0]
+            time.sleep(0.05)
+        return {}
+    def pede(nome, args, enquanto=None, sempre=False):
         """Pede, guarda o que a pessoa veria, faz `enquanto` com o pedido na tela e aprova."""
         visto = {}
-        def olha():
-            for _ in range(2400):
-                p = [p for p in Cliente().rpc("kalango/pendentes")["result"] if p["tool"] == nome]
-                if p:
-                    if enquanto: enquanto()
-                    visto.update(p[0]); subprocess.run([K, "aprovar", str(p[0]["id"])], capture_output=True); return
-                time.sleep(0.05)
-        th = threading.Thread(target=olha, daemon=True); th.start()
+        threading.Thread(target=olha_e_aprova, args=(nome, enquanto, sempre, visto), daemon=True).start()
         return Cliente().call(nome, args), visto
     def cartao(visto, o): return sorted((visto.get("cartao") or {}).get(o, []))
     def recusa(nome, args): # (antes de perguntar: ninguém aprova aqui)
         t0 = time.time(); r = c.call(nome, args); return r["isError"] and time.time() - t0 < 30, r
+    linhas = str(v(c.call("linha_do_tempo.listar", {"limite": 50})))
+    check("uma volta a um ponto que o kalangod não terminou fica na Linha do tempo, e a cópia do /etc some", "p-vm" in linhas and "p-antes" in linhas and not os.path.exists("/var/lib/kalango/restaurando/p-vm"), linhas[:600])
     for n in ("vm+um", "vm-u.", "vm-um-", "vm-um+", "vm-virtual", "vm-nada"):
         ok, r = recusa("pacotes.instalar", {"nomes": [n]}); check(f"pacotes.instalar recusa {n}", ok and "invalid name" in str(r) and versao("vm-um") is None, r)
     r, card = pede("pacotes.instalar", {"nomes": ["vm-um:all", "vm-mais++"]})
@@ -362,6 +370,21 @@ def parte_pacotes():
     check("e o resultado diz o que sumiu", versao("vm-velho") is None and versao("vm-novo") == "1.0" and v(r).get("sumiram") == ["vm-velho:all 1.0"], r)
     r, card = pede("linha_do_tempo.desfazer", {"id": v(r).get("registro", 0)})
     check("desfazer traz de volta o que sumiu", not r["isError"] and versao("vm-velho") == "1.0" and versao("vm-novo") is None, (r, card))
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-dobra"]})
+    check("também quando o campo continua na linha de baixo", cartao(card, "substitui") == ["vm-velho 1.0 (vm-dobra)"] and card.get("no_always") is True and versao("vm-velho") is None, (r, card))
+    # o que o repositório não diz: o "Sempre" não vale, e o que sai sem estar no cartão é dito na hora, com a volta na mão
+    pede("pacotes.remover", {"nomes": ["vm-dobra"]})
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-mente"]}, sempre=True)
+    check("(o Sempre é oferecido quando nada diz que algo sai)", not r["isError"] and card.get("no_always") is False, (r, card))
+    pede("pacotes.remover", {"nomes": ["vm-mente"]}); r = c.call("pacotes.instalar", {"nomes": ["vm-mente"]})
+    check("com o Sempre, e nada a tirar de ninguém, instala sem perguntar", not r["isError"] and versao("vm-mente") == "1.0", r)
+    pede("pacotes.remover", {"nomes": ["vm-mente"]}); pede("pacotes.instalar", {"nomes": ["vm-velho"]})
+    ok, r = recusa("pacotes.instalar", {"nomes": ["vm-mente"]})
+    check("o Sempre não deixa pegar os arquivos de outro pacote, mesmo que o repositório não diga", ok and "vm-velho" in str(r) and versao("vm-velho") == "1.0" and versao("vm-mente") is None, r)
+    aviso = {}; th = threading.Thread(target=lambda: aviso.update(olha_e_aprova("linha_do_tempo.desfazer"))); th.start()
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-mente"]}); th.join()
+    check("depois disso a pessoa é perguntada de novo", bool(card) and v(r).get("fora_do_cartao") == ["vm-velho:all 1.0"], (r, card))
+    check("e o que saiu sem estar no cartão é dito na hora, e volta", "vm-velho" in aviso.get("reason", "") and aviso.get("no_always") is True and v(r).get("posto_de_volta") is True and versao("vm-velho") == "1.0" and versao("vm-mente") is None, (r, aviso))
     raiz("touch /run/vm-falha"); r, card = pede("pacotes.instalar", {"nomes": ["vm-meio"]}); raiz("rm /run/vm-falha")
     check("uma instalação que para no meio é um erro, com o registro que volta atrás", r["isError"] and registro(r) > 0, r)
     r, card = pede("pacotes.instalar", {"nomes": ["vm-oferecea"]})

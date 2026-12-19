@@ -6490,5 +6490,11 @@
  "going back to the point failed, and everything is as it was: {error}": "не удалось вернуться к точке, всё осталось как было: {error}",
  "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "не удалось вернуться к точке: {error}. Файлы /etc прежние, но некоторые пакеты изменились",
  "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "не удалось вернуться к точке: {error}. Файлы /etc не удалось вернуть в прежнее состояние: {other}",
- "these packages left, because a new one took their place: {packages}": "эти пакеты исчезли, потому что их место занял новый: {packages}"
+ "these packages left, because a new one took their place: {packages}": "эти пакеты исчезли, потому что их место занял новый: {packages}",
+ "“always” does not cover this: ask again, and the person decides": "«Всегда» на это не распространяется: запросите ещё раз, и решит человек",
+ "it takes files of {packages}": "он забирает файлы пакетов {packages}",
+ "the package lists took too long to arrive: the ones that were here stay": "списки пакетов загружались слишком долго: остаются прежние",
+ "the search for updates gave way to a change that was waiting: try again in a moment": "поиск обновлений уступил место ожидавшему изменению: повторите попытку чуть позже",
+ "something left that you had not been shown: {packages}. Allow to put everything back as it was": "удалено то, что вам не показывали: {packages}. Разрешите, чтобы вернуть всё как было",
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "возврат к точке {id} остановился на полпути, потому что системная служба завершилась: часть /etc и пакетов могла измениться"
 }

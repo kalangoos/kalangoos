@@ -6490,5 +6490,11 @@
  "going back to the point failed, and everything is as it was: {error}": "Die Rückkehr zum Punkt ist fehlgeschlagen, alles ist wie vorher: {error}",
  "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "Die Rückkehr zum Punkt ist fehlgeschlagen: {error}. Die Dateien in /etc sind wie vorher, aber einige Pakete haben sich geändert",
  "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "Die Rückkehr zum Punkt ist fehlgeschlagen: {error}. Die Dateien in /etc konnten nicht zurückgesetzt werden: {other}",
- "these packages left, because a new one took their place: {packages}": "diese Pakete sind weg, weil ein neues ihren Platz eingenommen hat: {packages}"
+ "these packages left, because a new one took their place: {packages}": "diese Pakete sind weg, weil ein neues ihren Platz eingenommen hat: {packages}",
+ "“always” does not cover this: ask again, and the person decides": "„Immer“ gilt hierfür nicht: Fragen Sie erneut, dann entscheidet die Person",
+ "it takes files of {packages}": "es übernimmt Dateien von {packages}",
+ "the package lists took too long to arrive: the ones that were here stay": "Die Paketlisten brauchten zu lange: Die bisherigen bleiben",
+ "the search for updates gave way to a change that was waiting: try again in a moment": "Die Suche nach Aktualisierungen hat einer wartenden Änderung Platz gemacht: Versuchen Sie es gleich noch einmal",
+ "something left that you had not been shown: {packages}. Allow to put everything back as it was": "Etwas wurde entfernt, das Ihnen nicht gezeigt worden war: {packages}. Erlauben Sie, alles wieder so herzustellen, wie es war",
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "Die Rückkehr zum Punkt {id} brach mittendrin ab, weil der Systemdienst endete: Ein Teil von /etc und der Pakete kann geändert sein"
 }

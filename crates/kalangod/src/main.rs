@@ -35,6 +35,7 @@ mod approval;
 mod apt;
 mod cofre;
 mod d1_marks;
+mod deb822;
 mod remoto;
 mod conector;
 mod guard;

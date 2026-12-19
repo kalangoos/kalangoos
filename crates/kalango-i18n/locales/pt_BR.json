@@ -6490,5 +6490,11 @@
  "going back to the point failed, and everything is as it was: {error}": "não deu para voltar ao ponto, e tudo está como estava: {error}",
  "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "não deu para voltar ao ponto: {error}. Os arquivos do /etc estão como estavam, mas alguns pacotes mudaram",
  "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "não deu para voltar ao ponto: {error}. Os arquivos do /etc não puderam voltar a ser como estavam: {other}",
- "these packages left, because a new one took their place: {packages}": "estes pacotes saíram, porque um novo ocupou o lugar deles: {packages}"
+ "these packages left, because a new one took their place: {packages}": "estes pacotes saíram, porque um novo ocupou o lugar deles: {packages}",
+ "“always” does not cover this: ask again, and the person decides": "o “sempre” não cobre isto: peça de novo, e a pessoa decide",
+ "it takes files of {packages}": "ele pega arquivos de {packages}",
+ "the package lists took too long to arrive: the ones that were here stay": "as listas de pacotes demoraram demais para chegar: ficam as que já estavam aqui",
+ "the search for updates gave way to a change that was waiting: try again in a moment": "a busca de atualizações deu a vez a uma mudança que esperava: tente de novo daqui a pouco",
+ "something left that you had not been shown: {packages}. Allow to put everything back as it was": "saiu do sistema algo que não tinha sido mostrado a você: {packages}. Permita para pôr tudo de volta como estava",
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "a volta ao ponto {id} parou no meio, porque o serviço do sistema terminou: parte do /etc e dos pacotes pode ter mudado"
 }

@@ -910,7 +910,7 @@ fn points_restore(c: &Ctx, a: &Value) -> Result<Out, String> {
     if a.get("so_plano").and_then(Value::as_bool).unwrap_or(false) || c.cfg.dry_run {
         return Ok(Out::read(store.preview(id, !c.cfg.dry_run)?, trf("plan to go back to point {id}", &[("id", id.to_string())])));
     }
-    let v = store.restore(id, c.apt.ok_or_else(crate::apt::changed_since)?)?;
+    let v = store.restore(id, c.apt.ok_or_else(crate::apt::changed_since)?, &json!({"uid": c.peer.uid, "pid": c.peer.pid, "quem": format!("{} ({})", c.rule.name, c.peer.exe)}))?;
     let before = v["ponto_anterior"].as_str().unwrap_or("").to_string();
     Ok(Out { value: v, summary: trf("went back to point {id} (the previous state is in point {previous})", &[("id", id.to_string()), ("previous", before.clone())]),
         inverse: Some(json!({"ferramenta": "pontos.restaurar", "argumentos": {"id": before}})) })

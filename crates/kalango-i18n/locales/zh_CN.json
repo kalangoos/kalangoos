@@ -6490,5 +6490,11 @@
  "going back to the point failed, and everything is as it was: {error}": "未能恢复到该还原点，一切保持原样：{error}",
  "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "未能恢复到该还原点：{error}。/etc 中的文件保持原样，但部分软件包已更改",
  "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "未能恢复到该还原点：{error}。/etc 中的文件也无法恢复原样：{other}",
- "these packages left, because a new one took their place: {packages}": "这些软件包已移除，因为新的软件包取代了它们：{packages}"
+ "these packages left, because a new one took their place: {packages}": "这些软件包已移除，因为新的软件包取代了它们：{packages}",
+ "“always” does not cover this: ask again, and the person decides": "“始终允许”不适用于此操作：请重新请求，由用户决定",
+ "it takes files of {packages}": "它会接管 {packages} 的文件",
+ "the package lists took too long to arrive: the ones that were here stay": "软件包列表下载时间过长：保留原有的列表",
+ "the search for updates gave way to a change that was waiting: try again in a moment": "更新检查已让位于等待中的更改：请稍后再试",
+ "something left that you had not been shown: {packages}. Allow to put everything back as it was": "有未向您显示的内容被移除：{packages}。允许后将全部恢复原状",
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "由于系统服务终止，恢复到还原点 {id} 的操作中途停止：部分 /etc 和软件包可能已更改"
 }

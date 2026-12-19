@@ -6490,5 +6490,11 @@
  "going back to the point failed, and everything is as it was: {error}": "le retour au point a échoué, et tout est comme avant : {error}",
  "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "le retour au point a échoué : {error}. Les fichiers de /etc sont comme avant, mais certains paquets ont changé",
  "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "le retour au point a échoué : {error}. Les fichiers de /etc n’ont pas pu être remis comme avant : {other}",
- "these packages left, because a new one took their place: {packages}": "ces paquets sont partis, car un nouveau a pris leur place : {packages}"
+ "these packages left, because a new one took their place: {packages}": "ces paquets sont partis, car un nouveau a pris leur place : {packages}",
+ "“always” does not cover this: ask again, and the person decides": "« toujours » ne couvre pas ceci : redemandez, et la personne décide",
+ "it takes files of {packages}": "il prend des fichiers de {packages}",
+ "the package lists took too long to arrive: the ones that were here stay": "les listes de paquets ont mis trop de temps à arriver : celles qui étaient là restent",
+ "the search for updates gave way to a change that was waiting: try again in a moment": "la recherche de mises à jour a laissé passer une modification en attente : réessayez dans un instant",
+ "something left that you had not been shown: {packages}. Allow to put everything back as it was": "un élément qui ne vous avait pas été montré a été supprimé : {packages}. Autorisez pour tout remettre comme avant",
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "le retour au point {id} s'est arrêté en cours de route, car le service système s'est terminé : une partie de /etc et des paquets a pu changer"
 }

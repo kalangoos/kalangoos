@@ -35,10 +35,16 @@ pelo nome: um caminho (`/…/x.deb`, `/…/x.service`) é recusado, e um pacote,
 uma versão que o apt lista (`crates/kalangod/src/apt.rs`: o apt leria `x.deb` como uma expressão regular, e `x=1.0-` como
 "remova x"), e o apt instala e troca versões com
 `--no-remove`. Um pacote ainda pode sumir numa instalação quando um novo leva todos os arquivos dele (`Replaces`), o que o apt
-não conta: a aprovação mostra esse caso como remoção, sem "Sempre", e o resultado diz o que sumiu. A pessoa aprova o que o
+não conta: a aprovação mostra esse caso como remoção, sem "Sempre", e o resultado diz o que sumiu. O que o apt e o dpkg
+escrevem sobre os pacotes tem um leitor só (`crates/kalangod/src/deb822.rs`). Um "Sempre" vale enquanto os pacotes vêm do mesmo
+repositório de quando foi dado, e não depende do que o repositório diz: os pacotes são baixados antes, e se um deles tem um
+arquivo de outro pacote instalado, nada é instalado, o "Sempre" acaba e a pessoa é perguntada de novo. Se, depois de qualquer
+mudança, o dpkg mostra que saiu algo que não estava na aprovação, o "Sempre" acaba e a pessoa recebe na hora o pedido de
+desfazer, com o nome do que saiu. A pessoa aprova o que o
 próprio apt diz que vai fazer (`apt-get -s`, também ao desfazer e ao voltar a um ponto), com a origem do que não é do Ubuntu; o
 que roda leva a versão de cada pacote escrita, e logo antes o apt é consultado de novo: se a resposta não é a aprovada, nada
-roda. Buscar as listas de pacotes espera a mesma vez. Voltar a um ponto é simulado com o `/etc` do ponto, e se os pacotes não
+roda. Buscar as listas de pacotes espera a mesma vez, tem prazo e cede a vez a uma mudança que espera. Uma volta a um ponto que
+o `kalangod` não chegou a terminar fica na Linha do tempo quando ele volta a subir. Voltar a um ponto é simulado com o `/etc` do ponto, e se os pacotes não
 podem voltar, nada muda; se um passo falha no meio, o `/etc` volta a ser o de antes e o registro desfaz o resto. Um interpretador aprovado pela pessoa em `sistema.executar`
 (`sh arquivo`) ainda lê o arquivo que lhe derem: é o que a aprovação do nível total mostra.
 

@@ -6490,5 +6490,11 @@
  "going back to the point failed, and everything is as it was: {error}": "ポイントに戻せませんでした。すべて元のままです：{error}",
  "going back to the point failed: {error}. The files of /etc are as they were, but some packages changed": "ポイントに戻せませんでした：{error}。/etc のファイルは元のままですが、一部のパッケージが変わりました",
  "going back to the point failed: {error}. The files of /etc could not be put back as they were: {other}": "ポイントに戻せませんでした：{error}。/etc のファイルも元に戻せませんでした：{other}",
- "these packages left, because a new one took their place: {packages}": "新しいパッケージに置き換えられて、次のパッケージがなくなりました：{packages}"
+ "these packages left, because a new one took their place: {packages}": "新しいパッケージに置き換えられて、次のパッケージがなくなりました：{packages}",
+ "“always” does not cover this: ask again, and the person decides": "「常に許可」はこの操作には適用されません。もう一度依頼すると、本人が判断します",
+ "it takes files of {packages}": "{packages} のファイルを引き継ぎます",
+ "the package lists took too long to arrive: the ones that were here stay": "パッケージ一覧の取得に時間がかかりすぎました。これまでの一覧をそのまま使います",
+ "the search for updates gave way to a change that was waiting: try again in a moment": "待機中の変更を優先するため、更新の確認を中断しました。少し待ってからもう一度お試しください",
+ "something left that you had not been shown: {packages}. Allow to put everything back as it was": "表示されていなかったものが削除されました: {packages}。許可すると、すべて元の状態に戻します",
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "システムサービスが終了したため、ポイント {id} への復元が途中で止まりました。/etc とパッケージの一部が変わっている可能性があります"
 }

@@ -233,7 +233,8 @@ impl Store<'_> {
 
     /// Restaura o ponto `id`, se o que isso faz agora ainda é o que foi aprovado; um erro: nada mudou. Se parar no meio, o
     /// /etc volta a ser o de antes, e o resultado diz (`falhou`) o que aconteceu.
-    pub fn restore(&self, id: &str, approved: &AptPlan) -> Result<Value, String> {
+    /// `asked_by`: who is told if kalangod itself ends before the end.
+    pub fn restore(&self, id: &str, approved: &AptPlan, asked_by: &Value) -> Result<Value, String> {
         let turn = crate::apt::turn();
         let p = self.prepare(id)?;
         let plan = self.plan_of(&p);
@@ -246,20 +247,26 @@ impl Store<'_> {
         // a própria restauração vira desfazível: guarda o estado de agora antes
         let before = self.create(&trf("before restoring {id}", &[("id", id.to_string())]), false, &[id])?;
         let mut v = json!({"ponto": p.point, "plano": p.told(), "ponto_anterior": before.id});
-        let (mut output, mut vanished, mut packages_changed) = (String::new(), Vec::new(), false);
+        let _under_way = UnderWay::new(self.state_dir, json!({"ponto": id, "anterior": before.id, "pedido": asked_by}))?;
+        let (mut output, mut vanished, mut unlisted, mut packages_changed) = (String::new(), Vec::new(), Vec::new(), false);
         let done = self.put_etc(&p).and_then(|_| plan.commands().iter().try_for_each(|cmd| {
             let r = crate::apt::run(&turn, &plan, cmd, self.state_dir)?;
             packages_changed |= !r.nothing_changed();
             output += &r.output;
             vanished.extend(r.vanished);
+            unlisted.extend(r.unlisted);
             r.error.map_or(Ok(()), Err)
         }));
         if !vanished.is_empty() {
             v["sumiram"] = json!(vanished);
         }
+        if !unlisted.is_empty() {
+            v["fora_do_cartao"] = json!(unlisted);
+        }
         v["saida_pacotes"] = json!(output);
         if let Err(e) = done {
-            let back = self.prepare(&before.id).and_then(|b| self.put_etc(&b));
+            // (what could not be changed, such as an immutable file, could not be put back either, and is as it was)
+            let back = self.prepare(&before.id).and_then(|b| self.put_etc(&b).or_else(|e| self.prepare(&before.id)?.files.is_empty().then_some(()).ok_or(e)));
             v["falhou"] = json!(match back {
                 Ok(()) if !packages_changed => return Err(trf("going back to the point failed, and everything is as it was: {error}", &[("error", e)])),
                 Ok(()) => trf("going back to the point failed: {error}. The files of /etc are as they were, but some packages changed", &[("error", e)]),
@@ -277,15 +284,49 @@ impl Store<'_> {
         erase.sort_by_key(|k| std::cmp::Reverse(k.matches('/').count()));
         for rel in &erase {
             let t = dst.join(rel);
-            let _ = match std::fs::symlink_metadata(&t) {
+            match std::fs::symlink_metadata(&t) {
                 Ok(m) if m.is_dir() => std::fs::remove_dir_all(&t),
                 Ok(_) => std::fs::remove_file(&t),
                 Err(_) => Ok(()),
-            };
+            }.map_err(|e| format!("{}: {e}", t.display()))?;
         }
         // 2. copia o conteúdo do ponto por cima, preservando dono, modo, horários e links
         run("cp", &["-a", "--reflink=auto", "--remove-destination", "-T", &p.src.to_string_lossy(), &dst.to_string_lossy()]).map(|_| ())
     }
+}
+
+/// A restore under way, written down while it lasts: what is left of one that kalangod did not live to finish.
+struct UnderWay(PathBuf);
+
+const UNDER_WAY: &str = "restauracao-em-andamento.json";
+
+impl UnderWay {
+    fn new(state_dir: &Path, what: Value) -> Result<UnderWay, String> {
+        let f = state_dir.join(UNDER_WAY);
+        let io = |e: std::io::Error| format!("{}: {e}", f.display());
+        std::fs::write(&f, what.to_string()).and_then(|_| std::fs::File::open(&f)?.sync_all()).map_err(io)?;
+        Ok(UnderWay(f))
+    }
+}
+
+impl Drop for UnderWay {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// When kalangod starts: the restore it did not finish, if any (`{ponto, anterior, pedido}`), and the copies of /etc and the
+/// package folders of work that ended with it go away.
+pub fn unfinished(state_dir: &Path) -> Option<Value> {
+    let _ = std::fs::remove_dir_all(state_dir.join("restaurando"));
+    for e in std::fs::read_dir(state_dir).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with("apt-") && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let f = UnderWay(state_dir.join(UNDER_WAY));
+    let text = std::fs::read_to_string(&f.0).ok()?;
+    Some(serde_json::from_str(&text).unwrap_or_default())
 }
 
 /// A restore point ready to be put back.
@@ -351,4 +392,48 @@ fn fnv(b: &[u8]) -> u64 {
         h = h.wrapping_mul(0x100000001b3);
     }
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restore_that_did_not_end_is_known_at_the_next_start() {
+        let d = tempfile::tempdir().unwrap();
+        for f in ["restaurando/p1-x/etc", "apt-123/archives", "pontos/p1"] {
+            std::fs::create_dir_all(d.path().join(f)).unwrap();
+        }
+        let left = || ["restaurando", "apt-123", "pontos/p1", UNDER_WAY].map(|f| d.path().join(f).exists());
+        std::mem::forget(UnderWay::new(d.path(), json!({"ponto": "p1", "anterior": "p2", "pedido": {"uid": 1000}})).unwrap());
+        assert_eq!(unfinished(d.path()).unwrap()["anterior"], "p2");
+        assert_eq!(left(), [false, false, true, false]);
+        assert!(unfinished(d.path()).is_none(), "told once");
+        drop(UnderWay::new(d.path(), json!({})).unwrap());
+        assert!(unfinished(d.path()).is_none(), "one that ended leaves nothing");
+    }
+
+    /// A file that cannot be deleted is an error, not an "ok" with it still there.
+    #[test]
+    fn a_file_that_stays_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let (root, state) = (d.path().join("root"), d.path().join("state"));
+        std::fs::create_dir_all(root.join("etc/closed")).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(root.join("etc/kept"), "1").unwrap();
+        let store = Store { root: &root, state_dir: &state, max: 5 };
+        let point = store.create("x", false, &[]).unwrap();
+        std::fs::write(root.join("etc/closed/new"), "2").unwrap();
+        let mode = |m: u32| std::fs::set_permissions(root.join("etc/closed"), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let r = store.prepare(&point.id).and_then(|p| store.put_etc(&p));
+        mode(0o755);
+        assert!(r.unwrap_err().contains("closed/new") && root.join("etc/closed/new").exists());
+        store.prepare(&point.id).and_then(|p| store.put_etc(&p)).unwrap();
+        assert!(!root.join("etc/closed/new").exists());
+    }
 }
