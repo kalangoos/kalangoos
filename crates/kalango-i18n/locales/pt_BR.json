@@ -6541,5 +6541,22 @@
  "these stay as they are now, because the package lists on this computer do not have their earlier version: {list}. Fetching the lists again may bring it; if a repository comes back with /etc, fetch them after going back": "estes ficam como estão agora, porque as listas de pacotes deste computador não têm a versão anterior deles: {list}. Buscar as listas de novo pode resolver; se um repositório volta com o /etc, busque depois da volta",
  "nothing was changed: the package lists on this computer do not have the earlier version of these packages, and the rest cannot go back without them: {list}. Fetching the lists again may bring it, if a repository that has it is still set up ({error})": "nada mudou: as listas de pacotes deste computador não têm a versão anterior destes pacotes, e o resto não pode voltar sem eles: {list}. Buscar as listas de novo pode resolver, se um repositório que tem essa versão ainda estiver configurado ({error})",
  "the files of these packages could not be read, and may be those of other installed packages: {list}": "os arquivos destes pacotes não puderam ser lidos, e podem ser de outros pacotes instalados: {list}",
- "these users or groups were made after the point and would leave: {list}": "estes usuários ou grupos foram criados depois do ponto e sairiam: {list}"
+ "these users or groups were made after the point and would leave: {list}": "estes usuários ou grupos foram criados depois do ponto e sairiam: {list}",
+ "This computer's NVIDIA card: the driver in use now, NVIDIA's own driver (installed or not, built for this kernel or not) and the versions of it that Ubuntu offers for this card": "A placa NVIDIA deste computador: o driver em uso agora, o driver da própria NVIDIA (instalado ou não, compilado para este kernel ou não) e as versões dele que o Ubuntu oferece para esta placa",
+ "Installs NVIDIA's own driver from Ubuntu's packages (a large download) and builds it for this kernel; if it does not build, everything it brought is taken out again. It takes effect after a restart": "Instala o driver da própria NVIDIA pelos pacotes do Ubuntu (um download grande) e o compila para este kernel; se não compilar, tudo o que ele trouxe sai de novo. Vale depois de reiniciar",
+ "Takes out the packages that NVIDIA's driver brought, with their settings; after a restart the card works with the open driver (nouveau)": "Tira os pacotes que o driver da NVIDIA trouxe, com as configurações deles; depois de reiniciar, a placa usa o driver aberto (nouveau)",
+ "this computer has no NVIDIA card": "este computador não tem placa NVIDIA",
+ "NVIDIA's driver is in use": "o driver da NVIDIA está em uso",
+ "the card works with the open driver (nouveau); NVIDIA's own can be installed": "a placa usa o driver aberto (nouveau); o da própria NVIDIA pode ser instalado",
+ "NVIDIA's driver is installed and built; it takes effect after a restart": "o driver da NVIDIA está instalado e compilado; vale depois de reiniciar",
+ "NVIDIA's driver is installed but was not built for this kernel; the card works with the open one": "o driver da NVIDIA está instalado, mas não foi compilado para este kernel; a placa usa o aberto",
+ "NVIDIA driver {series}": "driver da NVIDIA {series}",
+ "NVIDIA driver {series} installed and built; it takes effect after a restart": "driver da NVIDIA {series} instalado e compilado; vale depois de reiniciar",
+ "it was not built for this kernel ({kernel})": "ele não foi compilado para este kernel ({kernel})",
+ "other packages changed too": "outros pacotes também mudaram",
+ "NVIDIA's driver was not installed": "o driver da NVIDIA não foi instalado",
+ "NVIDIA's driver was not installed: {why}. What it had brought was taken out, and the card works with the open driver as before": "O driver da NVIDIA não foi instalado: {why}. O que ele tinha trazido saiu, e a placa usa o driver aberto como antes",
+ "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "O driver da NVIDIA não foi instalado: {why}. Uma parte dele ficou: {error}",
+ "NVIDIA's driver was taken out; after a restart the card works with the open one": "o driver da NVIDIA saiu; depois de reiniciar, a placa usa o aberto",
+ "it would also change {package}": "também mudaria {package}"
 }

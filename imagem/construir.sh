@@ -202,6 +202,9 @@ cp crates/kalangod/dist/kalangod.toml "$C/etc/kalango/"
 cp crates/kalangod/dist/kalangod.service crates/kalangod/dist/kalango-agentes.slice "$C/etc/systemd/system/"
 sed -i 's#ExecStart=[^ ]*kalangod#ExecStart=/usr/libexec/kalango/kalangod#' "$C/etc/systemd/system/kalangod.service"
 ln -s ../kalangod.service "$C/etc/systemd/system/multi-user.target.wants/kalangod.service"
+cp crates/kalangod/dist/kalango-placa-reserva.service "$C/etc/systemd/system/"
+install -d "$C/etc/systemd/system/graphical.target.wants"
+ln -s ../kalango-placa-reserva.service "$C/etc/systemd/system/graphical.target.wants/kalango-placa-reserva.service"
 # os ícones dos apps do KalangoOS (o shell os procura em /usr/share/kalango/icones)
 d usr/share/kalango/icones; cp assets/icons/kalango/svg/*.svg "$C/usr/share/kalango/icones/"
 # os sons do sistema: o tema freedesktop do KalangoOS (o shell toca os arquivos dele; apps de terceiros pelo libcanberra,

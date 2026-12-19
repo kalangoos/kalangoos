@@ -6541,5 +6541,22 @@
  "these stay as they are now, because the package lists on this computer do not have their earlier version: {list}. Fetching the lists again may bring it; if a repository comes back with /etc, fetch them after going back": "以下内容保持现状，因为这台电脑上的软件包列表中没有它们先前的版本：{list}。重新获取列表可能会解决；如果某个软件源随 /etc 一起恢复，请在恢复之后再获取",
  "nothing was changed: the package lists on this computer do not have the earlier version of these packages, and the rest cannot go back without them: {list}. Fetching the lists again may bring it, if a repository that has it is still set up ({error})": "未做任何更改：这台电脑上的软件包列表中没有这些软件包先前的版本，缺少它们其余部分也无法恢复：{list}。如果仍配置有提供该版本的软件源，重新获取列表可能会解决（{error}）",
  "the files of these packages could not be read, and may be those of other installed packages: {list}": "无法读取以下软件包的文件，它们可能属于其他已安装的软件包：{list}",
- "these users or groups were made after the point and would leave: {list}": "以下用户或组是在该还原点之后创建的，将会被移除：{list}"
+ "these users or groups were made after the point and would leave: {list}": "以下用户或组是在该还原点之后创建的，将会被移除：{list}",
+ "This computer's NVIDIA card: the driver in use now, NVIDIA's own driver (installed or not, built for this kernel or not) and the versions of it that Ubuntu offers for this card": "此电脑的 NVIDIA 显卡：当前使用的驱动、NVIDIA 自己的驱动（是否已安装、是否已为此内核编译）以及 Ubuntu 为此显卡提供的版本",
+ "Installs NVIDIA's own driver from Ubuntu's packages (a large download) and builds it for this kernel; if it does not build, everything it brought is taken out again. It takes effect after a restart": "从 Ubuntu 软件包安装 NVIDIA 自己的驱动（下载量较大）并为此内核编译；如果编译失败，则移除它带来的所有内容。重启后生效",
+ "Takes out the packages that NVIDIA's driver brought, with their settings; after a restart the card works with the open driver (nouveau)": "移除 NVIDIA 驱动带来的软件包及其配置；重启后显卡使用开源驱动（nouveau）",
+ "this computer has no NVIDIA card": "此电脑没有 NVIDIA 显卡",
+ "NVIDIA's driver is in use": "正在使用 NVIDIA 驱动",
+ "the card works with the open driver (nouveau); NVIDIA's own can be installed": "显卡使用开源驱动（nouveau）；可以安装 NVIDIA 自己的驱动",
+ "NVIDIA's driver is installed and built; it takes effect after a restart": "NVIDIA 驱动已安装并编译；重启后生效",
+ "NVIDIA's driver is installed but was not built for this kernel; the card works with the open one": "NVIDIA 驱动已安装，但未为此内核编译；显卡使用开源驱动",
+ "NVIDIA driver {series}": "NVIDIA 驱动 {series}",
+ "NVIDIA driver {series} installed and built; it takes effect after a restart": "NVIDIA 驱动 {series} 已安装并编译；重启后生效",
+ "it was not built for this kernel ({kernel})": "未为此内核（{kernel}）编译",
+ "other packages changed too": "其他软件包也发生了变化",
+ "NVIDIA's driver was not installed": "NVIDIA 驱动未安装",
+ "NVIDIA's driver was not installed: {why}. What it had brought was taken out, and the card works with the open driver as before": "NVIDIA 驱动未安装：{why}。它带来的内容已移除，显卡仍像以前一样使用开源驱动",
+ "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "NVIDIA 驱动未安装：{why}。有一部分仍保留：{error}",
+ "NVIDIA's driver was taken out; after a restart the card works with the open one": "已移除 NVIDIA 驱动；重启后显卡使用开源驱动",
+ "it would also change {package}": "还会更改 {package}"
 }

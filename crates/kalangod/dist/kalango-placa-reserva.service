@@ -1,0 +1,14 @@
+[Unit]
+Description=KalangoOS · uma placa da NVIDIA que nenhum driver pegou fica com o nouveau
+Documentation=https://kalangoos.com
+After=systemd-modules-load.service systemd-udev-trigger.service
+Before=greetd.service display-manager.service
+ConditionPathExistsGlob=/sys/bus/pci/devices/*
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kalango/kalangod placa-reserva
+TimeoutStartSec=30
+
+[Install]
+WantedBy=graphical.target

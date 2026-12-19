@@ -6541,5 +6541,22 @@
  "these stay as they are now, because the package lists on this computer do not have their earlier version: {list}. Fetching the lists again may bring it; if a repository comes back with /etc, fetch them after going back": "estos quedan como están ahora, porque las listas de paquetes de este equipo no tienen su versión anterior: {list}. Volver a descargar las listas puede resolverlo; si un repositorio vuelve con /etc, descárguelas después de volver",
  "nothing was changed: the package lists on this computer do not have the earlier version of these packages, and the rest cannot go back without them: {list}. Fetching the lists again may bring it, if a repository that has it is still set up ({error})": "no se cambió nada: las listas de paquetes de este equipo no tienen la versión anterior de estos paquetes, y el resto no puede volver sin ellos: {list}. Volver a descargar las listas puede resolverlo, si todavía está configurado un repositorio que la tenga ({error})",
  "the files of these packages could not be read, and may be those of other installed packages: {list}": "no se pudieron leer los archivos de estos paquetes, y pueden ser de otros paquetes instalados: {list}",
- "these users or groups were made after the point and would leave: {list}": "estos usuarios o grupos se crearon después del punto y se quitarían: {list}"
+ "these users or groups were made after the point and would leave: {list}": "estos usuarios o grupos se crearon después del punto y se quitarían: {list}",
+ "This computer's NVIDIA card: the driver in use now, NVIDIA's own driver (installed or not, built for this kernel or not) and the versions of it that Ubuntu offers for this card": "La tarjeta NVIDIA de este equipo: el controlador en uso ahora, el controlador propio de NVIDIA (instalado o no, compilado para este kernel o no) y las versiones que Ubuntu ofrece para esta tarjeta",
+ "Installs NVIDIA's own driver from Ubuntu's packages (a large download) and builds it for this kernel; if it does not build, everything it brought is taken out again. It takes effect after a restart": "Instala el controlador propio de NVIDIA desde los paquetes de Ubuntu (una descarga grande) y lo compila para este kernel; si no compila, se quita todo lo que trajo. Tiene efecto tras reiniciar",
+ "Takes out the packages that NVIDIA's driver brought, with their settings; after a restart the card works with the open driver (nouveau)": "Quita los paquetes que trajo el controlador de NVIDIA, con su configuración; tras reiniciar, la tarjeta usa el controlador libre (nouveau)",
+ "this computer has no NVIDIA card": "este equipo no tiene tarjeta NVIDIA",
+ "NVIDIA's driver is in use": "el controlador de NVIDIA está en uso",
+ "the card works with the open driver (nouveau); NVIDIA's own can be installed": "la tarjeta usa el controlador libre (nouveau); se puede instalar el de NVIDIA",
+ "NVIDIA's driver is installed and built; it takes effect after a restart": "el controlador de NVIDIA está instalado y compilado; tiene efecto tras reiniciar",
+ "NVIDIA's driver is installed but was not built for this kernel; the card works with the open one": "el controlador de NVIDIA está instalado, pero no se compiló para este kernel; la tarjeta usa el libre",
+ "NVIDIA driver {series}": "controlador de NVIDIA {series}",
+ "NVIDIA driver {series} installed and built; it takes effect after a restart": "controlador de NVIDIA {series} instalado y compilado; tiene efecto tras reiniciar",
+ "it was not built for this kernel ({kernel})": "no se compiló para este kernel ({kernel})",
+ "other packages changed too": "también cambiaron otros paquetes",
+ "NVIDIA's driver was not installed": "el controlador de NVIDIA no se instaló",
+ "NVIDIA's driver was not installed: {why}. What it had brought was taken out, and the card works with the open driver as before": "El controlador de NVIDIA no se instaló: {why}. Se quitó lo que había traído y la tarjeta usa el controlador libre como antes",
+ "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "El controlador de NVIDIA no se instaló: {why}. Una parte se quedó: {error}",
+ "NVIDIA's driver was taken out; after a restart the card works with the open one": "se quitó el controlador de NVIDIA; tras reiniciar, la tarjeta usa el libre",
+ "it would also change {package}": "también cambiaría {package}"
 }

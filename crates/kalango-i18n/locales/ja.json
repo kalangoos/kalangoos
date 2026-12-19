@@ -6541,5 +6541,22 @@
  "these stay as they are now, because the package lists on this computer do not have their earlier version: {list}. Fetching the lists again may bring it; if a repository comes back with /etc, fetch them after going back": "次のものは現在のまま残ります。このコンピューターのパッケージリストに以前のバージョンがありません：{list}。リストを取得し直すと解決することがあります。リポジトリが /etc と一緒に戻る場合は、戻した後に取得してください",
  "nothing was changed: the package lists on this computer do not have the earlier version of these packages, and the rest cannot go back without them: {list}. Fetching the lists again may bring it, if a repository that has it is still set up ({error})": "何も変更していません。このコンピューターのパッケージリストに次のパッケージの以前のバージョンがなく、それらなしでは残りも元に戻せません：{list}。そのバージョンを持つリポジトリがまだ設定されていれば、リストを取得し直すと解決することがあります（{error}）",
  "the files of these packages could not be read, and may be those of other installed packages: {list}": "次のパッケージのファイルを読み取れませんでした。インストール済みの他のパッケージのファイルである可能性があります：{list}",
- "these users or groups were made after the point and would leave: {list}": "次のユーザーまたはグループはポイントの後に作成されたため、なくなります: {list}"
+ "these users or groups were made after the point and would leave: {list}": "次のユーザーまたはグループはポイントの後に作成されたため、なくなります: {list}",
+ "This computer's NVIDIA card: the driver in use now, NVIDIA's own driver (installed or not, built for this kernel or not) and the versions of it that Ubuntu offers for this card": "このコンピューターの NVIDIA カード：現在使用中のドライバー、NVIDIA 純正ドライバー（インストール済みか、このカーネル用にビルド済みか）、Ubuntu がこのカード向けに提供するバージョン",
+ "Installs NVIDIA's own driver from Ubuntu's packages (a large download) and builds it for this kernel; if it does not build, everything it brought is taken out again. It takes effect after a restart": "NVIDIA 純正ドライバーを Ubuntu のパッケージからインストールし（大きなダウンロード）、このカーネル用にビルドします。ビルドできない場合は、追加されたものをすべて取り除きます。再起動後に有効になります",
+ "Takes out the packages that NVIDIA's driver brought, with their settings; after a restart the card works with the open driver (nouveau)": "NVIDIA ドライバーが追加したパッケージを設定ごと取り除きます。再起動後、カードはオープンドライバー（nouveau）で動作します",
+ "this computer has no NVIDIA card": "このコンピューターには NVIDIA カードがありません",
+ "NVIDIA's driver is in use": "NVIDIA のドライバーを使用中です",
+ "the card works with the open driver (nouveau); NVIDIA's own can be installed": "カードはオープンドライバー（nouveau）で動作しています。NVIDIA 純正ドライバーをインストールできます",
+ "NVIDIA's driver is installed and built; it takes effect after a restart": "NVIDIA のドライバーはインストールとビルドが完了しています。再起動後に有効になります",
+ "NVIDIA's driver is installed but was not built for this kernel; the card works with the open one": "NVIDIA のドライバーはインストール済みですが、このカーネル用にビルドされていません。カードはオープンドライバーで動作します",
+ "NVIDIA driver {series}": "NVIDIA ドライバー {series}",
+ "NVIDIA driver {series} installed and built; it takes effect after a restart": "NVIDIA ドライバー {series} をインストールしてビルドしました。再起動後に有効になります",
+ "it was not built for this kernel ({kernel})": "このカーネル（{kernel}）用にビルドされませんでした",
+ "other packages changed too": "ほかのパッケージも変更されました",
+ "NVIDIA's driver was not installed": "NVIDIA のドライバーはインストールされませんでした",
+ "NVIDIA's driver was not installed: {why}. What it had brought was taken out, and the card works with the open driver as before": "NVIDIA のドライバーはインストールされませんでした：{why}。追加されたものは取り除かれ、カードは以前と同じくオープンドライバーで動作します",
+ "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "NVIDIA のドライバーはインストールされませんでした：{why}。一部が残っています：{error}",
+ "NVIDIA's driver was taken out; after a restart the card works with the open one": "NVIDIA のドライバーを取り除きました。再起動後、カードはオープンドライバーで動作します",
+ "it would also change {package}": "{package} も変更されます"
 }
