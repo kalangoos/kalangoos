@@ -25,14 +25,14 @@ use std::time::Duration;
 const EXPORT: &str = r#"(() => { const d = document.documentElement.cloneNode(true); d.querySelectorAll("script,style,svg,template,link,meta,iframe,object,embed").forEach(e => e.remove()); return JSON.stringify({url: location.href, titulo: document.title, html: d.outerHTML.slice(0, 450000)}); })()"#;
 
 /// Where Moli is: `KALANGOD_MOLI` (empty or "nao" turns it off), then the places in `moli_places`, then the PATH.
+/// As root no variable says it, and it must be a program only root can change, wherever it is found (`trusted`).
 pub fn moli() -> Option<PathBuf> {
-    if let Some(v) = std::env::var_os("KALANGOD_MOLI") {
-        let p = PathBuf::from(v);
-        return (p.as_os_str() != "nao" && p.is_file()).then_some(p);
+    if crate::trusted::variable("KALANGOD_MOLI").is_some() {
+        // (a variable that names nothing, or is "nao", turns it off: nowhere else is looked at)
+        return crate::trusted::from_variable("KALANGOD_MOLI");
     }
     let exe = std::env::current_exe().ok();
-    moli_places(exe.as_deref()).into_iter().find(|p| p.is_file())
-        .or_else(|| std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("moli")).find(|p| p.is_file())))
+    crate::trusted::first(moli_places(exe.as_deref()).into_iter().chain(crate::trusted::on_path("moli")))
 }
 
 /// The cargo profiles a dev build may come from (the dev session builds with "sessao", the image with "release").

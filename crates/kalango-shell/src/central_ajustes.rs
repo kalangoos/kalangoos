@@ -52,18 +52,40 @@ pub(crate) fn kalangod_bin() -> PathBuf {
     std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("kalangod"))).filter(|p| p.is_file()).unwrap_or_else(|| "/usr/bin/kalangod".into())
 }
 
-fn estado() -> Value {
-    std::fs::read_to_string(pasta().with_extension("json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}))
+/// What was chosen about each connector (`{"<name>": {"ligado": false}}`); None when the file cannot be read.
+fn estado() -> Option<Value> {
+    state_at(&pasta())
+}
+
+fn state_at(dir: &std::path::Path) -> Option<Value> {
+    kalango_files::read_json(dir.with_extension("json")).ok().map(|v| v.unwrap_or_else(|| json!({})))
+}
+
+/// On, unless it was turned off; all off while what was chosen cannot be read (as the agents' side does).
+fn is_on(estado: &Option<Value>, nome: &str) -> bool {
+    estado.as_ref().is_some_and(|v| v[nome]["ligado"].as_bool().unwrap_or(true))
 }
 
 fn set_ligado(nome: &str, on: bool) {
-    let mut v = estado();
-    v[nome] = json!({"ligado": on});
-    let p = pasta().with_extension("json");
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(p, serde_json::to_string_pretty(&v).unwrap_or_default());
+    set_on_at(&pasta(), nome, on);
+}
+
+fn set_on_at(dir: &std::path::Path, nome: &str, on: bool) {
+    let (dir, nome) = (dir.to_path_buf(), nome.to_string());
+    crate::kept::change(dir.with_extension("json"), move || {
+        // (not readable: the others stay off, written down one by one, until she turns each on)
+        let mut v = state_at(&dir).unwrap_or_else(|| {
+            let names = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path());
+            let names = names.filter(|p| p.extension().is_some_and(|x| x == "toml"));
+            Value::Object(names.filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), json!({"ligado": false})))).collect())
+        });
+        v[nome.as_str()] = json!({"ligado": on});
+        let p = dir.with_extension("json");
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        kalango_files::replace_read(p, serde_json::to_string_pretty(&v).unwrap_or_default())
+    });
 }
 
 /// A valid connector name from any text ("GitHub Copilot" → "github-copilot").
@@ -94,7 +116,7 @@ fn escrever_manifesto(dir: &std::path::Path, nome: &str, comando: Option<(&str, 
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let p = dir.join(format!("{nome}.toml"));
-    std::fs::write(&p, toml::to_string(&t).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    kalango_files::replace(&p, toml::to_string(&t).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok(p)
 }
 
@@ -855,7 +877,7 @@ impl Ajustes {
         }
         // third party
         for t in &ts {
-            let ligado = est[&t.nome]["ligado"].as_bool().unwrap_or(true);
+            let ligado = is_on(&est, &t.nome);
             let tipo = if t.url.is_some() { if t.auth == "token" { tr("remote · HTTP · token") } else { tr("remote · HTTP · OAuth") } } else { tr("local · command") };
             let (classe, estado_t, extra, acao): (&str, String, String, Option<&str>) = match &t.teste {
                 Some(Ok(f)) => {
@@ -1053,7 +1075,7 @@ impl Ajustes {
         let (glifo, nome, estado_t, ligado, ferramentas, externo): (&str, String, String, bool, Vec<Ferramenta>, bool) = match esc.strip_prefix("ext:") {
             Some(n) => {
                 let t = self.terceiros.borrow().iter().find(|t| t.nome == n).cloned().unwrap_or_default();
-                let ligado = estado()[n]["ligado"].as_bool().unwrap_or(true);
+                let ligado = is_on(&estado(), n);
                 info(if t.url.is_some() { tr("Address") } else { tr("Command") }, t.url.as_deref().unwrap_or(&t.comando), "mono");
                 info(tr("Transport"), if t.url.is_some() { tr("HTTP (streamable)") } else { tr("stdio, isolated by kalangod") }, "");
                 info(tr("Authentication"), match t.auth { "oauth" => tr("OAuth"), "token" => tr("token in the vault"), _ => tr("none") }, "");
@@ -1198,7 +1220,7 @@ impl Ajustes {
                     Correcao::PermitirRede => {
                         let mut m: toml::Table = std::fs::read_to_string(&caminho).ok().and_then(|x| x.parse().ok()).unwrap_or_default();
                         m.insert("rede".into(), toml::Value::Boolean(true));
-                        toml::to_string(&m).map_err(|e| e.to_string()).and_then(|x| std::fs::write(&caminho, x).map_err(|e| e.to_string()))
+                        toml::to_string(&m).map_err(|e| e.to_string()).and_then(|x| kalango_files::replace(&caminho, x).map_err(|e| e.to_string()))
                     }
                     Correcao::Entrar => kalango_proc::command(kalangod_bin()).args(["conector", "entrar"]).arg(&caminho).status().map(|_| ()).map_err(|e| e.to_string()),
                 }, move |r| {
@@ -1322,6 +1344,24 @@ fn testar(manifesto: &std::path::Path) -> Result<Vec<Value>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connectors_are_off_while_their_state_cannot_be_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("conectores");
+        std::fs::create_dir(&dir).unwrap();
+        for n in ["correio", "agenda"] {
+            std::fs::write(dir.join(format!("{n}.toml")), "").unwrap();
+        }
+        assert!(is_on(&state_at(&dir), "correio"), "never turned off");
+        set_on_at(&dir, "correio", false);
+        assert!(!is_on(&state_at(&dir), "correio") && is_on(&state_at(&dir), "agenda"));
+        std::fs::write(dir.with_extension("json"), r#"{"correio": {"lig"#).unwrap();
+        assert!(!is_on(&state_at(&dir), "correio") && !is_on(&state_at(&dir), "agenda"));
+        // turning one on does not turn on the one she had off
+        set_on_at(&dir, "agenda", true);
+        assert!(!is_on(&state_at(&dir), "correio") && is_on(&state_at(&dir), "agenda"));
+    }
 
     #[test]
     fn names_and_import() {

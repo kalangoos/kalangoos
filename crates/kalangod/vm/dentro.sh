@@ -12,13 +12,14 @@ sed -i 's/^memoria_mb = .*/memoria_mb = 512/; s/^tempo_s = .*/tempo_s = 60/' /et
 modprobe loop 2>/dev/null; modprobe btrfs 2>/dev/null
 # um cofre de arquivo do usuário (a guarda precisa protegê-lo de agentes)
 mkdir -p /home/home/.local/share/kalango && echo '{"x":"segredo"}' > /home/home/.local/share/kalango/cofre.json && chown -R 1000:1000 /home/home/.local/share/kalango && chmod 600 /home/home/.local/share/kalango/cofre.json
-# para parte_pastas: um disco de "outro sistema" (um arquivo, um dispositivo e uma pasta que é um link para fora do disco),
-# pastas do root que nada pode mudar, um VirtualDesk de mentira (só grava o arquivo pedido) e o navegador dos agentes
-mkdir -p /etc/vm-prova-importar /etc/vm-prova-copias /etc/vm-prova-segredo /home/home/vm-disco/etc /home/home/vm-disco/home/ana/Documentos/sub /home/home/casa
+# para parte_pastas: um disco de outro sistema (com um arquivo, um dispositivo e uma pasta que é um link para fora do disco),
+# pastas do root que nada pode mudar, um VirtualDesk de mentira (só grava o arquivo pedido) e o navegador dos agentes, quando há um
+mkdir -p /etc/vm-prova-importar /etc/vm-prova-copias /etc/vm-prova-segredo /home/home/vm-disco/etc /home/home/vm-disco/home/ana/Documentos/sub
 echo segredo > /etc/vm-prova-segredo/segredo.txt; chmod 700 /etc/vm-prova-segredo
 echo 'NAME="Outro"' > /home/home/vm-disco/etc/os-release; echo carta > /home/home/vm-disco/home/ana/Documentos/sub/carta.txt
 mknod /home/home/vm-disco/home/ana/Documentos/disco b 7 0; ln -s /etc/vm-prova-segredo /home/home/vm-disco/home/ana/Imagens
-chown 1000:1000 /home/home/casa
+truncate -s 5G /run/vm-disco.img; echo ',,L' | sfdisk -q /run/vm-disco.img
+L=$(losetup -fP --show /run/vm-disco.img); export VM_DISCO="${L}p1"; mkfs.ext4 -q -E lazy_itable_init=1,lazy_journal_init=1 -d /home/home/vm-disco "$VM_DISCO"
 cat > /usr/bin/kalango-virtualdesk <<'VD'
 #!/usr/bin/python3 -I
 import json, sys
@@ -26,9 +27,13 @@ if sys.argv[2] == "vm.copiar_arquivo": open(json.loads(sys.argv[3])["para"], "w"
 print(json.dumps({"pedir": False, "valor": {}, "resumo": "copiado"}))
 VD
 chmod 755 /usr/bin/kalango-virtualdesk
-MOLI="${MOLI:-$D/../../../poc/.deps/moli/moli}"; [ -f "$MOLI" ] || MOLI=/usr/bin/true
-export KALANGOD_IMPORTAR_RAIZ=/home/home/vm-disco KALANGOD_MOLI="$MOLI"
-"$K" servir --config /etc/kalango/kalangod.toml > /tmp/kalangod.log 2>&1 &
+# (o navegador, num lugar em que só o root grava: uma variável não o diz a um serviço do root)
+MOLI="${MOLI:-$D/../../../poc/.deps/moli/moli}"; if [ -f "$MOLI" ]; then install -m 755 "$MOLI" /usr/local/bin/moli; export VM_MOLI=1; fi
+# (como quem o subisse do terminal da pessoa, na pasta dela: nada disto pode chegar ao que o kalangod roda como root)
+cd /home/home
+PATH="/home/home/.local/bin:$PATH" HOME=/home/home GI_TYPELIB_PATH=/home/home/tl PYTHONPATH=/home/home/py \
+  KALANGO_FLATPAK=/home/home/vm-flatpak KALANGOD_MOLI=/home/home/vm-moli KALANGO_QUALQUER=/home/home/vm-x "$K" servir --config /etc/kalango/kalangod.toml > /tmp/kalangod.log 2>&1 &
+cd /
 for i in $(seq 100); do [ -S /run/kalango/mcp.sock ] && break; sleep 0.1; done
 sleep 1
 echo "--- kalangod:"; head -5 /tmp/kalangod.log

@@ -125,14 +125,22 @@ pub fn vm_call(tool: &str, args: Value, done: impl FnOnce(Result<Value, String>)
 }
 
 /// Opens Kalango VirtualDesk (where the machines are made and changed).
-/// The VirtualDesk program, found as kalangod finds it: `$KALANGO_VIRTUALDESK`, the system's, ~/.local/bin, the PATH.
+/// The VirtualDesk program, found as kalangod finds it. The system's kalangod (root) uses only the system's; one the
+/// person runs also takes `$KALANGO_VIRTUALDESK`, ~/.local/bin and the PATH.
 pub fn virtualdesk_program() -> Option<std::path::PathBuf> {
+    virtualdesk_for(crate::servicos::kalangod_is_root())
+}
+
+fn virtualdesk_for(root_service: bool) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
+    let system = ["/usr/bin/kalango-virtualdesk", "/usr/local/bin/kalango-virtualdesk"].map(PathBuf::from);
+    if root_service {
+        return system.into_iter().find(|p| p.is_file());
+    }
     if let Some(p) = std::env::var_os("KALANGO_VIRTUALDESK").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
     }
-    let fixed = [PathBuf::from("/usr/bin/kalango-virtualdesk"), PathBuf::from("/usr/local/bin/kalango-virtualdesk"), gtk::glib::home_dir().join(".local/bin/kalango-virtualdesk")];
-    if let Some(p) = fixed.into_iter().find(|p| p.is_file()) {
+    if let Some(p) = system.into_iter().chain([gtk::glib::home_dir().join(".local/bin/kalango-virtualdesk")]).find(|p| p.is_file()) {
         return Some(p);
     }
     std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("kalango-virtualdesk")).find(|p| p.is_file()))
@@ -539,7 +547,8 @@ mod tests {
         let bin = dir.join("kalango-virtualdesk");
         std::fs::write(&bin, "").unwrap();
         std::env::set_var("KALANGO_VIRTUALDESK", &bin);
-        assert_eq!(virtualdesk_program(), Some(bin));
+        assert_eq!(virtualdesk_for(false), Some(bin.clone()));
+        assert_ne!(virtualdesk_for(true), Some(bin), "the system's kalangod would not use it");
         std::env::remove_var("KALANGO_VIRTUALDESK");
         let _ = std::fs::remove_dir_all(&dir);
     }

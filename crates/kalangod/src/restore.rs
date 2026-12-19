@@ -47,7 +47,7 @@ pub fn fs_of(p: &Path) -> String {
 }
 
 pub fn which(cmd: &str) -> bool {
-    std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file())).unwrap_or(false)
+    crate::trusted::variable("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file())).unwrap_or(false)
 }
 
 fn run(prog: &str, args: &[&str]) -> Result<String, String> {

@@ -557,7 +557,7 @@ impl Entrada {
                 match g.iniciar(&s.cmd, &env).map_err(|e| (false, e))? {
                     greetd::Resposta::Sucesso => {
                         let _ = std::fs::create_dir_all(ultimo_path().parent().unwrap_or(&ultimo_path()));
-                        let _ = std::fs::write(ultimo_path(), serde_json::json!({"usuario": p.usuario, "sessao": s.id}).to_string());
+                        let _ = kalango_files::replace(ultimo_path(), serde_json::json!({"usuario": p.usuario, "sessao": s.id}).to_string());
                         Ok(())
                     }
                     greetd::Resposta::Erro { texto, .. } => Err((false, texto)),

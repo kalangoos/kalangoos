@@ -32,6 +32,7 @@ static ENGLISH_FOR_TESTS: extern "C" fn() = {
 
 mod allowlist;
 mod approval;
+mod apt;
 mod cofre;
 mod d1_marks;
 mod remoto;
@@ -51,6 +52,7 @@ mod server;
 mod startup;
 mod timeline;
 mod tools;
+mod trusted;
 
 use kalango_i18n::{tr, trf};
 use serde_json::{json, Value};
@@ -59,7 +61,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
 fn socket_path() -> PathBuf {
-    std::env::var_os("KALANGOD_SOCKET").map(PathBuf::from).unwrap_or_else(|| "/run/kalango/mcp.sock".into())
+    crate::trusted::variable("KALANGOD_SOCKET").map(PathBuf::from).unwrap_or_else(|| "/run/kalango/mcp.sock".into())
 }
 
 fn rpc(method: &str, params: Value) -> Result<Value, String> {
@@ -105,19 +107,22 @@ fn main() {
         ["__mind", sock, ms] => tools::conhecimento::helper_main(sock, ms),
         ["__tarefa", plano] => limits::task_main(plano),
         ["servir", rest @ ..] => {
+            // (a relative path on the command line is from where kalangod was started, which it leaves)
+            let started_in = std::env::current_dir().unwrap_or_else(|_| "/".into());
+            trusted::clean_environment();
             let mut cfg = policy::Config::system_default();
             let mut i = 0;
             while i < rest.len() {
                 match rest[i] {
                     "--config" => {
-                        cfg = policy::Config::load(std::path::Path::new(rest.get(i + 1).copied().unwrap_or(""))).unwrap_or_else(|e| {
+                        cfg = policy::Config::load(&started_in.join(rest.get(i + 1).copied().unwrap_or(""))).unwrap_or_else(|e| {
                             eprintln!("kalangod: {e}");
                             std::process::exit(2)
                         });
                         i += 1;
                     }
                     "--dev" => {
-                        cfg = policy::Config::dev(std::path::Path::new(rest.get(i + 1).copied().unwrap_or("/tmp/kalangod")));
+                        cfg = policy::Config::dev(&started_in.join(rest.get(i + 1).copied().unwrap_or("/tmp/kalangod")));
                         i += 1;
                     }
                     "--simular" => cfg.dry_run = true,
@@ -168,12 +173,7 @@ fn main() {
                 })
             }
         }
-        ["cofre", "listar"] => {
-            for n in cofre::list() {
-                println!("{n}");
-            }
-            Ok(())
-        }
+        ["cofre", "listar"] => cofre::list().map(|names| names.iter().for_each(|n| println!("{n}"))),
         ["tela", acao @ ("pessoa" | "parar" | "estado")] => rpc("kalango/tela", json!({"acao": acao})).map(|v| println!("{v}")),
         ["quem"] => rpc("kalango/quem", json!({})).map(|v| println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default())),
         ["ferramentas"] => rpc("tools/list", json!({})).map(|v| {

@@ -70,10 +70,18 @@ fn escape(v: &str) -> String {
 
 /// A new event in one of KalangoOS's own calendars (the file made when needed); its UID.
 pub fn add(calendar: &str, title: &str, (y, m, d): (i32, i32, i32), start: u32, end: u32) -> std::io::Result<String> {
-    let f = own_file(calendar);
     std::fs::create_dir_all(own_dir())?;
+    add_to(&own_file(calendar), calendar, title, (y, m, d), start, end)
+}
+
+fn add_to(f: &Path, calendar: &str, title: &str, (y, m, d): (i32, i32, i32), start: u32, end: u32) -> std::io::Result<String> {
     let name = OWN.iter().find(|(id, _)| *id == calendar).map(|(_, n)| kalango_i18n::tr(n)).unwrap_or(calendar);
-    let mut text = std::fs::read_to_string(&f).unwrap_or_else(|_| format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//KalangoOS//Calendario//PT\r\nX-WR-CALNAME:{}\r\nEND:VCALENDAR\r\n", escape(name)));
+    let mut text = match std::fs::read_to_string(f) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//KalangoOS//Calendario//PT\r\nX-WR-CALNAME:{}\r\nEND:VCALENDAR\r\n", escape(name)),
+        // (her events are in there: never an empty calendar over them)
+        Err(e) => return Err(e),
+    };
     let uid = format!("{}-{}@kalangoos", glib::monotonic_time(), std::process::id());
     let now = glib::DateTime::now_utc().ok().and_then(|t| t.format("%Y%m%dT%H%M%SZ").ok()).map(|s| s.to_string()).unwrap_or_default();
     let ev = format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:{now}\r\nDTSTART:{}\r\nDTEND:{}\r\nSUMMARY:{}\r\nEND:VEVENT\r\n",
@@ -82,7 +90,7 @@ pub fn add(calendar: &str, title: &str, (y, m, d): (i32, i32, i32), start: u32, 
         Some(i) => text.insert_str(i, &ev),
         None => text.push_str(&ev),
     }
-    std::fs::write(&f, text)?;
+    kalango_files::replace(f, text)?;
     Ok(uid)
 }
 
@@ -116,7 +124,7 @@ fn rewrite(file: &Path, uid: &str, f: impl Fn(Vec<String>) -> Option<Vec<String>
             out.push(l);
         }
     }
-    std::fs::write(file, out.join("\r\n") + "\r\n")?;
+    kalango_files::replace(file, out.join("\r\n") + "\r\n")?;
     Ok(done)
 }
 
@@ -332,6 +340,22 @@ BEGIN:VEVENT\r\nSUMMARY:Revisar PR do\r\n  lunar-shell\r\nDTSTART:20261115T21000
 BEGIN:VEVENT\r\nSUMMARY:Feriado\r\nDTSTART;VALUE=DATE:20261115\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nSUMMARY:Cancelado\r\nSTATUS:CANCELLED\r\nDTSTART:20261115T100000\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nSUMMARY:Outro dia\r\nDTSTART:20261116T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    /// A new event goes over the ones there are; a calendar that cannot be read is not started again over her events.
+    #[test]
+    fn a_new_event_never_empties_a_calendar() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("pessoal.ics");
+        for title in ["Dentista", "Reunião"] {
+            add_to(&f, "pessoal", title, (2026, 12, 20), 540, 600).unwrap();
+        }
+        let text = std::fs::read_to_string(&f).unwrap();
+        assert_eq!((text.matches("BEGIN:VEVENT").count(), text.matches("BEGIN:VCALENDAR").count()), (2, 1));
+        let broken = [text.as_bytes(), &[0xff, 0xfe]].concat();
+        std::fs::write(&f, &broken).unwrap();
+        assert!(add_to(&f, "pessoal", "Outro", (2026, 12, 21), 540, 600).is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), broken, "as it was");
+    }
 
     #[test]
     fn the_events_of_a_day() {

@@ -203,6 +203,15 @@ pub fn safe_name(v: &str) -> Result<&str, String> {
     if ok { Ok(v) } else { Err(kalango_i18n::trf("invalid name: {v}", &[("v", format!("{v:?}"))])) }
 }
 
+/// A unit systemd already has, never a path: `systemctl enable` takes `/home/ana/x.service`. The person would be approving
+/// what reads as a service, from a file an agent can write (and change after the approval). (Packages: `crate::apt`.)
+pub fn unit_name(v: &str) -> Result<&str, String> {
+    if v.contains('/') {
+        return Err(kalango_i18n::trf("invalid name: {v}", &[("v", format!("{v:?}"))]));
+    }
+    safe_name(v)
+}
+
 /// Executa (ou, em simulação, só descreve) um comando que muda o sistema.
 pub fn act(c: &Ctx, prog: &str, args: &[&str]) -> Result<String, String> {
     if c.cfg.dry_run {

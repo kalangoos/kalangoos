@@ -50,7 +50,7 @@ const BROWSERS: &[(&str, &str, &str)] = &[
 ];
 
 fn test_root() -> Option<PathBuf> {
-    std::env::var_os("KALANGOD_IMPORTAR_RAIZ").map(PathBuf::from).filter(|p| p.is_dir())
+    crate::trusted::variable("KALANGOD_IMPORTAR_RAIZ").map(PathBuf::from).filter(|p| p.is_dir())
 }
 
 /// A partition of another system: ext4/btrfs/xfs (Linux) or NTFS (Windows), not this system's own.
@@ -204,7 +204,7 @@ fn write_status(uid: u32, v: &Value) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(f, v.to_string());
+    let _ = kalango_files::replace_state(f, v.to_string());
 }
 
 fn status(c: &Ctx, _: &Value) -> Result<Out, String> {

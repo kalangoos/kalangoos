@@ -234,7 +234,7 @@ pub fn sample_power() {
                 if let Some(d) = p.parent() {
                     let _ = std::fs::create_dir_all(d);
                 }
-                let _ = std::fs::write(&p, text);
+                let _ = kalango_files::replace_state(&p, text);
                 sample = Some(w);
             }
         }

@@ -2,7 +2,8 @@
 //!
 //! Guarda no chaveiro do sistema (Secret Service, o mesmo do GNOME, via `secret-tool`), que fica criptografado e
 //! destrancado com a sessão. Sem chaveiro (servidor, VM, teste), usa um arquivo 0600 em
-//! `~/.local/share/kalango/cofre.json`, que é pasta protegida: nenhum agente nem conector o alcança.
+//! `~/.local/share/kalango/cofre.json`, protegido: nenhum agente nem conector o alcança, nem a pasta `cofre.json.d` ao lado,
+//! onde ficam a trava e o arquivo temporário de cada gravação (que tem todos os segredos).
 //! `KALANGO_COFRE=arquivo|chaveiro` força o modo.
 //!
 //! Os manifestos de conector citam segredos como `cofre:NOME`; o valor só é lido na hora de subir o conector e só
@@ -11,8 +12,8 @@
 use kalango_i18n::{tr, trf};
 use serde_json::{Map, Value};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 fn valid(nome: &str) -> Result<&str, String> {
@@ -26,33 +27,41 @@ enum Modo {
 }
 
 fn modo() -> Modo {
-    match std::env::var("KALANGO_COFRE").as_deref() {
-        Ok("arquivo") => Modo::Arquivo,
-        Ok("chaveiro") => Modo::Chaveiro,
-        _ if crate::restore::which("secret-tool") && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() => Modo::Chaveiro,
+    match crate::trusted::text("KALANGO_COFRE").as_deref() {
+        Some("arquivo") => Modo::Arquivo,
+        Some("chaveiro") => Modo::Chaveiro,
+        _ if crate::restore::which("secret-tool") && crate::trusted::variable("DBUS_SESSION_BUS_ADDRESS").is_some() => Modo::Chaveiro,
         _ => Modo::Arquivo,
     }
 }
 
 pub fn file() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
+    let base = crate::trusted::variable("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(crate::trusted::variable("HOME").unwrap_or_default()).join(".local/share"));
     base.join("kalango/cofre.json")
 }
 
-fn read_file() -> Map<String, Value> {
-    std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+/// (an error when the file is there and cannot be read: a change would write it again without the other secrets)
+fn read_file(f: &Path) -> Result<Map<String, Value>, String> {
+    match kalango_files::read_json(f) {
+        Ok(Some(Value::Object(m))) => Ok(m),
+        Ok(_) => Ok(Map::new()),
+        Err(e) => Err(format!("{}: {e}", f.display())),
+    }
 }
 
-fn write_file(m: &Map<String, Value>) -> Result<(), String> {
-    let f = file();
+fn change_file(f: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let dir = f.parent().unwrap();
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-    let tmp = f.with_extension("tmp");
-    let mut h = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
-    h.write_all(serde_json::to_string_pretty(m).unwrap().as_bytes()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &f).map_err(|e| e.to_string())
+    kalango_files::Secrets::at(f).change(change).map_err(|e| format!("{}: {e}", f.display()))
+}
+
+/// Takes away the temporary file a killed process may have left.
+pub fn sweep() {
+    if let Err(e) = kalango_files::Secrets::at(file()).sweep() {
+        eprintln!("kalangod: {}: {e}", file().display());
+    }
 }
 
 fn secret_tool(args: &[&str], input: Option<&str>) -> Result<String, String> {
@@ -78,9 +87,9 @@ pub fn put(nome: &str, valor: &str) -> Result<&'static str, String> {
             Ok(tr("system keyring"))
         }
         Modo::Arquivo => {
-            let mut m = read_file();
-            m.insert(nome.into(), Value::String(valor.into()));
-            write_file(&m)?;
+            change_file(&file(), |m| {
+                m.insert(nome.into(), Value::String(valor.into()));
+            })?;
             Ok(tr("protected file"))
         }
     }
@@ -93,7 +102,7 @@ pub fn get(nome: &str) -> Result<Option<String>, String> {
     let nome = valid(nome)?;
     Ok(match modo() {
         Modo::Chaveiro => secret_tool(&["lookup", "app", "kalango", "nome", nome], None).ok().filter(|v| !v.is_empty()),
-        Modo::Arquivo => read_file().get(nome).and_then(Value::as_str).map(str::to_string),
+        Modo::Arquivo => read_file(&file())?.get(nome).and_then(Value::as_str).map(str::to_string),
     })
 }
 
@@ -105,26 +114,26 @@ pub fn delete(nome: &str) -> Result<bool, String> {
             let _ = secret_tool(&["clear", "app", "kalango", "nome", nome], None);
         }
         Modo::Arquivo => {
-            let mut m = read_file();
-            m.remove(nome);
-            write_file(&m)?;
+            change_file(&file(), |m| {
+                m.remove(nome);
+            })?;
         }
     }
     Ok(existed)
 }
 
 /// Nomes dos segredos guardados (nunca os valores).
-pub fn list() -> Vec<String> {
+pub fn list() -> Result<Vec<String>, String> {
     let mut v: Vec<String> = match modo() {
         // o secret-tool põe os atributos na saída de erro (e os valores na padrão, que são descartados)
         Modo::Chaveiro => kalango_proc::command("secret-tool").args(["search", "--all", "app", "kalango"]).stdin(Stdio::null()).output()
             .map(|o| String::from_utf8_lossy(&o.stderr).lines().filter_map(|l| l.strip_prefix("attribute.nome = ").map(str::to_string)).collect())
-            .unwrap_or_default(),
-        Modo::Arquivo => read_file().keys().cloned().collect(),
+            .map_err(|e| format!("secret-tool: {e}"))?,
+        Modo::Arquivo => read_file(&file())?.keys().cloned().collect(),
     };
     v.sort();
     v.dedup();
-    v
+    Ok(v)
 }
 
 /// Troca `cofre:NOME` pelo valor guardado; outros valores passam como estão.
@@ -161,4 +170,27 @@ pub fn read_secret_stdin() -> Result<String, String> {
         return Err(tr("empty value").into());
     }
     Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vault_that_cannot_be_read_is_not_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("kalango/cofre.json");
+        let put = |k: &str| change_file(&f, |m| {
+            m.insert(k.into(), "valor".into());
+        });
+        put("um").unwrap();
+        put("dois").unwrap();
+        assert_eq!(read_file(&f).unwrap().len(), 2);
+        assert_eq!(f.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        let whole = std::fs::read_to_string(&f).unwrap();
+        let half = &whole[..whole.len() / 2];
+        std::fs::write(&f, half).unwrap();
+        assert!(read_file(&f).is_err() && put("tres").is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), half, "the other secrets may still be taken from it");
+    }
 }
