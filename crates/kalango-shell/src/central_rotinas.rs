@@ -734,8 +734,7 @@ mod tests {
     #[test]
     fn central_rotinas_gtk_a_routine_is_hers_only_when_she_typed_it() {
         use crate::rotinas::{Gatilho, Rotinas};
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         use gtk::prelude::*;

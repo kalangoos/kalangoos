@@ -618,8 +618,7 @@ mod tests {
     #[test]
     fn requests_retry_and_pages_freed() {
         let _g = crate::latex_pdf::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        if gtk::init().is_err() {
-            eprintln!("(sem tela: o teste do GTK não roda)");
+        if !crate::gtk_test::started() {
             return;
         }
         let dir = crate::latex_pdf::tests::temp("blocos");

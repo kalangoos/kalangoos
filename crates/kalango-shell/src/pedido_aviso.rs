@@ -239,8 +239,7 @@ mod tests {
     /// `KALANGO_TESTE_GTK=1`, under `xvfb-run`.)
     #[test]
     fn pedido_aviso_gtk_allow_never_answers_a_warned_request() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         let opened = std::rc::Rc::new(std::cell::Cell::new(0));

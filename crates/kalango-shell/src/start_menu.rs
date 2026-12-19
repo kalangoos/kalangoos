@@ -413,8 +413,7 @@ mod tests {
     /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- --test-threads=1 start_menu_gtk`
     #[test]
     fn start_menu_gtk_asks_a_pasted_search_as_not_hers() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         let e = gtk::Entry::new();
