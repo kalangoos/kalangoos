@@ -8,7 +8,9 @@
 //! Placeholders are named: `trf("{n} requests", &[("n", n.to_string())])`. Every catalog has the same keys as
 //! `pt_BR.json` (the tests say which are missing; `scripts/i18n-faltando.py` lists and applies them).
 
+mod packages;
 mod safe;
+pub use packages::package_changes;
 pub use safe::{is_hidden, safe_lines, safe_prose, safe_text};
 
 use std::collections::HashMap;
@@ -675,7 +677,7 @@ mod tests {
     fn catalog_is_complete_and_has_no_leftovers() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut used = BTreeSet::new();
-        let mut files = Vec::new();
+        let mut files = vec![root.join("kalango-i18n/src/packages.rs")];
         let mut dirs: Vec<_> = ["kalango-shell", "kalango-aprovacao", "kalangod", "kalango-agente", "kalango-entrada", "kalango-instalador", "kalango-d1", "kalango-craft", "kalango-modelos"].iter().map(|k| root.join(k).join("src")).collect();
         while let Some(d) = dirs.pop() {
             for e in std::fs::read_dir(d).unwrap().flatten() {

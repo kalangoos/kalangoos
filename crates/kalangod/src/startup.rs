@@ -778,7 +778,7 @@ mod tests {
         let since = std::time::Instant::now();
         assert_eq!(within(3), "");
         let took = since.elapsed().as_secs();
-        assert!((3..120).contains(&took), "{took} s");
+        assert!((3..25).contains(&took), "{took} s");
         let child: i32 = std::fs::read_to_string(d.path().join("child")).unwrap().trim().parse().unwrap();
         // (killed with its group; whoever inherits it may take a moment to collect it, and a dead one has no start time)
         assert!((0..500).any(|_| { std::thread::sleep(std::time::Duration::from_millis(10)); crate::peer::start_time(child).is_none() }), "what it started stayed");

@@ -11,7 +11,7 @@ use kalango_i18n::{tr, trf};
 use crate::peer::Peer;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -113,6 +113,20 @@ pub struct Standing {
     /// canonical JSON of the arguments
     pub args: String,
     pub criado: u64,
+    /// for packages, the repository each one came from when the person answered
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sources: BTreeMap<String, String>,
+}
+
+impl Standing {
+    /// Whether the packages come from where they came. One that was not there (an update of everything) may come from any
+    /// of those repositories. (An answer from before this was kept: only from Ubuntu's.)
+    fn same_sources(&self, now: &BTreeMap<String, String>) -> bool {
+        now.iter().all(|(name, from)| match self.sources.get(name) {
+            Some(then) => then == from,
+            None => from == "ubuntu" || self.sources.values().any(|s| s == from),
+        })
+    }
 }
 
 #[derive(Default)]
@@ -277,6 +291,26 @@ impl Approvals {
         self.inner.lock().unwrap().standing.iter().any(|s| s.uid == uid && s.exe == exe && s.tool == tool && s.args == a)
     }
 
+    /// As `is_standing`, for a request that changes packages: they also come from where they came.
+    pub fn is_standing_for(&self, uid: u32, exe: &str, tool: &str, args: &Value, sources: &BTreeMap<String, String>) -> bool {
+        let a = canonical(args);
+        self.inner.lock().unwrap().standing.iter().any(|s| s.uid == uid && s.exe == exe && s.tool == tool && s.args == a && s.same_sources(sources))
+    }
+
+    /// Takes back the "always" of this request, if there is one: it did something the person had not been shown.
+    pub fn forget(&self, uid: u32, exe: &str, tool: &str, args: &Value) -> bool {
+        let a = canonical(args);
+        let mut g = self.inner.lock().unwrap();
+        let had = g.standing.len();
+        g.standing.retain(|s| !(s.uid == uid && s.exe == exe && s.tool == tool && s.args == a));
+        let (gone, all) = (g.standing.len() < had, g.standing.clone());
+        drop(g);
+        if gone {
+            self.save(&all);
+        }
+        gone
+    }
+
     /// The person's "always" answers (all of them for root).
     pub fn standing_for(&self, uid: u32) -> Vec<Standing> {
         self.inner.lock().unwrap().standing.iter().filter(|s| uid == 0 || s.uid == uid).cloned().collect()
@@ -432,10 +466,11 @@ impl Approvals {
         if always && (p.level == "pasta" || alt) {
             g.always.insert(id);
         } else if always {
-            let s = Standing { uid: p.uid, exe: p.exe.clone(), tool: p.tool.clone(), args: canonical(&p.args), criado: crate::timeline::now() };
-            if !g.standing.contains(&s) {
-                g.standing.push(s);
-            }
+            let s = Standing { uid: p.uid, exe: p.exe.clone(), tool: p.tool.clone(), args: canonical(&p.args), criado: crate::timeline::now(),
+                sources: p.cartao.as_ref().and_then(|c| serde_json::from_value(c["fontes"].clone()).ok()).unwrap_or_default() };
+            // (given again: the packages come from somewhere else now)
+            g.standing.retain(|o| !(o.uid == s.uid && o.exe == s.exe && o.tool == s.tool && o.args == s.args));
+            g.standing.push(s);
             saved = Some(g.standing.clone());
         }
         self.cv.notify_all();
@@ -505,6 +540,37 @@ mod decision_tests {
 
     fn json_null() -> Value {
         Value::Null
+    }
+
+    #[test]
+    fn an_always_for_packages_holds_only_while_they_come_from_the_same_place() {
+        let a = Approvals::default();
+        let args = serde_json::json!({"nomes": ["x"]});
+        let from = |v: &[(&str, &str)]| v.iter().map(|(n, s)| (n.to_string(), s.to_string())).collect::<BTreeMap<_, _>>();
+        let holds = |v: &[(&str, &str)]| a.is_standing_for(1000, "/usr/bin/agente", "pacotes.instalar", &args, &from(v));
+        let always = |sources: Value| {
+            let p = Pending {
+                id: 7, tool: "pacotes.instalar".into(), level: "sistema".into(), args: args.clone(), caller: "agente".into(), uid: 1000, pid: 4000, reason: "x".into(), descricao: String::new(),
+                efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(), decision: None, startup: None, de_fora: false, no_always: false, cartao: Some(serde_json::json!({"fontes": sources})),
+            };
+            {
+                let mut g = a.inner.lock().unwrap();
+                g.pending.insert(7, p);
+                g.askers.insert(7, Asker::new(|| true));
+            }
+            a.decide(7, true, true, &peer(1, 1000), false, &["/usr/bin/kalango-aprovacao".into()], Duration::from_secs(1)).unwrap();
+        };
+        assert!(!holds(&[("x", "ubuntu")]));
+        always(serde_json::json!({"x": "ubuntu"}));
+        assert!(holds(&[("x", "ubuntu")]) && holds(&[]) && !holds(&[("x", "example.org/repo")]));
+        always(serde_json::json!({"x": "example.org/repo"}));
+        assert!(holds(&[("x", "example.org/repo")]) && !holds(&[("x", "ubuntu")]) && !holds(&[("x", "example.net/repo")]));
+        assert_eq!(a.standing_for(1000).len(), 1, "the new answer takes the place of the old one");
+        assert!(holds(&[("new", "example.org/repo")]) && !holds(&[("new", "example.net/repo")]), "a package that was not in it");
+        assert!(a.forget(1000, "/usr/bin/agente", "pacotes.instalar", &args) && !holds(&[]) && !a.forget(1000, "/usr/bin/agente", "pacotes.instalar", &args));
+        // (kept by an earlier version, without saying where from)
+        let old: Standing = serde_json::from_str(r#"{"uid": 1, "exe": "e", "tool": "t", "args": "{}", "criado": 1}"#).unwrap();
+        assert!(old.same_sources(&from(&[("x", "ubuntu")])) && !old.same_sources(&from(&[("x", "example.org")])));
     }
 
     /// What a call of a conversation that read from outside asks carries the mark and refuses "always", whoever built

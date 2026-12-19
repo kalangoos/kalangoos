@@ -42,6 +42,9 @@ VD
 chmod 755 /usr/bin/kalango-virtualdesk
 # (o navegador, num lugar em que só o root grava: uma variável não o diz a um serviço do root)
 MOLI="${MOLI:-$D/../../../poc/.deps/moli/moli}"; if [ -f "$MOLI" ]; then install -m 755 "$MOLI" /usr/local/bin/moli; export VM_MOLI=1; fi
+# (uma volta a um ponto que o kalangod de antes não chegou a terminar)
+mkdir -p /var/lib/kalango/restaurando/p-vm/etc
+echo '{"ponto":"p-vm","anterior":"p-antes","pedido":{"uid":1000,"pid":1,"quem":"vm"}}' > /var/lib/kalango/restauracao-em-andamento.json
 # (como quem o subisse do terminal da pessoa, na pasta dela: nada disto pode chegar ao que o kalangod roda como root)
 cd /home/home
 PATH="/home/home/.local/bin:$PATH" HOME=/home/home GI_TYPELIB_PATH=/home/home/tl PYTHONPATH=/home/home/py \

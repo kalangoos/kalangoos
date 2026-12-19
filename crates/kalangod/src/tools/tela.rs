@@ -808,7 +808,7 @@ for line in sys.stdin:
             has_tty: false,
         };
         let rule = CallerRule { name: "t".into(), uid: None, exe_prefix: None, cgroup_prefix: None, max_level: Level::Total, allowed_paths: vec![] };
-        let ctx = Ctx { cfg: &st.cfg, peer: &peer, rule: &rule, timeline: &st.timeline, lan: None, state: Some(&st), startup_ok: vec![] };
+        let ctx = Ctx { cfg: &st.cfg, peer: &peer, rule: &rule, timeline: &st.timeline, lan: None, state: Some(&st), startup_ok: vec![], apt: None };
         let r = tool(&ctx, &args);
         let _ = compositor.kill();
         let _ = compositor.wait();
