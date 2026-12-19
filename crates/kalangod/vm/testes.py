@@ -88,6 +88,56 @@ def parte_agente():
     check("auditoria de escrita", any(e["tool"] == "auditoria.escrita" and e["args"]["nome"] == "kalango-vm-teste.txt" for e in tl))
     return c
 
+def parte_pastas():
+    """Como uid 1000: uma pasta ou um link que a pessoa deixou no caminho não leva o kalangod a gravar, criar ou dar nada como root."""
+    import shutil, struct
+    casa, estado = "/home/home", "/home/home/.local/state/kalango"
+    def troca_por_link(nome, alvo):
+        os.makedirs(estado, exist_ok=True)
+        if os.path.lexists(f"{estado}/{nome}"): shutil.rmtree(f"{estado}/{nome}")
+        os.symlink(alvo, f"{estado}/{nome}")
+    c = Cliente()
+    # o navegador dos agentes: as pastas com os nomes que ele usava já existem, com um link no lugar do registro de erros
+    pid = struct.unpack("3i", c.s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+    for n in range(1, 6):
+        os.makedirs(f"/tmp/kalango-navegador-vivo-{pid}-{n}"); os.symlink("/etc/vm-prova-navegador", f"/tmp/kalango-navegador-vivo-{pid}-{n}/moli.err")
+    r = c.rpc("kalango/navegador", {"acao": "html", "conteudo": "<h1>ola</h1>"}); (r.get("result") or {}).pop("foto", None)
+    check("o navegador não grava como root por uma pasta da pessoa em /tmp", not os.path.exists("/etc/vm-prova-navegador"), r)
+    if os.environ.get("VM_MOLI"):
+        check("o navegador abre a página", bool(r.get("result")), r)
+        ds = [d for d in os.listdir("/tmp") if d.startswith("kalango-navegador-vivo-") and not d.startswith(f"kalango-navegador-vivo-{pid}-")] or [f"kalango-navegador-vivo-{pid}-1"]
+        st = os.stat(f"/tmp/{ds[0]}")
+        check("a pasta do navegador é da pessoa, 0700, com um nome imprevisível", len(ds) == 1 and st.st_uid == 1000 and st.st_mode & 0o777 == 0o700 and not ds[0].startswith(f"kalango-navegador-vivo-{pid}-"), ds)
+        c.rpc("kalango/navegador", {"acao": "fechar"})
+        check("a pasta do navegador some ao fechar", not os.path.exists(f"/tmp/{ds[0]}"), ds)
+    # um arquivo que sai de uma máquina virtual
+    copiar = lambda nome: c.call("vm.copiar_arquivo", {"id": "x", "de": "/x", "para": f"{casa}/Documentos/{nome}", "sentido": "da_maquina"}, aprovar=True)
+    os.makedirs(f"{casa}/Documentos", exist_ok=True)
+    r = copiar("vm-copia-1.txt"); p = f"{casa}/Documentos/vm-copia-1.txt"
+    check("um arquivo que sai da máquina chega, com o dono certo", os.path.exists(p) and open(p).read() == "copiado" and os.stat(p).st_uid == 1000, r)
+    check("nada sobra da cópia", os.listdir(f"{estado}/vm-copias") == [], os.listdir(f"{estado}/vm-copias"))
+    antes = os.stat("/etc/vm-prova-copias").st_mtime_ns
+    troca_por_link("vm-copias", "/etc/vm-prova-copias")
+    r = copiar("vm-copia-2.txt")
+    check("a cópia de uma máquina não cria pastas do root por um link", os.stat("/etc/vm-prova-copias").st_mtime_ns == antes, r)
+    # o que vem de outro sistema
+    def importa():
+        r = c.call("importar.copiar", {"dispositivo": os.environ["VM_DISCO"], "usuario": "ana"}, aprovar=True)
+        for _ in range(100):
+            e = v(c.call("importar.estado"))
+            if e.get("fase") == "terminou": break
+            time.sleep(0.1)
+        return r, e
+    r = importa(); d = f"{casa}/Documentos"
+    ok = os.path.exists(f"{d}/sub/carta.txt")
+    check("os arquivos de outro sistema chegam, da pessoa", ok and all(os.stat(x).st_uid == 1000 for x in (f"{d}/sub", f"{d}/sub/carta.txt")), r)
+    check("um dispositivo do outro disco não é criado na casa", ok and not os.path.lexists(f"{d}/disco"), r)
+    check("um link do outro disco para fora dele não traz arquivos deste computador", not os.path.exists(f"{casa}/Imagens/segredo.txt"), r)
+    check("nada sobra da importação", os.listdir(f"{estado}/importar") == [], os.listdir(f"{estado}/importar"))
+    troca_por_link("importar", "/etc/vm-prova-importar")
+    r = importa(); st = os.stat("/etc/vm-prova-importar")
+    check("a importação não dá à pessoa uma pasta do root por um link", st.st_uid == 0 and os.listdir("/etc/vm-prova-importar") == [], (st, r))
+
 def parte_programas():
     """Como uid 1000: o que a pessoa (e portanto um agente) consegue gravar não roda como root nem responde pelo sistema."""
     casa = "/home/home"
@@ -279,6 +329,7 @@ def main():
         os.setgroups([]); os.setgid(1000); os.setuid(1000)
         os.environ["HOME"] = "/home/home"
         c = parte_agente()
+        parte_pastas()
         parte_programas()
         parte_pacotes()
         sys.exit(1 if falhas else 0)

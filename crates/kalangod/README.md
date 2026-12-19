@@ -181,14 +181,16 @@ Três camadas, todas passando:
      no cofre, sessão, SSE, renovação automática, ferramenta bloqueada que não chega ao servidor, revogação e recusa de
      http fora de localhost;
    - cofre (permissões 0600/0700, só nomes na listagem) e segredo entregue só ao conector, que não alcança o cofre.
-2. `sudo vm/run.sh`: 68 verificações como root numa VM descartável (QEMU/KVM). A VM usa o kernel do host com `lsm=…,bpf`
+2. `sudo vm/run.sh`: 80 verificações como root numa VM descartável (QEMU/KVM). A VM usa o kernel do host com `lsm=…,bpf`
    e a raiz do host só para leitura, com uma camada em memória por cima. Cobre:
    - a guarda eBPF bloqueando `~/.ssh` e o `/etc/shadow` até para um agente root, com auditoria de execução e escrita;
    - os limites em cgroup direto;
    - contas e grupos com desfazer, firewall (ufw) com desfazer;
    - `apt-get update` e uma atualização real desfeita até a versão anterior;
    - um ponto do `/etc` real com pacote removido e reinstalado pela rede, mais o desfazer;
-   - um snapshot btrfs somente leitura restaurado.
+   - um snapshot btrfs somente leitura restaurado;
+   - pastas e links que a pessoa deixou no caminho (`/tmp`, a casa) e um disco de outro sistema: nada é criado, gravado ou
+     dado como root fora do lugar.
 
    As verificações passam também com o kernel 7.3.4 do KalangoOS (`kernel/build.sh`), sem passar `lsm=`: o `bpf` já vem
    ligado no kernel.

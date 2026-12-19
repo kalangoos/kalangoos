@@ -40,6 +40,7 @@ mod conector;
 mod guard;
 mod limits;
 mod peer;
+mod person_fs;
 mod policy;
 mod redes;
 mod remote_control;
