@@ -86,7 +86,7 @@ pub fn output_timeout(cmd: &mut Command, limit: std::time::Duration) -> std::io:
         if std::time::Instant::now() >= end {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the command did not answer in time"));
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, kalango_i18n::tr("It took too long and was stopped.")));
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
@@ -99,6 +99,11 @@ pub fn output_timeout(cmd: &mut Command, limit: std::time::Duration) -> std::io:
 
 /// How long a status command may take (nmcli, bluetoothctl, wpctl…): they answer in milliseconds when they work.
 pub const STATUS_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long a command that talks to another device may take: joining a network waits for its answer and for an address (nmcli
+/// itself gives up after 90 s), and pairing waits for the other side. Cut at the limit of a status command, the connection
+/// goes on by itself and the screen says it failed.
+pub const CONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(100);
 
 fn sh(prog: &str, args: &[&str]) -> Option<String> {
     // (NetworkManager's command can be a stand-in: the session test's)

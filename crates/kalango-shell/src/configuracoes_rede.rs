@@ -25,8 +25,14 @@ pub fn nmcli() -> String {
     std::env::var("KALANGO_NMCLI").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "nmcli".into())
 }
 
+/// Whether nmcli answers these only when the network does.
+fn waits_for_the_network(args: &[&str]) -> bool {
+    matches!(args, ["connection", "up" | "down", ..] | ["device", "connect" | "disconnect", ..] | ["device", "wifi", "connect", ..])
+}
+
 fn nm(args: &[&str]) -> Result<String, String> {
-    let o = crate::sistema::output_timeout(kalango_proc::command(nmcli()).args(args).env("LC_ALL", "C"), crate::sistema::STATUS_LIMIT)
+    let limit = if waits_for_the_network(args) { crate::sistema::CONNECT_LIMIT } else { crate::sistema::STATUS_LIMIT };
+    let o = crate::sistema::output_timeout(kalango_proc::command(nmcli()).args(args).env("LC_ALL", "C"), limit)
         .map_err(|e| e.to_string())?;
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
@@ -1267,6 +1273,16 @@ fn proxy_settings(esquema: &str) -> Option<gio::Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_waits_for_the_network_may_take_long() {
+        for a in [&["device", "wifi", "connect", "Casa", "password", "x"][..], &["connection", "up", "Casa"], &["connection", "down", "vpn"], &["device", "connect", "eth0"]] {
+            assert!(waits_for_the_network(a), "{a:?}");
+        }
+        for a in [&["-t", "-f", "WIFI", "radio"][..], &["connection", "modify", "up", "x", "y"], &["device", "wifi", "list"], &["connection", "delete", "up"]] {
+            assert!(!waits_for_the_network(a), "{a:?}");
+        }
+    }
 
     #[test]
     fn nmcli_fields_keep_escaped_colons() {
