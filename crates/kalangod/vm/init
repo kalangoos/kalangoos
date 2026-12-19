@@ -7,7 +7,8 @@ for m in netfs 9pnet 9pnet_virtio 9p overlay; do [ -f /mods/$m.ko ] && insmod /m
 mount -t 9p -o trans=virtio,version=9p2000.L,ro,msize=1048576,cache=loose hostroot /host || { echo "falha 9p"; poweroff -f; }
 mount -t tmpfs -o size=3G tmpfs /mnt
 mkdir -p /mnt/up /mnt/work /mnt/root
-mount -t overlay overlay -o lowerdir=/host,upperdir=/mnt/up,workdir=/mnt/work /mnt/root || { echo "falha overlay"; poweroff -f; }
+# (redirect_dir: os testes trocam de lugar pastas que já existiam, como faria a pessoa)
+mount -t overlay overlay -o redirect_dir=on,lowerdir=/host,upperdir=/mnt/up,workdir=/mnt/work /mnt/root || { echo "falha overlay"; poweroff -f; }
 R=/mnt/root
 # módulos do kernel em teste (podem não estar na raiz do host)
 mkdir -p $R/lib/modules/$(uname -r) && mount -t 9p -o trans=virtio,version=9p2000.L,ro modulos $R/lib/modules/$(uname -r)
