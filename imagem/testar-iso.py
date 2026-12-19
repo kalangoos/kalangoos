@@ -767,18 +767,24 @@ def remote_and_audio(c, user, vm_dir, password):
     played, _ = c.run(f"({gui} exec bash /tmp/tocar.sh) 2>&1", 60)
     pid = c.run(f"pgrep -u {uid} -x kalango-audio | head -1")[0].strip()
     stop, stop_code = bus_action(c, user, "os.kalango.Audio", "rodar", pid or "0")
+    # (the peak and the pitch of what was recorded: the pitch from the stretch where the file is loud — the first
+    # channel's upward zero crossings there, at the sample rate the file's own header gives; silence around it counts nothing)
     peak = ("import glob, struct, sys\nfor f in sorted(glob.glob(sys.argv[1] + '/*.wav')):\n    d = open(f, 'rb').read()\n"
+            "    h = d.find(b'fmt ')\n    ch, rate = struct.unpack('<HI', d[h + 10:h + 16]) if h >= 0 and len(d) >= h + 16 else (2, 48000)\n"
             "    d = d[d.find(b'data') + 8:] if b'data' in d else b''\n    n = len(d) // 2\n    s = struct.unpack('<%dh' % n, d[:2 * n])\n"
-            "    print('ARQUIVO %.1f s pico %d' % (n / 2 / 48000, max(map(abs, s), default=0)))\n")
+            "    top = max(map(abs, s), default=0)\n    l = s[0::ch or 1]\n"
+            "    loud = [i for i, v in enumerate(l) if top > 0 and abs(v) * 2 >= top]\n    a, b = (loud[0], loud[-1]) if loud else (0, 0)\n"
+            "    up = sum(1 for i in range(a + 1, b + 1) if l[i - 1] < 0 <= l[i])\n"
+            "    print('ARQUIVO %.1f s pico %d tom %.1f Hz' % (n / 2 / 48000, top, up * rate / (b - a) if b > a else 0))\n")
     c.run(f"echo {base64.b64encode(peak.encode()).decode()} | base64 -d > /tmp/pico.py")
-    rec, _ = c.run(f"sleep 3; ls -l {audio_dir}; python3 /tmp/pico.py {audio_dir}", 60)
-    files = [(float(a), int(b)) for a, b in re.findall(r"ARQUIVO ([\d.]+) s pico (\d+)", rec)]
+    rec, _ = c.run(f"sleep 3; ls -l {audio_dir}; python3 /tmp/pico.py {audio_dir}", 120)
+    files = [(float(a), int(b), float(hz)) for a, b, hz in re.findall(r"ARQUIVO ([\d.]+) s pico (\d+) tom ([\d.]+) Hz", rec)]
     good &= check(stop_code == 0 and re.search(r"pw-record app\.slice/app-kalango-os\.kalango\.Audio-\d+\.scope", played) is not None
-                  and any(secs >= 3 and top >= 3000 for secs, top in files),
+                  and any(secs >= 3 and top >= 3000 and abs(hz - 440) <= 10 for secs, top, hz in files),
                   "Audio: a sessão que grava o som de um app (um tom do pw-play) o captura pelo PipeWire, com o pw-record no escopo do "
-                  "Audio na app.slice, e o arquivo gravado tem o tom", played + "\n" + stop + "\n" + rec)
-    for secs, top in files:
-        print(f"      o que o Audio gravou: {secs:.1f} s, pico {top} (o tom tocado tem 12000)")
+                  "Audio na app.slice, e o arquivo gravado tem o tom (pelo pico e pela frequência, 440 Hz)", played + "\n" + stop + "\n" + rec)
+    for secs, top, hz in files:
+        print(f"      o que o Audio gravou: {secs:.1f} s, pico {top} (o tom tocado tem 12000), {hz:.1f} Hz (o tom tocado tem 440)")
     out, _ = c.run("stat -c '%U %a' /run/kalango/controle-remoto; tr '\\0' '\\n' < /proc/$(pgrep -u " + uid + " -x -o niri.bin)/environ | grep -c '^KALANGO_NIRI_CONTROLE='")
     good &= check(out.split()[:1] == ["root"] and out.strip().endswith("1"),
                   "Remote: a captura de tela do niri segue fechada atrás da lista do kalangod (o arquivo é do root e o niri o consulta)", out)
@@ -834,7 +840,10 @@ def remote_and_audio(c, user, vm_dir, password):
         print(f"      (sem o Esc pelo monitor do QEMU: {e})")
     gone, _ = c.run(f"sleep 3; {niri} windows | grep -c 'os.kalango.Seletor'; cat /tmp/remote-chave.log; pgrep -u {uid} -x kalango-remote >/dev/null && echo REMOTE-VIVO; "
                     "echo \"pedidos ao seletor em nome do Remote: $(grep -c 'STRING \"os.kalango.Remote\"' /tmp/portal-pedido.log)\"")
-    in_scope = re.search(r"^ajudante /user\.slice/.*/app\.slice/app-kalango-os\.kalango\.Remote-\d+\.scope$", gone, re.M) is not None
+    # (line by line: the serial console ends every line with \r\n, and a "$" over the whole text does not match before
+    # the \r — the first VM that ran this found the helper in the Remote's scope and failed it)
+    in_scope = any(re.fullmatch(r"ajudante /user\.slice/.*/app\.slice/app-kalango-os\.kalango\.Remote-\d+\.scope", l.strip())
+                   for l in gone.splitlines())
     good &= check("os.kalango.Seletor" in seen and "Importar chave existente" in seen and "xdg-desktop-portal" not in seen
                   and "pedidos ao seletor em nome do Remote: 1" in gone and in_scope and remote_cg.endswith(".scope")
                   and gone.split()[:1] == ["0"] and "fim 1" in gone and "REMOTE-VIVO" in gone,
