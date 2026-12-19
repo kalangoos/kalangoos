@@ -714,7 +714,7 @@ impl Osk {
             if let Some(d) = words_file().parent() {
                 let _ = std::fs::create_dir_all(d);
             }
-            let _ = std::fs::write(words_file(), serde_json::to_string(&*self.learned.borrow()).unwrap_or_default());
+            let _ = kalango_files::replace_state(words_file(), serde_json::to_string(&*self.learned.borrow()).unwrap_or_default());
         }
         self.refresh_suggestions();
     }

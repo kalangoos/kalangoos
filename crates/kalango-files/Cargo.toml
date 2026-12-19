@@ -1,0 +1,15 @@
+[package]
+name = "kalango-files"
+version = "0.1.2"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "KalangoOS · rewriting a settings or state file whole: a reader sees the old one or the new one, never half"
+
+[dependencies]
+libc = "0.2"
+serde = "1"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

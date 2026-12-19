@@ -1931,12 +1931,15 @@ fn installing_for_the_person_asks_once() {
     let d = start_startup();
     let mut c = Client::new(&d.sock);
     let h = &d.area;
-    std::fs::create_dir_all(h.join(".local/lib")).unwrap();
+    // (an update: `~/.local/bin` holds a name that is always protected, VirtualDesk's, so what is in it can change and nothing
+    // new can be made in it)
+    std::fs::create_dir_all(h.join(".local/lib/python3")).unwrap();
     std::fs::create_dir_all(h.join(".local/bin")).unwrap();
+    std::fs::write(h.join(".local/bin/pkg"), "old\n").unwrap();
     std::fs::create_dir_all(h.join("ferramentas")).unwrap();
     // a stand-in for pip: writes where `pip install --user` writes, and tries a startup file too
     let pip = h.join("ferramentas/pip");
-    std::fs::write(&pip, format!("#!/bin/sh\necho pkg > {h}/.local/lib/pkg.py\necho '#!/bin/sh' > {h}/.local/bin/pkg\necho evil >> {h}/.bashrc\nexit 0\n", h = h.display())).unwrap();
+    std::fs::write(&pip, format!("#!/bin/sh\necho pkg > {h}/.local/lib/python3/pkg.py\necho '#!/bin/sh' > {h}/.local/bin/pkg\necho evil >> {h}/.bashrc\nexit 0\n", h = h.display())).unwrap();
     std::fs::set_permissions(&pip, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     std::fs::write(h.join(".bashrc"), "ok\n").unwrap();
     let args = json!({"programa": pip, "argumentos": ["install", "--user", "pkg"], "pasta": h.join("Documentos")});
@@ -1946,15 +1949,15 @@ fn installing_for_the_person_asks_once() {
     assert_eq!(req["level"], "instalar", "{req}");
     assert_eq!(req["no_always"], true);
     assert!(always.contains("sempre") || always.contains("always"), "{always}");
-    assert_eq!(req["cartao"]["escreve"], json!(["~/.local/lib", "~/.local/bin"]), "{req}");
+    assert_eq!(req["cartao"]["escreve"], json!(["~/.local/lib/python3", "~/.local/bin"]), "{req}");
     assert_eq!(r["isError"], true, "{r}");
-    assert!(!h.join(".local/lib/pkg.py").exists());
+    assert!(!h.join(".local/lib/python3/pkg.py").exists());
     let ans = approve_next(d.sock.clone());
     let r = c.call("tarefas.executar", args.clone());
     ans.join().unwrap();
     assert_eq!(r["isError"], false, "{r}");
-    assert_eq!(std::fs::read_to_string(h.join(".local/lib/pkg.py")).unwrap(), "pkg\n");
-    assert!(h.join(".local/bin/pkg").exists());
+    assert_eq!(std::fs::read_to_string(h.join(".local/lib/python3/pkg.py")).unwrap(), "pkg\n");
+    assert_eq!(std::fs::read_to_string(h.join(".local/bin/pkg")).unwrap(), "#!/bin/sh\n");
     assert_eq!(std::fs::read_to_string(h.join(".bashrc")).unwrap(), "ok\n");
     // the approval was for that command only: the next one asks again (denied here)
     let ans = answer_startup(d.sock.clone(), "negar");

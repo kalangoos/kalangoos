@@ -26,8 +26,15 @@ fn estado_path() -> PathBuf {
 
 /// Whether a connector is on (the default) — `{"<name>": {"ligado": false}}` turns it off.
 pub fn ligado(nome: &str) -> bool {
-    std::fs::read_to_string(estado_path()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v[nome]["ligado"].as_bool()).unwrap_or(true)
+    on_at(&estado_path(), nome)
+}
+
+/// (a state that cannot be read may be the one that turns it off: off)
+fn on_at(state: &std::path::Path, nome: &str) -> bool {
+    match kalango_files::read_json(state) {
+        Ok(v) => v.and_then(|v| v[nome]["ligado"].as_bool()).unwrap_or(true),
+        Err(_) => false,
+    }
 }
 
 /// kalangod's binary: KALANGOD_BIN, next to this program, or the system one.
@@ -177,4 +184,18 @@ pub fn abrir(nome: &str, p: &std::path::Path) -> Option<Conector> {
 /// The ones that start together with the agent (not on demand).
 pub fn abrir_todos() -> Vec<Conector> {
     conhecidos().into_iter().filter(|(_, _, sob)| !sob).filter_map(|(n, p, _)| abrir(&n, &p)).collect()
+}
+
+#[cfg(test)]
+mod state_tests {
+    #[test]
+    fn a_connector_is_off_while_the_state_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("conectores.json");
+        assert!(super::on_at(&state, "correio"), "no file: never turned off");
+        for (text, on) in [(r#"{"agenda": {"ligado": false}}"#, true), (r#"{"correio": {"ligado": false}}"#, false), (r#"{"correio": {"#, false), ("", false)] {
+            std::fs::write(&state, text).unwrap();
+            assert_eq!(super::on_at(&state, "correio"), on, "{text:?}");
+        }
+    }
 }

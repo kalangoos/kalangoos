@@ -148,7 +148,7 @@ fn write_kept(k: &Kept) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(p, serde_json::to_string_pretty(&v).unwrap_or_default());
+    let _ = kalango_files::replace_read(p, serde_json::to_string_pretty(&v).unwrap_or_default());
 }
 
 /// A space's key: its name, or its place for an unnamed one.
@@ -225,15 +225,18 @@ fn read_visits() -> Vec<(String, i64)> {
 }
 
 fn record_visit(k: &str) {
-    let mut v = read_visits();
-    v.push((k.to_string(), now()));
-    let start = v.len().saturating_sub(500);
-    let list: Vec<Value> = v[start..].iter().map(|(k, t)| json!([k, t])).collect();
-    let f = visits_file();
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(f, Value::Array(list).to_string());
+    let k = k.to_string();
+    crate::kept::note(visits_file(), move || {
+        let mut v = read_visits();
+        v.push((k, now()));
+        let start = v.len().saturating_sub(500);
+        let list: Vec<Value> = v[start..].iter().map(|(k, t)| json!([k, t])).collect();
+        let f = visits_file();
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        kalango_files::replace_state(f, Value::Array(list).to_string())
+    });
 }
 
 /// The space entered around the same hour on three days or more in the last two weeks (named spaces only), not yet
