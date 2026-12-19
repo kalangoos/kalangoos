@@ -659,7 +659,13 @@ Vale para todo pedido de aprovação do `kalangod` (`approval.rs`, `Asker`).
 
 - Quem diz que o agente está lá é a conexão dele: fechada, ou com o lado de escrita fechado, o pedido sai da tela em até
   meio segundo. O processo (o pid com a hora em que começou, lida ao aceitar a conexão) é a segunda conferência: um pid
-  reaproveitado por outro programa não é quem pediu.
+  reaproveitado por outro programa não é quem pediu. O programa (o arquivo de `/proc/<pid>/exe`, por dispositivo e inode)
+  é a terceira: um processo que vira outro programa com `exec` mantém pid e hora de início, mas não é quem o cartão mostra.
+- O nível total que um clique abriu para quem saiu é desfeito sozinho: o que outro agente da mesma pessoa já tinha continua,
+  com o prazo que tinha.
+- **O que não é coberto:** uma conexão entregue a outro programa (`SCM_RIGHTS`, ou herdada por um filho) leva o nome de
+  quem a abriu enquanto esse processo estiver vivo, e um interpretador que troca de script com `exec` continua sendo o mesmo
+  programa. Nos dois casos é quem pediu que empresta o próprio nome e as próprias permissões.
 - A conferência é feita antes de mostrar, enquanto espera, no clique (antes de aprovar, de abrir o nível total e de
   guardar um "Sempre") e de novo antes de devolver a aprovação. Quem já tinha ido embora não recebe nada.
 - A ponte `kalangod mcp` fecha o lado dela assim que a entrada acaba, que é quando o agente atrás dela terminou,

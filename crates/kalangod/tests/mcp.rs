@@ -2664,6 +2664,30 @@ fn a_request_of_a_paused_bridge_is_not_approved() {
     bridge.wait().unwrap();
 }
 
+/// The process that asked becomes another program, with the connection open: the card names the first one, so the
+/// request leaves the screen and approving it does nothing.
+#[test]
+fn a_request_does_not_pass_to_the_program_that_took_the_process() {
+    let d = start_startup();
+    let file = d.area.join(".bashrc");
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "arquivos.escrever", "arguments": {"caminho": file, "conteudo": "alias la=ls\n"}}});
+    let asks = "import os,socket,sys\ns=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.set_inheritable(True)\ns.sendall((sys.argv[2]+'\\n').encode()); sys.stdin.readline(); os.execv('/bin/sleep',['sleep','600'])";
+    let mut agent = Command::new("python3").args(["-c", asks]).arg(&d.sock).arg(call.to_string()).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let id = wait_pending(&d, true).unwrap();
+    let exe = || std::fs::read_link(format!("/proc/{}/exe", agent.id())).unwrap();
+    let before = exe();
+    writeln!(agent.stdin.as_ref().unwrap()).unwrap();
+    while exe() == before {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    wait_pending(&d, false);
+    assert!(!file.exists());
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+}
+
 /// What was asked before the client's side ended is answered, also when it takes longer than a moment and no person is
 /// asked.
 #[test]

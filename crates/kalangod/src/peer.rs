@@ -56,6 +56,12 @@ pub fn stopped(pid: i32) -> bool {
     std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|s| parse_stat(&s)).is_some_and(|(state, _)| matches!(state, b'T' | b't'))
 }
 
+/// The file a process runs (device and inode: an update that replaces it on disk does not change them for who runs it).
+pub fn program(pid: i32) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{pid}/exe")).ok().map(|m| (m.dev(), m.ino()))
+}
+
 /// When the process started, which with the pid tells it from another one given the same number later. None when it is
 /// gone, a zombie included.
 pub fn start_time(pid: i32) -> Option<u64> {

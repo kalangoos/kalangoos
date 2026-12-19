@@ -263,6 +263,10 @@ const SHELL_LIMIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(
 /// Runs `shell FLAGS 'printf …$PATH'` as the person and reads the PATH it prints after a marker (an rc file may print
 /// anything before it). Its whole process group is killed after (nothing an rc file starts stays behind).
 pub fn run_shell_for_path(shell: &Path, flags: &[&str], peer: &Peer) -> String {
+    shell_path_within(SHELL_LIMIT, shell, flags, peer)
+}
+
+fn shell_path_within(limit: std::time::Duration, shell: &Path, flags: &[&str], peer: &Peer) -> String {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     const MARK: &str = "__KALANGO_PATH__";
@@ -285,7 +289,7 @@ pub fn run_shell_for_path(shell: &Path, flags: &[&str], peer: &Peer) -> String {
         }
         s
     });
-    let deadline = std::time::Instant::now() + SHELL_LIMIT;
+    let deadline = std::time::Instant::now() + limit;
     while std::time::Instant::now() < deadline {
         if let Ok(Some(_)) = child.try_wait() {
             break;
@@ -755,6 +759,29 @@ mod tests {
         // only ever added to: a process gone keeps its folders in the list
         std::fs::remove_dir_all(proc_.join("101")).unwrap();
         assert!(processes_path(uid, proc_).contains("/h/.nvm/versions/node/v24/bin"));
+    }
+
+    /// A login shell that takes too long is cut at the limit, with everything it started, and adds nothing.
+    #[test]
+    fn a_slow_login_shell_is_cut_at_the_limit() {
+        use std::os::unix::fs::PermissionsExt;
+        let _spawn = crate::peer::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let d = tempfile::tempdir().unwrap();
+        let shell = d.path().join("shell");
+        std::fs::write(&shell, "#!/bin/sh\n[ -e slow ] && { sleep 600 & echo $! > child; sleep 600; }\nprintf '__KALANGO_PATH__/from/it\\n'\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let peer = Peer { pid: 1, uid: nix::unistd::getuid().as_raw(), gid: nix::unistd::getgid().as_raw(), exe: "/x".into(), cgroup: String::new(),
+            passwd_home: d.path().into(), home: d.path().into(), user: "t".into(), has_tty: false };
+        let within = |s| shell_path_within(std::time::Duration::from_secs(s), &shell, &["-lic"], &peer);
+        assert_eq!(within(60), "/from/it");
+        std::fs::write(d.path().join("slow"), "").unwrap();
+        let since = std::time::Instant::now();
+        assert_eq!(within(3), "");
+        let took = since.elapsed().as_secs();
+        assert!((3..120).contains(&took), "{took} s");
+        let child: i32 = std::fs::read_to_string(d.path().join("child")).unwrap().trim().parse().unwrap();
+        // (killed with its group; whoever inherits it may take a moment to collect it, and a dead one has no start time)
+        assert!((0..500).any(|_| { std::thread::sleep(std::time::Duration::from_millis(10)); crate::peer::start_time(child).is_none() }), "what it started stayed");
     }
 
     /// The PATH the person's own shell gives, from their rc files (a fake home): at login (-lic, .profile) and in a

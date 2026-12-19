@@ -94,8 +94,9 @@ struct Inner {
     askers: HashMap<u64, Asker>,
     /// muda a cada pedido novo ou decidido (para quem espera mudanças)
     generation: u64,
-    /// uid → instante em que a concessão do nível total expira
-    total_grants: HashMap<u32, Instant>,
+    /// uid → the full-level grants, each with the request whose click opened it and when it ends: one taken back (its
+    /// asker left) leaves the others as they were
+    total_grants: HashMap<u32, Vec<(u64, Instant)>>,
     /// "always" answers: the same agent asking for the same system action with the same arguments is not asked again
     standing: Vec<Standing>,
     /// requests answered "always" whose asker keeps the answer itself (a project folder), not as a standing answer
@@ -163,7 +164,9 @@ pub fn too_large_text() -> String {
 ///
 /// The connection says it first: kalangod's answer has nowhere to go once the other side hung up or closed its writing
 /// side (our clients keep theirs open while they wait; `kalangod mcp` closes it when the agent behind it is gone). The
-/// process, its pid with its start time, is the second check, for a connection that another process inherited.
+/// process, its pid with its start time, is the second check, for a connection that another process inherited. The
+/// program is the third: a process that became another program (`exec` keeps pid and start time) is not the one the card
+/// names.
 #[derive(Clone)]
 pub struct Asker(std::sync::Arc<dyn Fn() -> Presence + Send + Sync>);
 
@@ -181,8 +184,8 @@ impl Asker {
     /// The one at the other end of a connection just accepted: the start time is taken now, not when they ask, so a pid
     /// given to another process meanwhile is not taken for theirs.
     pub fn connected(stream: &std::os::unix::net::UnixStream, pid: i32) -> std::io::Result<Asker> {
-        let (stream, start) = (stream.try_clone()?, crate::peer::start_time(pid));
-        Ok(Asker(std::sync::Arc::new(move || match !hung_up(&stream) && same_process(pid, start) {
+        let (stream, start, program) = (stream.try_clone()?, crate::peer::start_time(pid), crate::peer::program(pid));
+        Ok(Asker(std::sync::Arc::new(move || match !hung_up(&stream) && same_process(pid, start) && crate::peer::program(pid) == program {
             false => Presence::Gone,
             true if crate::peer::stopped(pid) => Presence::Paused,
             true => Presence::There,
@@ -335,7 +338,7 @@ impl Approvals {
             if decision.is_some() || !there || left.is_zero() {
                 let always = g.take(id);
                 if !there && decision == Some(true) && p.level == "total" {
-                    g.total_grants.remove(&p.uid);
+                    g.total_grants.entry(p.uid).or_default().retain(|(of, _)| *of != id);
                 }
                 self.cv.notify_all();
                 return match decision {
@@ -420,7 +423,10 @@ impl Approvals {
         }
         g.pending.get_mut(&id).unwrap().decision = Some(approve);
         if approve && p.level == "total" {
-            g.total_grants.insert(p.uid, Instant::now() + grant_total);
+            let now = Instant::now();
+            let grants = g.total_grants.entry(p.uid).or_default();
+            grants.retain(|(_, end)| *end > now);
+            grants.push((id, now + grant_total));
         }
         let mut saved = None;
         if always && (p.level == "pasta" || alt) {
@@ -442,20 +448,17 @@ impl Approvals {
     }
 
     pub fn has_total_grant(&self, uid: u32) -> bool {
-        let mut g = self.inner.lock().unwrap();
-        match g.total_grants.get(&uid) {
-            Some(t) if *t > Instant::now() => true,
-            Some(_) => {
-                g.total_grants.remove(&uid);
-                false
-            }
-            None => false,
-        }
+        self.total_grant(uid).is_some()
+    }
+
+    /// How long the person's full-level grant still lasts (the one that ends last).
+    fn total_grant(&self, uid: u32) -> Option<Duration> {
+        let end = self.inner.lock().unwrap().total_grants.get(&uid)?.iter().map(|(_, end)| *end).max()?;
+        end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())
     }
 
     pub fn total_grant_left(&self, uid: u32) -> Option<u64> {
-        let g = self.inner.lock().unwrap();
-        g.total_grants.get(&uid).and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs())
+        self.total_grant(uid).map(|d| d.as_secs())
     }
 }
 
@@ -678,6 +681,31 @@ mod decision_tests {
         assert!(!a.has_total_grant(1000) && a.list().is_empty());
     }
 
+    /// Two agents of one person: the one that leaves takes back what its own click opened, not what the other had.
+    #[test]
+    fn who_leaves_after_the_click_does_not_take_the_full_level_of_another() {
+        let a = std::sync::Arc::new(Approvals::default());
+        let me = peer(5000, 1000);
+        let full = |id, time| a.decide(id, true, false, &me, false, &[], Duration::from_secs(time)).unwrap();
+        let (t, id) = asking(&a, "total", Asker::new(|| true));
+        full(id, 600);
+        assert!(matches!(t.join().unwrap(), Outcome::Approved));
+        // the second one is there for her click only (this thread looks)
+        let (here, clicked) = (std::thread::current().id(), std::sync::atomic::AtomicBool::new(false));
+        let (t, id) = asking(&a, "total", Asker::new(move || {
+            if std::thread::current().id() == here {
+                clicked.store(true, std::sync::atomic::Ordering::SeqCst);
+                return true;
+            }
+            !clicked.load(std::sync::atomic::Ordering::SeqCst)
+        }));
+        full(id, 6000);
+        assert!(matches!(t.join().unwrap(), Outcome::Gone));
+        let left = a.total_grant_left(1000).expect("the first one keeps its grant");
+        assert!((500..=600).contains(&left), "until when it was: {left}");
+        assert!(a.has_total_grant(1000));
+    }
+
     #[test]
     fn a_pid_given_to_another_process_is_not_who_asked() {
         let me = std::process::id() as i32;
@@ -713,6 +741,51 @@ mod decision_tests {
         c.kill().unwrap();
         c.wait().unwrap();
         assert!(!who.there());
+    }
+
+    /// The same pid, start time and open connection, and another program: not the one the card names.
+    #[test]
+    fn who_became_another_program_is_not_who_asked() {
+        let _spawn = crate::peer::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mine, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut c = kalango_proc::command("sh").args(["-c", "read x; exec sleep 60"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let (pid, shell) = (c.id() as i32, std::fs::canonicalize("/bin/sh").unwrap());
+        let is = |p: &std::path::Path| std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|e| e == p);
+        while !is(&shell) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (start, who) = (crate::peer::start_time(pid), Asker::connected(&mine, pid).unwrap());
+        assert!(who.there());
+        std::io::Write::write_all(c.stdin.as_mut().unwrap(), b"\n").unwrap();
+        while is(&shell) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(crate::peer::start_time(pid), start, "the start time says nothing of it");
+        assert!(!who.there());
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+
+    /// An update replaces the file of a program that is running: it is still the one that asked.
+    #[test]
+    fn who_was_updated_on_disk_meanwhile_is_still_who_asked() {
+        let _spawn = crate::peer::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let d = tempfile::tempdir().unwrap();
+        let (agent, new) = (d.path().join("agent"), d.path().join("new"));
+        std::fs::copy("/bin/sleep", &agent).unwrap();
+        std::fs::copy("/bin/sleep", &new).unwrap();
+        let (mine, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut c = kalango_proc::command(&agent).arg("60").spawn().unwrap();
+        let exe = || std::fs::read_link(format!("/proc/{}/exe", c.id())).unwrap().display().to_string();
+        while !exe().ends_with("/agent") {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let who = Asker::connected(&mine, c.id() as i32).unwrap();
+        std::fs::rename(&new, &agent).unwrap();
+        assert!(exe().ends_with(" (deleted)"), "the name changed");
+        assert!(who.there());
+        c.kill().unwrap();
+        c.wait().unwrap();
     }
 
     /// A paused agent keeps its request, which is refused or left, but not approved until the agent runs again.
