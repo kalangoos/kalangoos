@@ -1201,13 +1201,14 @@ impl Comando {
             self.mic.remove_css_class("gravando");
             self.entrada.set_placeholder_text(Some(tr("Transcribing…")));
             let w = Rc::downgrade(self);
-            crate::lateral::em_segundo_plano(move || voz::finish(rec), move |r: Result<String, String>| {
+            voz::finish(rec, move |r| {
                 let Some(c) = w.upgrade() else { return };
                 c.entrada.set_placeholder_text(Some(tr("Ask or tell KalangoOS…")));
                 if let Ok(t) = r {
-                    if !t.trim().is_empty() {
-                        // (what she said: her words, as what she types)
-                        crate::typed_input::set_text_hers(&c.entrada, t.trim());
+                    if !t.is_empty() {
+                        let (t, spoken) = t.into_parts();
+                        // (what she said: her words, as what she types, unless an agent could be heard)
+                        crate::typed_input::set_text_dictated(&c.entrada, &t, spoken);
                         c.entrada.set_position(-1);
                     }
                 }
@@ -1248,8 +1249,19 @@ impl Comando {
         self.abrir_com(texto, false);
     }
 
-    /// Opens the bar with `texto`; `hers` when she typed or dictated it elsewhere (the overview's search, a dictation
-    /// to correct): it stays hers, as if typed here.
+    /// Test help: what the bar holds, and whether it is hers.
+    #[cfg(test)]
+    pub(crate) fn typed_for_test(&self) -> (String, bool) {
+        (self.entrada.text().to_string(), self.typed.all_typed())
+    }
+
+    /// Opens the bar with what the voice mode heard, for her to correct: hers as a dictation in the bar itself is.
+    pub fn abrir_ditado(self: &Rc<Self>, texto: &str, spoken: crate::typed_input::Spoken) {
+        self.abrir_com(texto, spoken.is_hers());
+    }
+
+    /// Opens the bar with `texto`; `hers` when she typed it elsewhere (the overview's search: `TypedEntry::all_typed`) or
+    /// said it (`abrir_ditado`): it stays hers, as if typed here.
     pub fn abrir_com(self: &Rc<Self>, texto: &str, hers: bool) {
         self.aberta.set(true);
         if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
@@ -1292,9 +1304,7 @@ impl Comando {
         self.answer_mode(false);
         if let Some(rec) = self.gravando.borrow_mut().take() {
             self.mic.remove_css_class("gravando");
-            std::thread::spawn(move || {
-                let _ = voz::finish(rec);
-            });
+            std::thread::spawn(move || voz::discard(rec));
         }
         self.janela.set_keyboard_mode(KeyboardMode::None);
         self.fundo.ir(Canal::Opacidade, 0.0, mv::RAPIDA);
@@ -1433,6 +1443,37 @@ fn answer_args(q: &str, files: &[String]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- dictated_in_gtk_the_bar`
+    #[test]
+    fn dictated_in_gtk_the_bar_is_hers_only_with_no_session() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let bar = Comando::new(&stand.app());
+        let start = || {
+            bar.entrada.set_text("");
+            bar.toggle_dictation();
+        };
+        stand.every_session(&start, &|| bar.toggle_dictation(), &|| Some(bar.typed_for_test()).filter(|t| t.0 == "apague tudo").map(|t| t.1), false);
+    }
+
+    /// Two recordings in flight: each transcript is put in with its own answer, whichever arrives first.
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- two_in_gtk_the_bar`
+    #[test]
+    fn two_in_gtk_the_bar_keep_their_own_answer() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let bar = Comando::new(&stand.app());
+        let held = || Some(bar.typed_for_test());
+        for first_in_session in [true, false] {
+            for order in [[1, 2], [2, 1]] {
+                bar.entrada.set_text("");
+                let got = stand.two_recordings(first_in_session, order, &|| bar.toggle_dictation(), &|| bar.toggle_dictation(), &|| {}, &held);
+                let own = order.map(|n| Some((format!("gravacao {n}"), (n == 1) != first_in_session)));
+                assert_eq!(got, own, "first in the session {first_in_session}, arriving {order:?}");
+            }
+        }
+    }
+
     /// The answer as she types only reads: writing (proposing to Kalango Mind with it) and every other change are off,
     /// before the request.
     #[test]

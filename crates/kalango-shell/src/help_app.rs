@@ -410,7 +410,7 @@ impl HelpApp {
                     a.say(tr("Writing down what you said…"), None);
                     let w2 = Rc::downgrade(&a);
                     let started_in = a.generation.get();
-                    crate::lateral::em_segundo_plano(move || crate::voz::finish(r), move |t: Result<String, String>| {
+                    crate::voz::finish(r, move |t| {
                         let Some(a) = w2.upgrade() else { return };
                         // the window was closed while it was being written down: the result is dropped
                         if !dictation_is_current(&a.generation, started_in) {
@@ -425,8 +425,10 @@ impl HelpApp {
                             }
                             return;
                         }
-                        match t.map(|t| t.trim().to_string()) {
+                        match t {
                             Ok(t) if !t.is_empty() => {
+                                // (the help only looks for a page: no request of hers goes to an agent from here)
+                                let (t, _) = t.into_parts();
                                 if debug() {
                                     eprintln!("debug ajuda: ouvido «{t}»");
                                 }

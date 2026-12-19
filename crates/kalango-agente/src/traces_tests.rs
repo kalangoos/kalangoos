@@ -153,6 +153,10 @@ impl Receiver {
     }
 }
 
+fn is_closing(sp: &Value) -> bool {
+    sp["status"]["message"] == COLLECTION_OFF
+}
+
 fn is_start(sp: &Value) -> bool {
     sp["endTimeUnixNano"].is_null()
 }
@@ -237,6 +241,22 @@ fn validate_span(sp: &Value, mode: &str) {
     let (a, b) = (sp["startTimeUnixNano"].as_str().unwrap().parse::<u64>().unwrap(), sp["endTimeUnixNano"].as_str().unwrap().parse::<u64>().unwrap());
     assert!(b >= a);
     let attrs = sp["attributes"].as_array().unwrap();
+    if is_closing(sp) {
+        // what closes a span of a turn the person cut: what its start said, and of the turn who it is and if a secret came
+        assert!(mode == "metadata" && sp["events"].is_null(), "{sp}");
+        let keys: Vec<&str> = attrs.iter().map(|a| a["key"].as_str().unwrap()).collect();
+        if sp["name"] == "kalango.turn" {
+            assert!(keys.iter().all(|k| CLOSING_ATTRS.contains(k)) && keys.contains(&"kalango.session.id"), "{keys:?}");
+            assert_eq!(s_attr(sp, "kalango.privacy.mode"), Some("metadata"));
+        } else {
+            let mut start = sp.clone();
+            let o = start.as_object_mut().unwrap();
+            o.remove("endTimeUnixNano");
+            o.remove("status");
+            validate_start(&start);
+        }
+        return;
+    }
     assert!(attrs.len() <= 128);
     for a in attrs {
         let k = a["key"].as_str().unwrap();
@@ -369,6 +389,7 @@ fn begin(s: &Setup, cfg: Config, request: &str) -> Turn {
         &cfg,
         Begin {
             session: "conv-1",
+            began_ms: now_ns() / 1_000_000,
             agent: "agente",
             index: 0,
             request,
@@ -427,10 +448,10 @@ fn full_turn(t: &Turn, user: &str, tool_name: &str, tool_text: &str) {
 
 #[test]
 fn settings_default_to_recording_everything() {
-    assert_eq!(Config::from_settings(&Value::Null), Config { record: true, content: true });
+    assert_eq!(Config::from_settings(&Value::Null), Config { record: true, content: true, ..Config::default() });
     assert_eq!(Config::from_settings(&json!({"idioma_respostas": "pt"})), Config::default());
-    assert_eq!(Config::from_settings(&json!({"rastros": {"gravar": false}})), Config { record: false, content: true });
-    assert_eq!(Config::from_settings(&json!({"rastros": {"gravar": true, "conteudo": "so_metadados"}})), Config { record: true, content: false });
+    assert_eq!(Config::from_settings(&json!({"rastros": {"gravar": false}})), Config { record: false, content: true, ..Config::default() });
+    assert_eq!(Config::from_settings(&json!({"rastros": {"gravar": true, "conteudo": "so_metadados"}})), Config { record: true, content: false, ..Config::default() });
     assert_eq!(Config::from_settings(&json!({"rastros": {"conteudo": "completo"}})), Config::default());
     // what is not understood is the safer choice
     assert!(!Config::from_settings(&json!({"rastros": {"conteudo": "tudo!"}})).content);
@@ -439,7 +460,7 @@ fn settings_default_to_recording_everything() {
 #[test]
 fn recording_off_sends_nothing() {
     let s = setup();
-    let t = begin(&s, Config { record: false, content: true }, "oi");
+    let t = begin(&s, Config { record: false, content: true, ..Config::default() }, "oi");
     assert!(!t.is_on());
     full_turn(&t, "oi", "arquivos.listar", "a.txt");
     s.sink.flush(Duration::from_secs(10));
@@ -451,7 +472,7 @@ fn recording_off_sends_nothing() {
 #[test]
 fn metadata_only_sends_structure_and_no_text() {
     let s = setup();
-    let t = begin(&s, Config { record: true, content: false }, "listar meus arquivos secretos");
+    let t = begin(&s, Config { record: true, content: false, ..Config::default() }, "listar meus arquivos secretos");
     full_turn(&t, "listar meus arquivos secretos", "arquivos.listar", "conteudo-do-resultado-xyz");
     let spans = s.rx.wait_for(4);
     assert_eq!(spans.len(), 4, "root, 2 chats, 1 tool");
@@ -753,7 +774,7 @@ fn ordinary_tools_are_unaffected_by_the_secret_rules() {
 #[test]
 fn metadata_mode_gives_no_exact_size_for_a_secret_and_the_completion_after_it() {
     let s = setup();
-    let t = begin(&s, Config { record: true, content: false }, "qual a senha?");
+    let t = begin(&s, Config { record: true, content: false, ..Config::default() }, "qual a senha?");
     let secret = "SENHA-DE-TESTE-ABCDEFGHIJ";
     let input = vec![
         json!({"role": "system", "content": "sys"}),
@@ -842,6 +863,7 @@ fn a_secret_in_turn_one_keeps_turn_two_metadata_only() {
         &Config::default(),
         Begin {
             session: &conv.session,
+            began_ms: now_ns() / 1_000_000,
             agent: "a",
             index: conv.turns,
             request: "qual a senha?",
@@ -871,6 +893,7 @@ fn a_secret_in_turn_one_keeps_turn_two_metadata_only() {
         &Config::default(),
         Begin {
             session: &conv.session,
+            began_ms: now_ns() / 1_000_000,
             agent: "a",
             index: conv.turns,
             request: "e agora?",
@@ -985,6 +1008,7 @@ fn the_taint_of_a_turn_carries_to_the_next_one() {
         &Config::default(),
         Begin {
             session: &conv.session,
+            began_ms: now_ns() / 1_000_000,
             agent: "a",
             index: conv.turns,
             request: "e agora?",
@@ -1044,6 +1068,7 @@ fn span_with(content: Attr) -> SpanData {
         is_root: false,
         privacy: "content",
         prompt_text: None,
+        turn: TurnStamp::default(),
     }
 }
 
@@ -1189,7 +1214,7 @@ fn ordinary_turns_do_not_trip_the_final_pass() {
 #[test]
 fn the_size_of_what_the_model_said_after_a_secret_is_not_in_the_metadata() {
     let s = setup();
-    let t = begin(&s, Config { record: true, content: false }, "x");
+    let t = begin(&s, Config { record: true, content: false, ..Config::default() }, "x");
     let mk = |echo: &str| {
         vec![
             json!({"role": "system", "content": "sys"}),
@@ -1269,6 +1294,7 @@ fn the_level_is_the_agents_own_and_read_only_comes_from_the_tool() {
         &Config::default(),
         Begin {
             session: "s",
+            began_ms: now_ns() / 1_000_000,
             agent: "a",
             index: 0,
             request: "x",
@@ -1442,6 +1468,7 @@ fn begin_pasted(s: &Setup, cfg: Config, request: &str, pasted: Vec<(usize, usize
         &cfg,
         Begin {
             session: "conv-1",
+            began_ms: now_ns() / 1_000_000,
             agent: "agente",
             index: 0,
             request,
@@ -1596,7 +1623,7 @@ fn what_the_person_typed_is_user_and_not_tainted() {
 #[test]
 fn a_typed_root_is_user_in_metadata_mode_too() {
     let s = setup();
-    let t = begin_pasted(&s, Config { record: true, content: false }, "oi", vec![]);
+    let t = begin_pasted(&s, Config { record: true, content: false, ..Config::default() }, "oi", vec![]);
     t.end(&Ok(()));
     let spans = s.rx.wait_for(1);
     assert_eq!(s_attr(by_name(&spans, "kalango.turn")[0], "kalango.provenance"), Some("user"));
@@ -1605,7 +1632,7 @@ fn a_typed_root_is_user_in_metadata_mode_too() {
 #[test]
 fn a_paste_is_marked_in_metadata_mode_too_without_the_text() {
     let s = setup();
-    let t = begin_pasted(&s, Config { record: true, content: false }, "cole: PAGINA-COPIADA-123", vec![(6, 24)]);
+    let t = begin_pasted(&s, Config { record: true, content: false, ..Config::default() }, "cole: PAGINA-COPIADA-123", vec![(6, 24)]);
     t.end(&Ok(()));
     let spans = s.rx.wait_for(1);
     let root = by_name(&spans, "kalango.turn")[0];
@@ -1627,7 +1654,7 @@ fn the_ids_of_the_tool_results_in_the_input_are_labels_in_metadata_mode_without_
         json!({"role": "tool", "tool_call_id": long, "content": "RESULTADO-DOIS-SECRETO"}),
     ];
     for content in [false, true] {
-        let t = begin(&s, Config { record: true, content }, "liste e leia");
+        let t = begin(&s, Config { record: true, content, ..Config::default() }, "liste e leia");
         let c = t.clock();
         t.chat(&input, c, &reply("ok", &[]));
         t.end(&Ok(()));
@@ -1732,6 +1759,7 @@ fn a_turn_with_only_local_tools_has_no_taint_and_a_new_turn_inherits_the_convers
         &Config::default(),
         Begin {
             session: "conv-1",
+            began_ms: now_ns() / 1_000_000,
             agent: "agente",
             index: 1,
             request: "de novo",
@@ -1871,6 +1899,7 @@ fn without_a_daemon_nothing_is_recorded_and_nothing_fails() {
         &Config::default(),
         Begin {
             session: "s",
+            began_ms: now_ns() / 1_000_000,
             agent: "a",
             index: 0,
             request: "oi",
@@ -2192,6 +2221,7 @@ fn a_stalled_daemon_costs_the_agent_less_than_a_millisecond_per_call_and_the_que
                 &Config::default(),
                 Begin {
                     session: "s",
+                    began_ms: now_ns() / 1_000_000,
                     agent: "a",
                     index: n,
                     request: "oi",
@@ -2258,6 +2288,7 @@ fn a_daemon_that_comes_back_is_reached_again_after_the_backoff() {
             &Config::default(),
             Begin {
                 session: "s",
+                began_ms: now_ns() / 1_000_000,
                 agent: "a",
                 index: n,
                 request: "oi",
@@ -2309,6 +2340,7 @@ fn a_daemon_that_refuses_a_batch_loses_it_without_retrying() {
         &Config::default(),
         Begin {
             session: "s",
+            began_ms: now_ns() / 1_000_000,
             agent: "a",
             index: 0,
             request: "oi",
@@ -2469,10 +2501,10 @@ fn a_start_has_no_place_for_content() {
         Began::Connector { kind: "external:mail" },
     ];
     for what in kinds {
-        let start = StartData { trace_id: [1; 16], span_id: [2; 8], parent: None, what, start_ns: 5, privacy: "content" };
+        let start = StartData { trace_id: [1; 16], span_id: [2; 8], parent: None, what, start_ns: 5, privacy: "content", turn: TurnStamp::default() };
         validate_start(&start.to_otlp());
         assert!(!start.to_otlp().to_string().contains("TEXTO-FIXO"), "the prompt's name and version, never its text");
-        let StartData { trace_id: _, span_id: _, parent: _, what, start_ns: _, privacy: _ } = start;
+        let StartData { trace_id: _, span_id: _, parent: _, what, start_ns: _, privacy: _, turn: _ } = start;
         match what {
             Began::Turn => {}
             Began::Chat { model: _, prompt: _ } => {}
@@ -2482,14 +2514,14 @@ fn a_start_has_no_place_for_content() {
     }
     // and the final pass looks at a start too
     let token = concat!("ghp", "_abcdefghijklmnopqrstuvwxyz0123456789");
-    let dirty = StartData { trace_id: [1; 16], span_id: [2; 8], parent: None, what: Began::Tool { name: token.into() }, start_ns: 5, privacy: "content" };
+    let dirty = StartData { trace_id: [1; 16], span_id: [2; 8], parent: None, what: Began::Tool { name: token.into() }, start_ns: 5, privacy: "content", turn: TurnStamp::default() };
     assert!(guarded_otlp(&Queued::Start(dirty), &Redactor::default(), &Redactor::default(), &mut Tally::default()).is_none());
 }
 
 #[test]
 fn recording_off_sends_no_start_and_metadata_only_sends_the_same_starts() {
     let s = setup();
-    let t = begin(&s, Config { record: false, content: true }, "oi");
+    let t = begin(&s, Config { record: false, content: true, ..Config::default() }, "oi");
     let c = t.clock();
     t.observe(&Event::ToolStart { tool: "arquivos.listar".into(), args: json!({}), level: "observar".into(), description: String::new() });
     std::thread::sleep(Duration::from_millis(150));
@@ -2497,7 +2529,7 @@ fn recording_off_sends_no_start_and_metadata_only_sends_the_same_starts() {
     t.end(&Ok(()));
     std::thread::sleep(Duration::from_millis(100));
     assert!(s.rx.requests().is_empty(), "nothing is sent with the collection off, not even that a turn began");
-    let t = begin(&s, Config { record: true, content: false }, "oi");
+    let t = begin(&s, Config { record: true, content: false, ..Config::default() }, "oi");
     let _c = t.clock();
     assert_eq!(s.rx.wait_for_starts(2).len(), 2);
     assert!(s.rx.received().iter().all(|(_, mode)| mode == "metadata"));
@@ -2609,10 +2641,10 @@ fn a_half_written_settings_file_records_nothing() {
     assert_eq!(Config::read(&file), Config::default(), "no file: the defaults");
     for half in ["", r#"{"rastros": {"gravar": fal"#] {
         std::fs::write(&file, half).unwrap();
-        assert_eq!(Config::read(&file), Config { record: false, content: false });
+        assert_eq!(Config::read(&file), Config { record: false, content: false, ..Config::default() });
     }
     std::fs::write(&file, r#"{"rastros": {"gravar": true, "conteudo": "so_metadados"}}"#).unwrap();
-    assert_eq!(Config::read(&file), Config { record: true, content: false });
+    assert_eq!(Config::read(&file), Config { record: true, content: false, ..Config::default() });
 }
 
 /// The person turns the collection off (or leaves only metadata) in the middle of a turn: it holds from the next request.
@@ -2627,21 +2659,24 @@ fn turning_the_collection_off_in_the_middle_of_a_turn_holds_at_once() {
     s.sink = Sink::start(&path, fast(), move || *read.lock().unwrap());
     let t = begin(&s, Config::default(), "PEDIDO-UM");
     rx.wait_for_starts(1);
-    *now.lock().unwrap() = Config { record: true, content: false };
+    *now.lock().unwrap() = Config { record: true, content: false, ..Config::default() };
     call_tool(&t, "arquivos.listar", json!({"caminho": "ARGUMENTO-UM"}), true, "RESULTADO-UM");
     rx.wait_for(1);
     assert!(rx.received().last().unwrap().1 == "metadata" && !rx.raw().contains("-UM"), "{}", rx.raw());
-    *now.lock().unwrap() = Config { record: false, content: true };
+    *now.lock().unwrap() = Config { record: false, content: true, ..Config::default() };
     let sent = rx.requests().len();
     full_turn(&t, "PEDIDO-UM", "arquivos.listar", "RESULTADO-UM");
     s.sink.flush(Duration::from_secs(10));
-    assert_eq!(rx.requests().len(), sent, "off: what waited is dropped");
+    assert_eq!(rx.requests().len(), sent + 1, "off: what waited is dropped, and the turn already shown is closed");
     // on again, what is left of that turn still does not go; the next turn does
     *now.lock().unwrap() = Config::default();
     call_tool(&t, "arquivos.listar", json!({}), true, "RESULTADO-UM");
     t.end(&Ok(()));
     s.sink.flush(Duration::from_secs(10));
-    assert_eq!(rx.requests().len(), sent, "nothing more of the turn");
+    let after: Vec<Value> = rx.requests().split_off(sent);
+    let spans: Vec<&Value> = after.iter().flat_map(|r| r["resourceSpans"][0]["scopeSpans"][0]["spans"].as_array().unwrap()).collect();
+    assert_eq!(spans.len(), 1, "nothing more of the turn but the end of what it sent");
+    assert!(is_closing(spans[0]) && spans[0]["name"] == "kalango.turn");
     begin(&s, Config::default(), "PEDIDO-DOIS").end(&Ok(()));
     s.sink.flush(Duration::from_secs(10));
     assert!(rx.raw().contains("PEDIDO-DOIS") && !rx.raw().contains("-UM"));
@@ -2696,7 +2731,7 @@ fn the_prompt_text_of_a_lost_batch_goes_with_the_next_call() {
 fn each_model_call_names_its_prompt_and_the_text_goes_once_and_only_as_content() {
     for content in [true, false] {
         let s = setup();
-        let t = begin(&s, Config { record: true, content }, "oi");
+        let t = begin(&s, Config { record: true, content, ..Config::default() }, "oi");
         t.set_prompt(&prompt());
         // a call that failed has no content, so the text waits for the next one
         let c = t.clock();
@@ -2761,7 +2796,7 @@ fn measure_the_cost_of_a_turn_by_receiver_state() {
         };
         let sink = Sink::start(&path, Tuning::default(), Config::default);
         let s = Setup { _dir: tempfile::tempdir().unwrap(), rx: Receiver { bodies: Default::default(), stop: Default::default() }, sink };
-        let cfg = Config { record: state != "off", content: true };
+        let cfg = Config { record: state != "off", content: true, ..Config::default() };
         let mut times = Vec::new();
         for _ in 0..3000 {
             let started = Instant::now();
@@ -2785,4 +2820,189 @@ fn measure_the_cost_of_a_turn_by_receiver_state() {
             s.sink.counters()
         );
     }
+}
+
+// ---------------------------------------------------------------- the collection off in the middle
+
+/// A sink whose switches are in the test's hands: the receiver, the setup and the switches.
+fn switched() -> (Receiver, Setup, Arc<Mutex<Config>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("traind.sock");
+    let rx = Receiver::start(&path, Mode::Ok);
+    let now = Arc::new(Mutex::new(Config::default()));
+    let read = now.clone();
+    let mut s = setup_at(dir, &path, fast());
+    s.sink = Sink::start(&path, fast(), move || *read.lock().unwrap());
+    (rx, s, now)
+}
+
+fn times(sp: &Value) -> (u64, u64) {
+    let t = |k: &str| sp[k].as_str().unwrap().parse::<u64>().unwrap();
+    (t("startTimeUnixNano"), t("endTimeUnixNano"))
+}
+
+/// What was shown as running when the person turned the collection off is closed: its calls at once, the turn when it ends.
+/// The closing says nothing of what happened meanwhile, not even when.
+#[test]
+fn the_starts_already_sent_are_closed_when_the_collection_goes_off() {
+    for secret in [false, true] {
+        let (rx, s, now) = switched();
+        let t = begin(&s, Config::default(), "PEDIDO-TEXTO");
+        let c = t.clock();
+        let starts = rx.wait_for_starts(2);
+        let off = now_ns();
+        std::thread::sleep(Duration::from_millis(5));
+        *now.lock().unwrap() = Config { record: false, ..Config::default() };
+        t.chat(&msgs("PEDIDO-TEXTO"), c, &reply("RESPOSTA-TEXTO", &[]));
+        let got = rx.wait_for(1);
+        assert_eq!(got.len(), 1);
+        assert!(is_closing(&got[0].0) && got[0].0["spanId"] == starts[1]["spanId"], "{}", got[0].0);
+        call_tool(&t, if secret { "cofre.ler" } else { "arquivos.listar" }, json!({}), true, "RESULTADO-TEXTO");
+        // (on again before the turn ends: it is still the turn that was cut)
+        *now.lock().unwrap() = Config { since: 7, content_since: now_ns() / 1_000_000, ..Config::default() };
+        t.end(&Ok(()));
+        s.sink.flush(Duration::from_secs(10));
+        let got = rx.wait_for(2);
+        assert_eq!(got.len(), 2, "{got:?}");
+        let root = &got[1].0;
+        assert!(is_closing(root) && root["spanId"] == starts[0]["spanId"]);
+        assert_eq!(attr(&root["attributes"], "kalango.secret_in_context").is_some(), secret, "the receiver asks this of the turn's end");
+        for (sp, _) in &got {
+            let (a, b) = times(sp);
+            assert!(a <= b && b <= off, "no time after the last request that went while it was on");
+        }
+        assert!(!rx.raw().contains("-TEXTO"), "{}", rx.raw());
+        assert_eq!(s.sink.counters().sent, 0);
+    }
+}
+
+/// Off and on again between two requests: the sender never saw it off, and the turn that had the interval still sends nothing
+/// more. The next turn goes.
+#[test]
+fn a_turn_with_an_interval_off_sends_nothing_more_of_itself() {
+    let (rx, s, now) = switched();
+    let t = begin(&s, Config::default(), "ANTES-TEXTO");
+    let _running = t.clock();
+    rx.wait_for_starts(2);
+    let on = Config { since: 5, ..Config::default() };
+    *now.lock().unwrap() = on;
+    full_turn(&t, "ANTES-TEXTO", "arquivos.listar", "RESULTADO-TEXTO");
+    s.sink.flush(Duration::from_secs(10));
+    let got = rx.wait_for(2);
+    assert!(got.len() == 2 && got.iter().all(|(sp, _)| is_closing(sp)), "{got:?}");
+    assert!(!rx.raw().contains("-TEXTO"));
+    assert!(s.sink.counters().dropped >= 2);
+    begin(&s, on, "DEPOIS").end(&Ok(()));
+    s.sink.flush(Duration::from_secs(10));
+    let got = rx.wait_for(3);
+    assert!(got.len() == 3 && !is_closing(&got[2].0) && got[2].1 == "content" && rx.raw().contains("DEPOIS"));
+}
+
+/// A conversation that was going on while the text was not allowed holds what was said then: it stays without text.
+#[test]
+fn a_conversation_older_than_the_permission_for_text_stays_without_it() {
+    let begin_at = |s: &Setup, cfg: &Config, began_ms: u64, request: &str| {
+        let b = Begin {
+            session: "c",
+            began_ms,
+            agent: "a",
+            index: 1,
+            request,
+            tools: &tools(),
+            local_tools: Vec::new,
+            connectors: vec![],
+            taint: vec![],
+            secret: false,
+            pasted: vec![],
+        };
+        Turn::begin(&s.sink, cfg, b)
+    };
+    let (rx, s, now) = switched();
+    let cfg = Config { content_since: 1000, ..Config::default() };
+    *now.lock().unwrap() = cfg;
+    for (began, text) in [(0, false), (999, false), (1000, false), (1001, true)] {
+        let before = rx.spans().len();
+        let t = begin_at(&s, &cfg, began, "PEDIDO-TEXTO");
+        // (it does not even take the text in: the queue is the second check)
+        assert_eq!(t.0.as_ref().unwrap().content, text, "{began}");
+        full_turn(&t, "DITO-ANTES", "arquivos.listar", "RESULTADO-TEXTO");
+        s.sink.flush(Duration::from_secs(10));
+        let got = rx.spans().split_off(before);
+        assert!(got.len() >= 3 && got.iter().all(|(_, m)| (m == "content") == text), "{began}: {got:?}");
+        assert_eq!(rx.raw().contains("DITO-ANTES"), text, "{began}");
+    }
+    // allowed again while the turn runs (it was off meanwhile): what is sent from now on has no text either
+    let (rx, s, now) = switched();
+    let t = begin_at(&s, &Config::default(), 1500, "PEDIDO-TEXTO");
+    *now.lock().unwrap() = Config { content_since: 2000, ..Config::default() };
+    full_turn(&t, "DITO-ANTES", "arquivos.listar", "RESULTADO-TEXTO");
+    s.sink.flush(Duration::from_secs(10));
+    assert!(rx.spans().len() >= 3 && !rx.raw().contains("-TEXTO") && !rx.raw().contains("DITO-ANTES"));
+    assert_eq!(began_of_id("19b33a2c4f1-3e8"), 0x19b33a2c4f1);
+    assert_eq!((began_of_id("s-0011"), began_of_id("teste")), (0, 0));
+}
+
+/// The text turned off while a request was being written: the second look at the switches finds it, the body is written again
+/// without it, and the prompt's text, which was in the first one, is not taken as delivered.
+#[test]
+fn text_turned_off_while_a_request_is_written_does_not_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("traind.sock");
+    let rx = Receiver::start(&path, Mode::Ok);
+    // armed: the next look says yes, and every one after it no
+    let looks = Arc::new(AtomicU64::new(u64::MAX));
+    let l = looks.clone();
+    let mut s = setup_at(dir, &path, fast());
+    s.sink = Sink::start(&path, fast(), move || {
+        let armed = l.load(Ordering::SeqCst) != u64::MAX;
+        let first = armed && l.fetch_add(1, Ordering::SeqCst) == 0;
+        Config { content: !armed || first, ..Config::default() }
+    });
+    let t = begin(&s, Config::default(), "PEDIDO-TEXTO");
+    t.set_prompt(&prompt());
+    let c = t.clock();
+    rx.wait_for_starts(2);
+    looks.store(0, Ordering::SeqCst);
+    t.chat(&msgs("oi"), c, &reply("RESPOSTA-TEXTO", &[]));
+    s.sink.flush(Duration::from_secs(10));
+    assert_eq!(rx.wait_for(1)[0].1, "metadata");
+    assert!(looks.load(Ordering::SeqCst) >= 3 && !rx.raw().contains("-TEXTO") && !rx.raw().contains("TEXTO-FIXO"), "{}", rx.raw());
+    looks.store(u64::MAX, Ordering::SeqCst);
+    let c = t.clock();
+    t.chat(&msgs("oi"), c, &reply("ok", &[]));
+    s.sink.flush(Duration::from_secs(10));
+    assert_eq!(rx.raw().matches("TEXTO-FIXO").count(), 1, "the prompt's text goes with the next call that has text");
+    // the turn's own end says the mode it goes in (validate_span compares the two)
+    looks.store(0, Ordering::SeqCst);
+    t.end(&Ok(()));
+    s.sink.flush(Duration::from_secs(10));
+    let got = rx.wait_for(3);
+    assert_eq!((s_attr(&got[2].0, "kalango.privacy.mode"), got[2].1.as_str()), (Some("metadata"), "metadata"));
+    assert!(!rx.raw().contains("PEDIDO-TEXTO"));
+}
+
+/// Every finished span that does not go is counted, the ones still in the queue too.
+#[test]
+fn turning_the_collection_off_counts_what_was_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("traind.sock");
+    let rx = Receiver::start(&path, Mode::Ok);
+    let now = Arc::new(Mutex::new(Config::default()));
+    let read = now.clone();
+    let tuning = Tuning { max_batch_spans: 2, ..fast() };
+    let mut s = setup_at(dir, &path, tuning.clone());
+    s.sink = Sink::start(&path, tuning, move || *read.lock().unwrap());
+    let t = begin(&s, Config::default(), "oi");
+    rx.wait_for_starts(1);
+    {
+        // (the sender waits at the switches: one batch in its hands, the rest in the queue)
+        let mut held = now.lock().unwrap();
+        for _ in 0..7 {
+            call_tool(&t, "arquivos.listar", json!({}), true, "ok");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        *held = Config { record: false, ..Config::default() };
+    }
+    s.sink.flush(Duration::from_secs(10));
+    assert_eq!((s.sink.counters().sent, s.sink.counters().dropped), (0, 7));
 }

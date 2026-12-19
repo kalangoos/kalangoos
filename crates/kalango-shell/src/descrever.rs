@@ -132,13 +132,11 @@ pub fn ditar() {
             if let Some(s) = crate::shell_atual() {
                 s.notificacoes().dispensar(id);
             }
-            crate::lateral::em_segundo_plano(move || crate::voz::finish(rec), |r| match r {
-                Ok(t) if !t.trim().is_empty() => {
-                    let t = t.trim().to_string();
-                    let colado = crate::clipboard::copy_text(&t, false).and_then(|_| {
-                        std::thread::sleep(Duration::from_millis(120));
-                        crate::paste_keys::paste(false)
-                    });
+            crate::voz::finish(rec, |r| match r {
+                Ok(t) if !t.is_empty() => {
+                    // (pasted, never typed: no field takes it as hers, whoever spoke)
+                    let (t, _) = t.into_parts();
+                    let colado = crate::paste_keys::paste_text(&t);
                     if debug() {
                         eprintln!("debug acessibilidade: ditado «{}» ({})", t.chars().take(60).collect::<String>(), if colado.is_ok() { "colado" } else { "não colado" });
                     }

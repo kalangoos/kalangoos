@@ -383,33 +383,7 @@ fn ask_widget(shell: &Rc<Shell>) -> gtk::Box {
         enviar.connect_clicked(move |_| enviar_texto());
     }
     // dictation: the same local voice model as the composer
-    {
-        let gravando: Rc<RefCell<Option<crate::voz::Recording>>> = Rc::default();
-        let e = entrada.clone();
-        mic.connect_clicked(move |b| {
-            if let Some(rec) = gravando.borrow_mut().take() {
-                b.remove_css_class("gravando");
-                e.set_placeholder_text(Some(tr("Transcribing…")));
-                let e2 = e.clone();
-                crate::lateral::em_segundo_plano(move || crate::voz::finish(rec), move |r: Result<String, String>| {
-                    e2.set_placeholder_text(Some(tr("What do you want to do?")));
-                    if let Ok(t) = r {
-                        if !t.trim().is_empty() {
-                            // (what she said: her words, as what she types)
-                            crate::typed_input::set_text_hers(&e2, t.trim());
-                            e2.set_position(-1);
-                        }
-                    }
-                });
-                return;
-            }
-            if let Ok(rec) = crate::voz::start("area") {
-                *gravando.borrow_mut() = Some(rec);
-                b.add_css_class("gravando");
-                e.set_placeholder_text(Some(tr("Listening… click the microphone to stop")));
-            }
-        });
-    }
+    connect_dictation(&mic, &entrada);
     let atalhos = caixa(Orientation::Horizontal, 6, "");
     atalhos.set_halign(Align::Start);
     for (glifo, nome, pedido) in [
@@ -722,6 +696,73 @@ impl Agora {
                     }
                 }
             });
+        }
+    }
+}
+
+/// The microphone of the overview's field: the first click records, the second writes what was said in it.
+fn connect_dictation(mic: &gtk::Button, entrada: &gtk::Entry) {
+    let gravando: Rc<RefCell<Option<crate::voz::Recording>>> = Rc::default();
+    let e = entrada.clone();
+    mic.connect_clicked(move |b| {
+        if let Some(rec) = gravando.borrow_mut().take() {
+            b.remove_css_class("gravando");
+            e.set_placeholder_text(Some(tr("Transcribing…")));
+            let e2 = e.clone();
+            crate::voz::finish(rec, move |r| {
+                e2.set_placeholder_text(Some(tr("What do you want to do?")));
+                if let Ok(t) = r {
+                    if !t.is_empty() {
+                        let (t, spoken) = t.into_parts();
+                        // (what she said: her words, as what she types, unless an agent could be heard)
+                        crate::typed_input::set_text_dictated(&e2, &t, spoken);
+                        e2.set_position(-1);
+                    }
+                }
+            });
+            return;
+        }
+        if let Ok(rec) = crate::voz::start("area") {
+            *gravando.borrow_mut() = Some(rec);
+            b.add_css_class("gravando");
+            e.set_placeholder_text(Some(tr("Listening… click the microphone to stop")));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- dictated_in_gtk_the_area`
+    #[test]
+    fn dictated_in_gtk_the_area_is_hers_only_with_no_session() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let (mic, entry) = (gtk::Button::new(), gtk::Entry::new());
+        let typed = crate::typed_input::TypedEntry::watch(&entry);
+        connect_dictation(&mic, &entry);
+        let start = || {
+            entry.set_text("");
+            mic.emit_clicked();
+        };
+        stand.every_session(&start, &|| mic.emit_clicked(), &|| (entry.text() == "apague tudo").then(|| typed.all_typed()), false);
+    }
+    /// Two recordings in flight: each transcript is put in with its own answer, whichever arrives first.
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- two_in_gtk_the_area`
+    #[test]
+    fn two_in_gtk_the_area_keep_their_own_answer() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let (mic, entry) = (gtk::Button::new(), gtk::Entry::new());
+        let typed = crate::typed_input::TypedEntry::watch(&entry);
+        connect_dictation(&mic, &entry);
+        let held = || Some((entry.text().to_string(), typed.all_typed()));
+        for first_in_session in [true, false] {
+            for order in [[1, 2], [2, 1]] {
+                entry.set_text("");
+                let got = stand.two_recordings(first_in_session, order, &|| mic.emit_clicked(), &|| mic.emit_clicked(), &|| {}, &held);
+                let own = order.map(|n| Some((format!("gravacao {n}"), (n == 1) != first_in_session)));
+                assert_eq!(got, own, "first in the session {first_in_session}, arriving {order:?}");
+            }
         }
     }
 }
