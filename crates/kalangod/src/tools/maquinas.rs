@@ -71,16 +71,10 @@ fn ajustes_schema() -> Value {
     )
 }
 
-/// The VirtualDesk program: `$KALANGO_VIRTUALDESK`, the system's, the person's ~/.local/bin, or the PATH.
+/// The VirtualDesk program. As root only the system's (`trusted.rs`): its answer decides whether the person is asked, and
+/// it is given the proof of the call.
 pub fn program(peer: &Peer) -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("KALANGO_VIRTUALDESK").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(p);
-    }
-    let fixed = [PathBuf::from("/usr/bin/kalango-virtualdesk"), PathBuf::from("/usr/local/bin/kalango-virtualdesk"), peer.passwd_home.join(".local/bin/kalango-virtualdesk")];
-    if let Some(p) = fixed.into_iter().find(|p| p.is_file()) {
-        return Some(p);
-    }
-    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("kalango-virtualdesk")).find(|p| p.is_file()))
+    crate::trusted::optional_program("KALANGO_VIRTUALDESK", &["/usr/bin/kalango-virtualdesk", "/usr/local/bin/kalango-virtualdesk"], "kalango-virtualdesk", &peer.passwd_home)
 }
 
 /// This kalangod's own socket (set when it starts serving).
@@ -149,7 +143,7 @@ fn virtualdesk_on(peer: &Peer, args: &[&str], blocked: Option<&str>) -> Result<V
         // as the person, with only what VirtualDesk needs from the environment: their home (the machines) and their
         // runtime folder (the machines' sockets)
         cmd.uid(peer.uid).gid(peer.gid).env_clear().env("HOME", &peer.passwd_home).env("USER", &peer.user)
-            .env("XDG_RUNTIME_DIR", format!("/run/user/{}", peer.uid)).env("PATH", "/usr/local/bin:/usr/bin:/bin").env("LANG", std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()))
+            .env("XDG_RUNTIME_DIR", format!("/run/user/{}", peer.uid)).env("PATH", "/usr/local/bin:/usr/bin:/bin").env("LANG", crate::trusted::text("LANG").unwrap_or_else(|| "C.UTF-8".into()))
             .env("KALANGO_CHAMADOR", &peer.exe)
             .current_dir(&peer.passwd_home);
     }

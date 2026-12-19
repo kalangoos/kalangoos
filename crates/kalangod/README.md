@@ -181,7 +181,7 @@ Três camadas, todas passando:
      no cofre, sessão, SSE, renovação automática, ferramenta bloqueada que não chega ao servidor, revogação e recusa de
      http fora de localhost;
    - cofre (permissões 0600/0700, só nomes na listagem) e segredo entregue só ao conector, que não alcança o cofre.
-2. `sudo vm/run.sh`: 43 verificações como root numa VM descartável (QEMU/KVM). A VM usa o kernel do host com `lsm=…,bpf`
+2. `sudo vm/run.sh`: 68 verificações como root numa VM descartável (QEMU/KVM). A VM usa o kernel do host com `lsm=…,bpf`
    e a raiz do host só para leitura, com uma camada em memória por cima. Cobre:
    - a guarda eBPF bloqueando `~/.ssh` e o `/etc/shadow` até para um agente root, com auditoria de execução e escrita;
    - os limites em cgroup direto;

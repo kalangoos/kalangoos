@@ -622,7 +622,8 @@ mod tests {
             for n in 0..24 {
                 let file = &file;
                 s.spawn(move || {
-                    let _outer = lock(file).unwrap();
+                    // (24 in line on a slow disk take more than the 2 s of `lock`: this is about what is written, not the wait)
+                    let _outer = lock_at(beside(file).unwrap(), SECRETS_WAIT * 3).unwrap().unwrap();
                     let _again = lock(file).unwrap();
                     let mut v = read_json(file).unwrap().unwrap_or(serde_json::json!({}));
                     v[n.to_string()] = n.into();

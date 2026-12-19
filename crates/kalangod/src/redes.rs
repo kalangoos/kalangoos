@@ -66,8 +66,8 @@ pub fn definir(state_dir: &Path, uid: u32, rede: &str, permitir: bool) -> Result
 }
 
 /// NetworkManager's command (a stand-in in the tests).
-pub fn nmcli() -> String {
-    std::env::var("KALANGO_NMCLI").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "nmcli".into())
+pub fn nmcli() -> std::path::PathBuf {
+    crate::trusted::from_variable("KALANGO_NMCLI").unwrap_or_else(|| "nmcli".into())
 }
 
 /// One active connection, with what tells its network apart.
@@ -152,7 +152,7 @@ pub fn perfil(nome: &str) -> Option<(String, String)> {
 
 /// Where the route and ARP tables are read (/proc/net; a folder of the test's in the tests).
 fn proc_net() -> PathBuf {
-    std::env::var_os("KALANGO_REDES_PROC").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/proc/net"))
+    crate::trusted::variable("KALANGO_REDES_PROC").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/proc/net"))
 }
 
 /// The hardware address of the default gateway on `device`, from the route and ARP tables.
