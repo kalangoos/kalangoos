@@ -6,12 +6,11 @@
 > opção local, de desenvolvimento, e não serve para publicar. As seções 1 a 3 continuam valendo como relatório de licenças e
 > de custo; este documento não é aconselhamento jurídico: resume os textos como estavam em 2026-11-24.
 
-*English summary.* The released ISO carries no AI model and neither VirtualDesk nor Fluxos. This document (1) reports
-the real licence of every model in the store catalogue and says which could ship inside an ISO, (2) describes the
-build, runtime and CI changes needed to carry VirtualDesk and `kalango-fluxosd` (all optional, off by default, the CI
-change is a patch file in `docs/ISO-CI.patch`), and (3) describes the "with models" variant (`KALANGO_IMAGEM_TODOS_MODELOS`
-or `KALANGO_IMAGEM_MODELOS`) and the licence notice it installs. The maintainer decided that LFM3 is only downloaded, after the person accepts its licence (section 5); the other decisions (licence of
-the private repositories, deploy keys) are the maintainer's.
+*English summary.* The released ISO carries no AI model. This document (1) reports
+the real licence of every model in the store catalogue and says which could ship inside an ISO, (2) describes how
+VirtualDesk and `kalango-fluxosd` go into the image and how the release workflow builds them (the ISOs up to 0.1.2 carry
+neither), and (3) describes the "with models" variant (`KALANGO_IMAGEM_TODOS_MODELOS`
+or `KALANGO_IMAGEM_MODELOS`) and the licence notice it installs. The maintainer decided that LFM3 is only downloaded, after the person accepts its licence (section 5); the other decisions are the maintainer's.
 
 ## 1. Relatório de licenças dos modelos
 
@@ -129,35 +128,29 @@ Os cinco repositórios da Liquid AI têm o mesmo `LICENSE` (10 574 bytes, idênt
 
 ### 2.1 O que são, de verdade, e que licença têm
 
-Os dois repositórios são **privados** (`kalangoos/kalango-virtualdesk`, `kalangoos/kalango-fluxos`), mas, ao
-contrário do que se supunha, **os dois têm arquivo de licença** em `origin/main` (conferido em 2026-11-24):
+`kalangoos/kalango-virtualdesk` é **público** (desde dezembro de 2026); `kalangoos/kalango-fluxos` é **privado**. Os dois têm
+arquivo de licença (conferido em 2026-11-24):
 
-| Programa | Licença (arquivo `LICENSE` e `Cargo.toml`) | Na lista do AGENTS.md? | Commit usado nos testes |
+| Programa | Licença (arquivo `LICENSE` e `Cargo.toml`) | Na lista do AGENTS.md? | Commit usado nos testes da seção 2.3 |
 |---|---|---|---|
 | Kalango VirtualDesk | GPL-3.0-or-later | Não está na lista de dependências, mas é a licença do próprio KalangoOS e do niri (aceita) | `9423e19` (`origin/main`) |
 | Kalango Fluxos (`kalango-fluxosd`) | Apache-2.0 (com `NOTICE`) | Sim | `7d57280` (`origin/main`) |
 
-**A consequência para uma ISO pública.** A ISO passaria a redistribuir os *binários* desses dois repositórios.
+**A consequência para uma ISO pública.** A ISO redistribui os *binários* desses dois repositórios.
 - **Fluxos (Apache-2.0):** não há obstáculo de licença para redistribuir o binário, desde que a ISO leve o texto da
   licença e o `NOTICE` (o `construir.sh` instala os dois em `/usr/share/doc/kalango/fluxos/`, junto de
   `DEPENDENCIAS.txt`, a lista de todas as crates que entram no binário com a licença de cada uma). O código-fonte pode
   continuar privado.
 - **VirtualDesk (GPL-3.0-or-later):** quem recebe o binário tem direito ao **código-fonte correspondente** (GPLv3,
-  seção 6): junto da ISO, ou por oferta escrita válida por 3 anos, ou por um servidor de rede equivalente. **Um
-  repositório privado não cumpre isso.** Para publicar a ISO com o VirtualDesk, o mantenedor precisa de uma de duas
-  ações: (a) tornar `kalango-virtualdesk` público (o caminho natural: o repositório já diz GPL-3.0-or-later; o
-  `README` do KalangoOS já o trata como parte do sistema), ou (b) publicar o fonte desse commit junto da ISO (um
-  `.tar.gz` no mesmo release, o que na prática torna o código público para quem baixar a ISO). Sem uma das duas, **não
-  publique a ISO com o VirtualDesk**. Isto é uma decisão do mantenedor, não minha; nada foi publicado.
+  seção 6). O repositório é público e, além disso, o fonte do commit exato vai num `.tar.gz` na mesma versão em que a ISO
+  é publicada (seção 2.4).
 - O VirtualDesk também usa o QEMU, o OVMF e o swtpm do Ubuntu (GPL/BSD, com os avisos que o dpkg já instala em
   `/usr/share/doc/*/copyright`), e a ISO precisa continuar oferecendo o fonte desses pacotes (o Ubuntu o faz).
-- Para o Fluxos, a pergunta de licença não existe. A pergunta que resta é se o código **privado** pode ser
-  distribuído em binário: pela Apache-2.0, sim, e a decisão de manter o fonte fechado é só do mantenedor.
 
 ### 2.2 Como entram na imagem (`imagem/construir.sh`)
 
-Entram como o Remote e o Audio: compilados ao lado e copiados; mas **opcionais**, para a ISO que a CI publica hoje
-não mudar enquanto a CI não os entregar.
+Entram como o Remote e o Audio: compilados ao lado e copiados; mas **opcionais**: uma ISO local sai sem eles, e a da CI
+sai sem o Fluxos quando não há acesso ao repositório privado.
 
 - Pastas: `KALANGO_VIRTUALDESK_DIR` (padrão `../kalango-virtualdesk`) e `KALANGO_FLUXOS_DIR` (padrão `../kalango-fluxos`),
   com o binário em `target/release/` e `dist/`, `assets/` do repositório.
@@ -208,41 +201,30 @@ novas de `imagem/testar-iso.py` só valem quando o app está na ISO:
 - Fluxos: o soquete `kalango-fluxos.socket` está ativo e o serviço ainda **inativo** antes de qualquer chamada; o
   **`kalangod` chama `agentes.listar`** e o serviço responde (o systemd o sobe pelo soquete); `modelos.listar` pelo
   mesmo caminho lista os modelos locais da ISO como instalados.
-- Sem VirtualDesk/Fluxos na ISO (a ISO de CI de hoje) essas verificações só escrevem "não está nesta ISO": a lógica de
+- Sem VirtualDesk ou Fluxos na ISO essas verificações só escrevem "não está nesta ISO": a lógica de
   "opcional" (`auto`, `1`, `0`, `KALANGO_IMAGEM_SEM_APPS`) foi exercitada à parte, com o `quer()` isolado.
 
-### 2.4 O que a CI precisa (patch, não aplicado)
+### 2.4 Como a CI os constrói (`.github/workflows/release.yml`)
 
-`docs/ISO-CI.patch` muda `.github/workflows/release.yml` (a regra 10 do AGENTS.md proíbe mudar workflow num PR de
-funcionalidade: ele vai num PR só dele, com `git apply docs/ISO-CI.patch`). O que ele faz:
+O `docs/ISO-CI.patch` que esta seção descrevia foi substituído pelo próprio workflow (PR #95). Os commits fixos ficam no topo
+dele (`VIRTUALDESK_REF`, `FLUXOS_REF`) e mudam num PR só deles.
 
-1. um passo `actions/create-github-app-token` (fixado pelo SHA do commit) que gera um token **somente leitura e de vida curta**
-   do GitHub App "KalangoOS Release Reader" (variável `KALANGO_RELEASE_APP_ID`, segredo `KALANGO_RELEASE_APP_KEY`; dono
-   `kalangoos`, repositórios `kalango-virtualdesk` e `kalango-fluxos`) e dois `actions/checkout` desses repositórios, por
-   https com o token, em commits fixos; sem a variável do App os passos são pulados e a ISO sai como sempre. (As chaves de
-   deploy foram descartadas: a organização as desativa.) O token é mascarado pela própria ação; nada o imprime;
-2. compila o VirtualDesk (`libgtk-4-dev`, `cargo build --release --locked --workspace`) e o `kalango-fluxosd`
-   (`cargo build --release --locked -p kalango-fluxosd`, com o toolchain que o repositório fixa);
-3. gera o **código-fonte da GPL** do VirtualDesk no mesmo `if:` (`git archive` do commit fixado em
-   `kalango-virtualdesk-<commit>-src.tar.gz`), manda-o ao `construir.sh` (`KALANGO_VIRTUALDESK_FONTE`), coloca-o em
-   `dist-iso/` com a ISO, nas somas (`SHA256SUMS-iso.txt`) e, portanto, no **mesmo rascunho de versão**; as notas da versão
-   dizem onde ele está. Só a chave do VirtualDesk sem esse passo não publicaria a ISO: o `construir.sh` recusa;
-4. passa `KALANGO_VIRTUALDESK_DIR` e `KALANGO_FLUXOS_DIR` ao `construir.sh`, `KALANGO_IMAGEM_PUBLICAVEL=1` (erro em vez
-   de aviso para tudo o que falta de atribuição, e **nenhum modelo de IA na ISO**), e o `testar-iso.sh instalar` já roda
-   as verificações novas (só valem quando o app está na ISO).
-   (A variante `-com-modelos` que a primeira versão deste patch trazia foi tirada: o LFM3 só é baixado.)
+**VirtualDesk** é uma peça como o Remote e o Audio: um job próprio, com cache, do repositório público. O job da ISO faz com
+`git archive` o fonte do mesmo commit (`kalango-virtualdesk-<commit>-src.tar.gz`), que vai para a versão junto da ISO com as
+somas em `SHA256SUMS-fontes.txt` (num arquivo só dele, para o `sha256sum -c SHA256SUMS-iso.txt` de quem só baixa a ISO passar).
 
-**O que o mantenedor precisa fazer (nada disso eu faço):**
+**Fluxos** vem de um repositório privado, e os registros, os caches e os artefatos deste são de leitura pública. Por isso:
 
-- **Ler os repositórios privados**: já existe o GitHub App "KalangoOS Release Reader" (id 5929164, Contents e Metadata só de
-  leitura, instalado só nesses dois repositórios), com a variável e o segredo acima em `kalangoos/kalangoos`. O patch usa
-  esse App; não há chave de deploy a criar.
-- Alternativa que dispensa o App: tornar os repositórios públicos (e então tirar o passo do token e o `token:` dos checkouts).
-  Para o VirtualDesk, é também o jeito de cumprir a GPL (seção 2.1).
-- Fixar os commits do patch na versão que quiser publicar (o patch usa `origin/main` de 2026-11-24). A unidade do Fluxos
-  com sandbox está na branch `unidade-sandbox` do repositório do Fluxos (`fa091ac`, uma mudança só, sobre `7d57280`): depois
-  de integrá-la, o commit do patch deve passar a ser o dela.
-- Decidir se a ISO passa a levar os dois (um PR do patch, depois de tornar o VirtualDesk público ou de publicar o fonte).
+- não é uma peça com cache: o job da ISO o compila, só na `main` ou numa tag `v*` cujo commit está na `main`. Rodado à mão
+  em outro ramo, o workflow faz a ISO sem ele;
+- o acesso é um token só de leitura, de um só repositório, do GitHub App "KalangoOS Release Reader"
+  (`KALANGO_RELEASE_APP_ID`, `KALANGO_RELEASE_APP_KEY`), revogado logo depois de o fonte chegar e antes de qualquer compilação;
+- as mensagens do compilador não vão para o registro (numa falha saem só os códigos de erro), e o fonte é apagado no
+  próprio passo que o compila, dê certo ou não, antes de a ISO ser montada;
+- fora de uma tag, a ISO com o Fluxos é montada e testada, mas não é oferecida como artefato.
+
+Nos dois casos o `construir.sh` roda com `KALANGO_IMAGEM_PUBLICAVEL=1` (seção 2.2) e `KALANGO_MODELOS=/nenhum`, e o
+`testar-iso.sh instalar` roda as verificações da seção 2.3.
 
 ### 2.5 O que isso custa (medido)
 
@@ -256,8 +238,11 @@ parado não gasta nada; com o VirtualDesk fechado, nenhum processo roda (as máq
 
 ## 3. O que não está feito, e o cgroup do Fluxos
 
-- Nada foi publicado, nenhuma chave ou segredo foi criado, nenhum repositório mudou de visibilidade, e o workflow não foi
-  alterado (só o patch).
+- **Licenças do Remote e do Audio na imagem (pendente).** O `inventario()` (licença, lista das crates e commit em
+  `/usr/share/doc/kalango/<app>/`) só é chamado para o Mind, o VirtualDesk e o Fluxos. O Remote (AGPL-3.0) e o Audio
+  (GPL-3.0-or-later, com o `nnnoiseless` BSD-3-Clause, que pede o aviso junto do binário) entram sem esses arquivos.
+- Uma ISO com o VirtualDesk e o Fluxos montada pela CI ainda não existe: o workflow da seção 2.4 só roda numa tag, na `main` ou à
+  mão. As medidas e os testes da seção 2 são de ISOs montadas localmente, com commits anteriores aos que o workflow fixa.
 - **O cgroup do serviço dos Fluxos (era um bloqueio; corrigido).** O `kalango-fluxosd` sobe sob o gerenciador de usuário:
   `user.slice/user-UID.slice/user@UID.service/kalango.slice/kalango-agentes.slice/kalango-fluxos.service` (medido na VM).
   O que o `kalangod` já reconhecia por `contains("/kalango-agentes.slice")` (a aprovação, o `allowlist`, as ferramentas de
@@ -307,7 +292,7 @@ parado não gasta nada; com o VirtualDesk fechado, nenhum processo roda (as máq
   `ProtectSystem=strict` com `ReadWritePaths` só do que o serviço guarda (`~/.local/share/kalango`, `~/.config/kalango`,
   `~/.local/state/kalango` e a pasta de execução), `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `LockPersonality`,
   `SystemCallFilter=@system-service`. Verificado: um serviço transitório com essas mesmas propriedades sobe, guarda um
-  fluxo, roda o fluxo (`done`, saída `ola`) e lista a execução; e a unidade com o sandbox subiu pela ativação do soquete na VM de 2026-11-26 (o serviço ficou no `kalango-agentes.slice` do gerenciador de usuário). Essa unidade ainda não está no `main` do repositório do Fluxos (só na branch `unidade-sandbox`): o commit que o patch fixa precisa conter a unidade antes de a ISO ser publicada.
+  fluxo, roda o fluxo (`done`, saída `ola`) e lista a execução; e a unidade com o sandbox subiu pela ativação do soquete na VM de 2026-11-26 (o serviço ficou no `kalango-agentes.slice` do gerenciador de usuário). **Pendente:** essa unidade só está na branch `unidade-sandbox`; o commit que o workflow fixa (`7b4fb31`) traz a unidade sem o sandbox (só `NoNewPrivileges` e `MemoryHigh`). É preciso integrá-la no repositório do Fluxos e subir o `FLUXOS_REF` antes de publicar uma ISO com ele.
 
 ## 4. Modelos dentro da ISO: só uma opção local de desenvolvimento
 
@@ -582,7 +567,7 @@ cada linha: tudo o que ela olha estava certo. A expressão foi corrigida, e a ro
   o commit do niri compilado; com o fork `kalangoos/niri` no commit fixado, que já traz as mudanças, os patches não
   aplicam, e a montagem local de 18/12 avisou que o niri não batia. Na esteira a montagem nem tem a pasta do fonte (só
   o binário, do cache): o `FONTE.txt` sairia com "commit desconhecido", e com `KALANGO_IMAGEM_PUBLICAVEL=1` (que o
-  `release.yml` de hoje não põe; o `docs/ISO-CI.patch` põe) a montagem pararia. Isso foi lido no workflow e no script,
+  `release.yml` passou a pôr, seção 2.4) a montagem pararia. Isso foi lido no workflow e no script,
   não visto numa rodada da esteira. A conferência agora é o `imagem/niri-confere.sh`: aceita o binário que diz ter
   saído do commit fixado em `imagem/dependencias.sh` sem mudanças (`niri --version` traz o commit, e `-modified` quando
   a árvore tinha mudanças), com a pasta do fonte, se houver, nesse commit e limpa; ou o niri original com os patches
