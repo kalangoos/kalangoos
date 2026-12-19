@@ -864,14 +864,20 @@ fn wait_ready(endpoint: &Endpoint, limit: Duration, mut running: impl FnMut() ->
 /// The pid of the llama-server this engine started on `sock` (its pid file), if that process is still it: the
 /// process must be llama-server with that socket on its command line (a pid reused by anything else is not it).
 fn server_pid(sock: &Path) -> Option<i32> {
-    let pid = std::fs::read_to_string(sock.with_extension("pid")).ok()?.trim().parse::<i32>().ok()?;
-    alive(pid, sock).then_some(pid)
+    let file = sock.with_extension("pid");
+    let pid = std::fs::read_to_string(&file).ok()?.trim().parse::<i32>().ok()?;
+    // (an older file does not name a server that is starting: a new process with that pid is another one, not waited for)
+    let old = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d >= STARTS_WITHIN);
+    serves(|| command_line(pid), || !old && just_started(pid), sock).then_some(pid)
+}
+
+fn command_line(pid: i32) -> String {
+    std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default()
 }
 
 /// Whether `pid` is llama-server serving `sock`.
 fn alive(pid: i32, sock: &Path) -> bool {
-    let command_line = || std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default();
-    serves(command_line, || just_started(pid), sock)
+    serves(|| command_line(pid), || just_started(pid), sock)
 }
 
 /// How long a process may take, after its pid is known, to show its own command line.
@@ -1349,6 +1355,25 @@ mod start_tests {
             assert!(!super::just_started(pid));
         }
         assert!(!super::just_started(1), "this computer's first process is not new");
+    }
+
+    /// An old pid file whose pid now belongs to a new process of another kind goes at once: no wait for each such file.
+    #[test]
+    fn an_old_pid_file_is_not_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("modelo.sock");
+        let file = sock.with_extension("pid");
+        let mut other = kalango_proc::command("sleep").arg("30").spawn().unwrap();
+        std::fs::write(&file, other.id().to_string()).unwrap();
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(60)).unwrap();
+        let t0 = Instant::now();
+        super::sweep([sock].into_iter());
+        let took = t0.elapsed();
+        assert!(super::just_started(other.id() as i32), "control: the process is new");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(!file.exists());
+        assert!(took < Duration::from_millis(500), "{took:?}");
     }
 
     /// The pid file names a server of this socket only while that llama-server runs.

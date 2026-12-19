@@ -374,12 +374,6 @@ No motor (`kalango-agente`):
   que as ferramentas `conhecimento.buscar` e `conhecimento.ver` mostraram e da parte do Mind no prompt do sistema vai
   um aviso e os ids (`kalango.mind.ids`), nunca o texto; então o esquecer do Mind também chega lá (o id de algo
   esquecido não leva a nada).
-- "Só metadados" (Ajustes › Privacidade) vale para o que é gravado enquanto está escolhido. Não é uma promessa sobre o que
-  foi dito nesse período: com "Tudo" de volta, uma conversa pode trazer de novo um texto de antes, e o rastro dela o grava.
-  Hoje isso pode vir do que o agente lembrava antes do Mind (`memoria.json`, no prompt do sistema), da linha do tempo do
-  kalangod (`linha_do_tempo.listar`: as ações de qualquer conversa, com os argumentos) e de um arquivo que o agente criou
-  nesse período e lê depois. Não vem da busca em conversas: `conversa.buscar` e `conversa.abrir` só leem a conversa atual,
-  e a pasta das conversas é protegida. Também não vem do Mind, do qual o rastro guarda só os ids.
 - A janela do Kalango Mind (`os.kalango.Mind`, ou com o título "Kalango Mind") é protegida como a Central de agentes,
   e também o seletor de arquivos do sistema aberto para ela (a exportação, a pasta do cofre): o shell dá a esse seletor
   o app id `os.kalango.Seletor.Mind` e o nome do Mind no título, então um agente não escolhe para onde vai o que ela
