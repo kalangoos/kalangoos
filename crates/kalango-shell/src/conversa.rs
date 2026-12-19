@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -1625,7 +1625,7 @@ impl Conversa {
 
     fn start_engine(self: &Rc<Self>) -> Result<(), String> {
         let bin = agent_binary();
-        let mut cmd = Command::new(&bin);
+        let mut cmd = kalango_proc::command(&bin);
         cmd.args(["--json", "--conversa", &self.id.borrow()]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         // the engine dies with the shell (a crash or a restart of the shell leaves no agent behind)
         unsafe {
@@ -2586,7 +2586,7 @@ impl Conversa {
         let bin = agent_binary();
         let pop_w = pop.downgrade();
         crate::lateral::em_segundo_plano(move || {
-            Command::new(&bin).arg("permissoes").output().ok().and_then(|o| serde_json::from_slice::<Vec<Value>>(&o.stdout).ok())
+            kalango_proc::command(&bin).arg("permissoes").output().ok().and_then(|o| serde_json::from_slice::<Vec<Value>>(&o.stdout).ok())
         }, move |list: Option<Vec<Value>>| {
             let Some(pop) = pop_w.upgrade() else { return };
             let Some(list) = list else {
@@ -2631,7 +2631,7 @@ impl Conversa {
                 let bin = agent_binary();
                 dd.connect_selected_notify(move |dd| {
                     let p = options[(dd.selected() as usize).min(2)];
-                    let _ = Command::new(&bin).args(["permissao", &name, p]).status();
+                    let _ = kalango_proc::command(&bin).args(["permissao", &name, p]).status();
                 });
                 row.append(&dd);
                 col.append(&row);
@@ -3324,7 +3324,7 @@ impl Conversa {
         b.set_sensitive(false);
         let bin = agent_binary();
         let w = Rc::downgrade(self);
-        crate::lateral::em_segundo_plano(move || Command::new(&bin).args(&args).stdout(Stdio::null()).status().map(|s| s.success()).unwrap_or(false), move |ok| {
+        crate::lateral::em_segundo_plano(move || kalango_proc::command(&bin).args(&args).stdout(Stdio::null()).status().map(|s| s.success()).unwrap_or(false), move |ok| {
             if let Some(c) = w.upgrade() {
                 if ok {
                     c.de_novo(&mudou);
@@ -3380,7 +3380,7 @@ impl Conversa {
                 let b = Self::botao_falha(&a, tr("Open the permissions"), "");
                 b.connect_clicked(|_| {
                     if let Ok(me) = std::env::current_exe() {
-                        let _ = Command::new(me).args(["central", "permissoes"]).spawn();
+                        let _ = kalango_proc::command(me).args(["central", "permissoes"]).spawn();
                     }
                 });
             }
@@ -3414,7 +3414,7 @@ impl Conversa {
             let bin = agent_binary();
             b.connect_clicked(move |b| {
                 b.set_sensitive(false);
-                let _ = Command::new(&bin).args(["bloquear-site", &host]).status();
+                let _ = kalango_proc::command(&bin).args(["bloquear-site", &host]).status();
                 b.set_label(tr("Site blocked"));
             });
         }

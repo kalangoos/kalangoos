@@ -85,7 +85,7 @@ struct Oferta {
 
 /// `appstreamcli search` for one word: the desktop apps, in its own words (the person's language).
 fn catalogo(palavra: &str) -> Vec<Oferta> {
-    let Ok(o) = std::process::Command::new("appstreamcli").args(["search", palavra]).stderr(std::process::Stdio::null()).output() else { return vec![] };
+    let Ok(o) = kalango_proc::command("appstreamcli").args(["search", palavra]).stderr(std::process::Stdio::null()).output() else { return vec![] };
     let texto = String::from_utf8_lossy(&o.stdout);
     texto.split("---").filter_map(|bloco| {
         // "Chave: valor" lines, translated keys: by their order (Identifier, Name, Summary, Package)
@@ -591,7 +591,7 @@ impl Grade {
         let bin = crate::voz::agent_binary();
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || {
-            let sentido = std::process::Command::new(&bin).arg("apps-pedido").arg(&q2).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()
+            let sentido = kalango_proc::command(&bin).arg("apps-pedido").arg(&q2).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()
                 .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
                 .map(|v| {
                     let lista = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>();

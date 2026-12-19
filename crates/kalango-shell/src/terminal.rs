@@ -1049,7 +1049,7 @@ impl Terminal {
         let (w, xw) = (Rc::downgrade(self), Rc::downgrade(x));
         crate::lateral::em_segundo_plano(move || {
             use std::io::Write;
-            let mut c = std::process::Command::new(&bin).arg("erro-terminal").stdin(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(&bin).arg("erro-terminal").stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
             c.stdin.take()?.write_all(input.as_bytes()).ok()?;
             let o = c.wait_with_output().ok()?;
@@ -1141,7 +1141,7 @@ impl Terminal {
         let (w, xw, req) = (Rc::downgrade(self), Rc::downgrade(&x), request.to_string());
         crate::lateral::em_segundo_plano(move || {
             use std::io::Write;
-            let mut c = std::process::Command::new(&bin).arg("comando").stdin(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(&bin).arg("comando").stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
             c.stdin.take()?.write_all(input.as_bytes()).ok()?;
             let o = c.wait_with_output().ok()?;

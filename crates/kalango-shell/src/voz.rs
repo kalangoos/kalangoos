@@ -100,9 +100,9 @@ pub fn start(tag: &str) -> Result<Recording, String> {
     remove_stale_recordings(&private_dir());
     let path = recording_path(&private_dir(), tag);
     let mut cmd = match recorder_override(std::env::var_os("KALANGO_GRAVADOR"), std::env::var_os("KALANGO_AREA_TESTE").is_some()) {
-        Some(p) => Command::new(p),
+        Some(p) => kalango_proc::command(p),
         None => {
-            let mut c = Command::new("pw-record");
+            let mut c = kalango_proc::command("pw-record");
             c.args(["--rate", "16000", "--channels", "1", "--format", "s16"]);
             c
         }
@@ -207,7 +207,7 @@ pub fn finish_keeping(rec: Recording, keep: Option<PathBuf>, done: impl FnOnce(R
 
 /// Writes down a recording that ended (blocking).
 fn transcribe(path: &std::path::Path, keep: Option<PathBuf>) -> Result<(String, Option<PathBuf>), String> {
-    let out = Command::new(agent_binary()).args(["--json", "transcrever"]).arg(path).output();
+    let out = kalango_proc::command(agent_binary()).args(["--json", "transcrever"]).arg(path).output();
     // (kept: moved where the conversation keeps its files; otherwise gone)
     let kept = keep.and_then(|d| {
         let _ = std::fs::create_dir_all(&d);

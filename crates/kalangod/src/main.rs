@@ -13,6 +13,8 @@
 //!
 //! O soquete padrão é /run/kalango/mcp.sock; KALANGOD_SOCKET muda isso.
 
+#![deny(clippy::disallowed_methods)]
+
 /// The unit tests of this program read English from `tr()` whatever language the machine is set to: the language is fixed
 /// before `main` runs, because the catalog is chosen once, at the first use.
 #[cfg(test)]

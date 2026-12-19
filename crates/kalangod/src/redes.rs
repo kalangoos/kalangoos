@@ -91,7 +91,7 @@ pub fn campos(linha: &str) -> Vec<String> {
 fn nmcli_saida(args: &[&str]) -> Option<String> {
     use std::io::Read;
     for _ in 0..2 {
-        let Ok(mut c) = std::process::Command::new(nmcli())
+        let Ok(mut c) = kalango_proc::command(nmcli())
             .args(args)
             .env("LC_ALL", "C")
             .stdout(std::process::Stdio::piped())

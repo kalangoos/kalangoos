@@ -272,7 +272,7 @@ pub fn login(m: &Manifesto) -> Result<Value, String> {
     }
     eprintln!("kalangod: {}\n  {auth}", trf("authorize the connector '{name}' in the browser:", &[("name", m.nome.clone())]));
     let opener = std::env::var("KALANGO_ABRIR").unwrap_or_else(|_| "xdg-open".into());
-    let _ = std::process::Command::new(&opener).arg(auth.as_str()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+    let _ = kalango_proc::command(&opener).arg(auth.as_str()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
     // 5. espera o retorno (5 min)
     let (code, got_state) = wait_callback(&listener, Duration::from_secs(300))?;
     if got_state != state {

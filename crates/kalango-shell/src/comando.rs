@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -917,7 +917,7 @@ impl Comando {
     fn run_answer(self: &Rc<Self>, gen: u64, q: &str) {
         let files: Vec<String> = self.shown_files.borrow().iter().take(4)
             .map(|e| format!("- {} ({}, {}, {})", e.path.display(), kind_of(&e.path), human_size(e.size), when(e.modified))).collect();
-        let child = Command::new(voz::agent_binary())
+        let child = kalango_proc::command(voz::agent_binary())
             .args(answer_args(q, &files))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

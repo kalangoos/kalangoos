@@ -506,7 +506,7 @@ fn disk_devices(_: &Ctx, _: &Value) -> Result<Out, String> {
 fn disk_health(_: &Ctx, a: &Value) -> Result<Out, String> {
     let d = device(s(a, "dispositivo")?)?;
     // o smartctl usa o código de saída como mapa de bits: o JSON vale mesmo com código diferente de zero
-    let o = std::process::Command::new("smartctl").args(["-j", "-H", "-i", "-A", d]).env("LC_ALL", "C").output().map_err(|e| format!("smartctl: {e}"))?;
+    let o = kalango_proc::command("smartctl").args(["-j", "-H", "-i", "-A", d]).env("LC_ALL", "C").output().map_err(|e| format!("smartctl: {e}"))?;
     let v: Value = serde_json::from_slice(&o.stdout).map_err(|_| format!("smartctl: {}", String::from_utf8_lossy(&o.stderr).trim()))?;
     if let Some(m) = v.pointer("/smartctl/messages/0/string").and_then(Value::as_str) {
         if v.get("smart_status").is_none() {
@@ -635,7 +635,7 @@ fn apt_run(c: &Ctx, args: &[&str]) -> Result<String, String> {
     if c.cfg.dry_run {
         return Ok(format!("[simulado] apt-get {}", args.join(" ")));
     }
-    let o = std::process::Command::new("apt-get").args(args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
+    let o = kalango_proc::command("apt-get").args(args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
     if !o.status.success() {
         return Err(format!("apt-get {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim()));
     }

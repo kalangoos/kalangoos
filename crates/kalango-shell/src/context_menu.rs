@@ -261,7 +261,7 @@ fn rewrite(v: &gtk::TextView, mode: &'static str) {
     let bw = b.downgrade();
     crate::lateral::em_segundo_plano(move || {
         let bin = crate::voz::agent_binary();
-        let mut c = std::process::Command::new(bin).args(["colar-como", mode]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+        let mut c = kalango_proc::command(bin).args(["colar-como", mode]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
         if let Some(mut i) = c.stdin.take() {
             std::io::Write::write_all(&mut i, text.as_bytes()).map_err(|e| e.to_string())?;

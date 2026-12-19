@@ -110,7 +110,7 @@ fn sh(prog: &str, args: &[&str]) -> Option<String> {
         "powerprofilesctl" => crate::configuracoes_energia::powerprofilesctl(),
         p => p.to_string(),
     };
-    let o = output_timeout(Command::new(prog).args(args).env("LC_ALL", "C"), STATUS_LIMIT).ok()?;
+    let o = output_timeout(kalango_proc::command(prog).args(args).env("LC_ALL", "C"), STATUS_LIMIT).ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
@@ -287,7 +287,7 @@ fn night_light_with(bin: &str, on: bool, temp: u32) {
         let debug = std::env::var_os("KALANGO_SHELL_DEBUG").is_some();
         let err = if debug { std::process::Stdio::inherit() } else { std::process::Stdio::null() };
         let (t, t2) = (temp.to_string(), (temp + 1).to_string());
-        *g = Command::new(bin).args(["-t", t.as_str(), "-T", t2.as_str()]).stdin(std::process::Stdio::null())
+        *g = kalango_proc::command(bin).args(["-t", t.as_str(), "-T", t2.as_str()]).stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null()).stderr(err).spawn().ok();
         // without gamma control (a nested session, some virtual screens) wlsunset quits right away
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -402,9 +402,9 @@ mod tests {
         // a stand-in engine: a process whose name and arguments look like `kalango-agente --json`
         use std::os::unix::process::CommandExt;
         // "; true" keeps the shell itself running (no exec of the last command)
-        let mut child = std::process::Command::new("/bin/sh").arg0("/usr/libexec/kalango-agente")
+        let mut child = kalango_proc::command("/bin/sh").arg0("/usr/libexec/kalango-agente")
             .args(["-c", "sleep 30; true", "x", "--json"]).spawn().unwrap();
-        let mut other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let mut other = kalango_proc::command("/bin/sleep").arg("30").spawn().unwrap();
         let pid = child.id() as i32;
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert!(super::agent_pids().contains(&pid));
@@ -454,26 +454,25 @@ mod tests {
 #[cfg(test)]
 mod timeout_tests {
     use super::output_timeout;
-    use std::process::Command;
     use std::time::{Duration, Instant};
 
     #[test]
     fn a_command_that_never_answers_is_given_up() {
         let t = Instant::now();
-        let r = output_timeout(Command::new("sleep").arg("30"), Duration::from_millis(300));
+        let r = output_timeout(kalango_proc::command("sleep").arg("30"), Duration::from_millis(300));
         assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
         assert!(t.elapsed() < Duration::from_secs(3));
     }
 
     #[test]
     fn a_big_output_does_not_stall_it() {
-        let o = output_timeout(Command::new("head").args(["-c", "200000", "/dev/zero"]), Duration::from_secs(5)).unwrap();
+        let o = output_timeout(kalango_proc::command("head").args(["-c", "200000", "/dev/zero"]), Duration::from_secs(5)).unwrap();
         assert_eq!(o.stdout.len(), 200_000);
     }
 
     #[test]
     fn a_quick_command_gives_its_output() {
-        let o = output_timeout(Command::new("echo").arg("oi"), Duration::from_secs(5)).unwrap();
+        let o = output_timeout(kalango_proc::command("echo").arg("oi"), Duration::from_secs(5)).unwrap();
         assert!(o.status.success());
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "oi");
     }

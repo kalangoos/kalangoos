@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Resolve um caminho pedido pelo agente e confere as regras antes de qualquer acesso.
 pub fn check_path(raw: &str, peer: &Peer, allowed: &[String], protected: &[String]) -> Result<PathBuf, String> {
@@ -188,7 +188,7 @@ pub fn run_as_user(peer: &Peer, roots: &[PathBuf], op: Value) -> Result<Value, S
 
 fn run_helper(peer: &Peer, input: Value) -> Result<Value, String> {
     let exe = self_exe()?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = kalango_proc::command(exe);
     cmd.arg("__auxiliar").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if nix::unistd::geteuid().is_root() && peer.uid != 0 {
         // a biblioteca padrão já remove os grupos suplementares do root antes de trocar de usuário

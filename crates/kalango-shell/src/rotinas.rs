@@ -18,7 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::{Rc, Weak};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -499,7 +499,7 @@ impl Agendador {
             Acao::Pedido(texto) => {
                 let pedido = request_parts(&texto, r.typed, contexto);
                 let bin = crate::voz::agent_binary();
-                let mut cmd = Command::new(&bin);
+                let mut cmd = kalango_proc::command(&bin);
                 cmd.arg("--json");
                 if let Some(a) = &r.agente {
                     cmd.arg(format!("--desligadas={}", a.desligadas.join(","))).arg(format!("--autonomia={}", a.autonomia));
@@ -566,7 +566,7 @@ impl Agendador {
     /// Stops a running routine (the agents center's stop button).
     pub fn parar(&self, id: u64) {
         if let Some((_, Some(pid))) = self.rodando.borrow().get(&id).cloned() {
-            let _ = Command::new("kill").arg(pid.to_string()).status();
+            let _ = kalango_proc::command("kill").arg(pid.to_string()).status();
         }
     }
 

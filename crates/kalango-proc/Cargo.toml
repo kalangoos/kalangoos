@@ -1,0 +1,10 @@
+[package]
+name = "kalango-proc"
+version = "0.1.2"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "KalangoOS · o único jeito de um programa nosso iniciar outro: o filho não herda descritores alheios"
+
+[dependencies]
+libc = "0.2"

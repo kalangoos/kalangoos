@@ -106,7 +106,7 @@ pub(crate) mod tests {
     /// Writes an executable script through a child (`cat`), so this process never holds it open for writing.
     pub(crate) fn escrever_por_filho(p: &std::path::Path, corpo: &str) {
         use std::io::Write;
-        let mut c = std::process::Command::new("sh").args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"]).arg(p)
+        let mut c = kalango_proc::command("sh").args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"]).arg(p)
             .stdin(std::process::Stdio::piped()).spawn().unwrap();
         c.stdin.take().unwrap().write_all(corpo.as_bytes()).unwrap();
         assert!(c.wait().unwrap().success());

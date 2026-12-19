@@ -177,7 +177,7 @@ pub(crate) fn generate_pdf(b: &gtk::Button, e: &crate::latex_pdf::Engine, tex: &
                 }
                 // (KalangoOS's reader, in this same shell)
                 if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).arg("documentos").arg(&c.pdf).spawn();
+                    let _ = kalango_proc::command(exe).arg("documentos").arg(&c.pdf).spawn();
                 }
             }
             Err(f) => {

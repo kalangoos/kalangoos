@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn valid(nome: &str) -> Result<&str, String> {
     let ok = !nome.is_empty() && nome.len() <= 128 && !nome.starts_with('-') && nome.chars().all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c));
@@ -56,7 +56,7 @@ fn write_file(m: &Map<String, Value>) -> Result<(), String> {
 }
 
 fn secret_tool(args: &[&str], input: Option<&str>) -> Result<String, String> {
-    let mut c = Command::new("secret-tool");
+    let mut c = kalango_proc::command("secret-tool");
     c.args(args).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut ch = c.spawn().map_err(|e| format!("secret-tool: {e}"))?;
     if let Some(i) = input {
@@ -117,7 +117,7 @@ pub fn delete(nome: &str) -> Result<bool, String> {
 pub fn list() -> Vec<String> {
     let mut v: Vec<String> = match modo() {
         // o secret-tool põe os atributos na saída de erro (e os valores na padrão, que são descartados)
-        Modo::Chaveiro => Command::new("secret-tool").args(["search", "--all", "app", "kalango"]).stdin(Stdio::null()).output()
+        Modo::Chaveiro => kalango_proc::command("secret-tool").args(["search", "--all", "app", "kalango"]).stdin(Stdio::null()).output()
             .map(|o| String::from_utf8_lossy(&o.stderr).lines().filter_map(|l| l.strip_prefix("attribute.nome = ").map(str::to_string)).collect())
             .unwrap_or_default(),
         Modo::Arquivo => read_file().keys().cloned().collect(),

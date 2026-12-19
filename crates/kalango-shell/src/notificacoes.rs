@@ -404,7 +404,7 @@ impl Notificacoes {
         crate::lateral::em_segundo_plano(move || {
             let bin = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("kalango-agente"))).filter(|p| p.is_file())
                 .unwrap_or_else(|| "kalango-agente".into());
-            let mut c = std::process::Command::new(bin).arg("avisos").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+            let mut c = kalango_proc::command(bin).arg("avisos").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null()).spawn().ok()?;
             if let Some(mut i) = c.stdin.take() {
                 let _ = std::io::Write::write_all(&mut i, input.as_bytes());

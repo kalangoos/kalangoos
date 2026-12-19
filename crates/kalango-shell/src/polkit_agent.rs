@@ -17,7 +17,7 @@ use kalango_movimento::{Animavel, Canal, ELASTICA};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 
 const PATH: &str = "/os/kalango/PolkitAgent";
@@ -362,7 +362,7 @@ fn autenticar(p: Pedido, inv: gio::DBusMethodInvocation) {
 /// wrong password ends it with FAILURE: the dialog stays, shakes in coral, and a new run starts (three tries, as
 /// GNOME's agent does).
 fn conversar(d: &Rc<Dialogo>, a: &Rc<Autenticacao>) -> bool {
-    let Ok(mut filho) = Command::new(helper()).arg(&a.usuario).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+    let Ok(mut filho) = kalango_proc::command(helper()).arg(&a.usuario).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
         return false;
     };
     let mut entrada = filho.stdin.take();

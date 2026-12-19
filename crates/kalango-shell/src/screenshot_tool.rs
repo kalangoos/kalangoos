@@ -494,7 +494,7 @@ impl Tool {
         let bin = crate::voz::agent_binary();
         let pergunta = tr("Transcribe all the text in this image exactly as written, line by line, keeping the original language. Answer only with the text; if there is no text, answer with nothing.").to_string();
         crate::lateral::em_segundo_plano(move || {
-            let o = std::process::Command::new(&bin).args(["--json", "ver"]).arg(&png).arg(&pergunta).stdin(std::process::Stdio::null()).output();
+            let o = kalango_proc::command(&bin).args(["--json", "ver"]).arg(&png).arg(&pergunta).stdin(std::process::Stdio::null()).output();
             let _ = std::fs::remove_file(&png);
             let o = o.map_err(|e| e.to_string())?;
             let v: serde_json::Value = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).next_back().unwrap_or_default();
@@ -783,7 +783,7 @@ fn record_node(node: u32, mutter: Option<String>, crop: Option<(Rect, (f64, f64)
     }
     let bin = std::env::var("KALANGO_GST").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "gst-launch-1.0".into());
     // (SIGINT reset: the shell ignores it, and -e needs it to finish the file)
-    let mut cmd = std::process::Command::new(&bin);
+    let mut cmd = kalango_proc::command(&bin);
     crate::voz::as_recorder(&mut cmd);
     let child = cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
     match child {

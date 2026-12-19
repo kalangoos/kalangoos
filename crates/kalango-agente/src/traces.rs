@@ -4,6 +4,9 @@
 //! model call (`chat <model>`) and one per tool call (`execute_tool <name>`). They go as OTLP/HTTP JSON over the
 //! Unix socket `$XDG_RUNTIME_DIR/kalango/traind.sock` (`KALANGO_TRAIND_SOCKET` overrides it) to the Train daemon.
 //!
+//! A span goes twice when it lasts: once when it begins (`StartData`, without an end time, so a running trace shows
+//! its current call) and once, whole, when it ends, with the same ids. The beginning never has content.
+//!
 //! The rules this module keeps:
 //! - **Never in the agent's way.** Spans go into a bounded queue (the oldest is dropped when it is full, and counted);
 //!   one background thread batches and sends. A daemon that is absent, slow or answering errors loses spans, never
@@ -26,7 +29,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -37,6 +40,8 @@ const PASTE: &str = "external:paste";
 const MAX_CONTENT_EVENTS: usize = 60;
 /// Bytes of content one span carries at most (a request body is 4 MiB at the receiver, and a batch holds many spans).
 const MAX_CONTENT_BYTES: usize = 256 * 1024;
+/// The event with the registered prompt's text.
+const PROMPT_BODY: &str = "kalango.prompt.body";
 
 // ---------------------------------------------------------------- the person's switches
 
@@ -73,8 +78,26 @@ impl Config {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .map(|d| d.join("kalango/configuracoes.json"));
-        let settings = file.and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
-        Config::from_settings(&settings)
+        file.map_or_else(Config::default, |f| Config::read(&f))
+    }
+
+    /// With no file, the defaults. One that is there and cannot be read is not "nothing chosen": the settings are written
+    /// in place, and it may be half written because the person is turning this off now. It is read again, and then
+    /// nothing is recorded.
+    fn read(file: &Path) -> Config {
+        for _ in 0..3 {
+            match std::fs::read(file) {
+                Ok(b) => {
+                    if let Ok(v) = serde_json::from_slice::<Value>(&b) {
+                        return Config::from_settings(&v);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Config::default(),
+                Err(_) => {}
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Config { record: false, content: false }
     }
 
     /// The contract's `kalango.privacy.mode`: `content` or `metadata` (`none` is never sent: recording off sends nothing).
@@ -122,6 +145,8 @@ struct SpanData {
     error: Option<String>,
     is_root: bool,
     privacy: &'static str,
+    /// set on a span whose events have the prompt's text: how far it got, for the calls after it
+    prompt_text: Option<Arc<AtomicU8>>,
 }
 
 fn hex(b: &[u8]) -> String {
@@ -149,6 +174,176 @@ fn random_id<const N: usize>() -> [u8; N] {
             return id;
         }
     }
+}
+
+/// What begins.
+#[derive(Clone, Debug)]
+enum Began {
+    Turn,
+    /// `model` is a catalogue id or "modelo local" (`modelo::catalogue_name`)
+    Chat {
+        model: &'static str,
+        prompt: Option<Arc<Prompt>>,
+    },
+    /// one of the system's own tools
+    Tool {
+        name: String,
+    },
+    /// a connector's tool. Its name is a third party's free text (it can hold a person's name, an address): a start says
+    /// only that it is one and what kind of outside it reaches (`external_kind`). The finished span has the name.
+    Connector {
+        kind: &'static str,
+    },
+}
+
+/// A span that began and has not ended. It has no place for content: no events, no free attributes, no error. While
+/// it runs nobody knows yet whether a secret comes into the turn, and nothing takes back what was already sent.
+/// **Do not add a field with text of the turn here** (the request, arguments, a file's name, an address).
+#[derive(Clone, Debug)]
+struct StartData {
+    trace_id: [u8; 16],
+    span_id: [u8; 8],
+    parent: Option<[u8; 8]>,
+    what: Began,
+    start_ns: u64,
+    privacy: &'static str,
+}
+
+impl StartData {
+    /// The span as OTLP/HTTP JSON, without `endTimeUnixNano`: the receiver's sign that it is still open.
+    fn to_otlp(&self) -> Value {
+        let text = |k: &str, v: &str| json!({"key": k, "value": {"stringValue": v}});
+        let (name, kind, attrs) = match &self.what {
+            Began::Turn => ("kalango.turn".to_string(), 1, vec![]),
+            Began::Chat { model, prompt } => {
+                let mut a = vec![text("gen_ai.operation.name", "chat"), text("gen_ai.provider.name", "llama.cpp"), text("gen_ai.request.model", model)];
+                if let Some(p) = prompt {
+                    a.push(text("kalango.prompt.name", &p.name));
+                    a.push(json!({"key": "kalango.prompt.version", "value": {"intValue": p.version.to_string()}}));
+                }
+                (format!("chat {model}"), 3, a)
+            }
+            Began::Tool { name } => {
+                (format!("execute_tool {name}"), 1, vec![text("gen_ai.operation.name", "execute_tool"), text("gen_ai.tool.name", name)])
+            }
+            Began::Connector { kind } => (
+                "execute_tool mcp".to_string(),
+                1,
+                vec![
+                    text("gen_ai.operation.name", "execute_tool"),
+                    text("gen_ai.tool.name", "mcp"),
+                    json!({"key": "kalango.taint", "value": {"arrayValue": {"values": [{"stringValue": kind}]}}}),
+                ],
+            ),
+        };
+        let mut span = json!({
+            "traceId": hex(&self.trace_id),
+            "spanId": hex(&self.span_id),
+            "name": name,
+            "kind": kind,
+            "startTimeUnixNano": self.start_ns.to_string(),
+            "attributes": attrs,
+        });
+        if let Some(p) = &self.parent {
+            span["parentSpanId"] = json!(hex(p));
+        }
+        span
+    }
+}
+
+/// What goes in a batch.
+#[derive(Clone, Debug)]
+enum Queued {
+    Start(StartData),
+    End(SpanData),
+}
+
+impl Queued {
+    /// The same without any text: for what was recorded with content and goes after the person turned content off.
+    fn without_content(&self) -> Queued {
+        let mut q = self.clone();
+        match &mut q {
+            Queued::Start(s) => s.privacy = "metadata",
+            Queued::End(s) => {
+                s.privacy = "metadata";
+                s.events.clear();
+                for (_, v) in s.attrs.iter_mut().filter(|(k, _)| k == "kalango.privacy.mode") {
+                    *v = Attr::Str("metadata".into());
+                }
+            }
+        }
+        q
+    }
+
+    /// The prompt's text this span carries, when it was written in the last request.
+    fn written_prompt(&self) -> Option<&AtomicU8> {
+        match self {
+            Queued::End(s) => s.prompt_text.as_deref().filter(|p| p.load(Ordering::Relaxed) == PROMPT_WRITTEN),
+            Queued::Start(_) => None,
+        }
+    }
+}
+
+/// How far the prompt's text of a turn got (`Inner::prompt_text`). Until it arrived, each finished call carries it: the
+/// final pass may take the content out of a span, and a batch may be lost.
+const PROMPT_NOT_ARRIVED: u8 = 0;
+const PROMPT_WRITTEN: u8 = 1;
+const PROMPT_ARRIVED: u8 = 2;
+
+/// What can be written into a request.
+trait Outgoing {
+    fn otlp(&self, red: &Redactor) -> Value;
+    fn privacy(&self) -> &'static str;
+    /// the counters count finished spans only: a start says nothing that its end does not say again
+    fn finished(&self) -> bool;
+    /// `v` is what of it goes in the request, after the final pass
+    fn written(&self, _v: &Value) {}
+}
+
+impl Outgoing for SpanData {
+    fn otlp(&self, red: &Redactor) -> Value {
+        self.to_otlp(red)
+    }
+    fn privacy(&self) -> &'static str {
+        self.privacy
+    }
+    fn finished(&self) -> bool {
+        true
+    }
+}
+
+impl Outgoing for Queued {
+    fn otlp(&self, red: &Redactor) -> Value {
+        match self {
+            Queued::Start(s) => s.to_otlp(),
+            Queued::End(s) => s.to_otlp(red),
+        }
+    }
+    fn privacy(&self) -> &'static str {
+        match self {
+            Queued::Start(s) => s.privacy,
+            Queued::End(s) => s.privacy,
+        }
+    }
+    fn finished(&self) -> bool {
+        matches!(self, Queued::End(_))
+    }
+    fn written(&self, v: &Value) {
+        if let Queued::End(SpanData { prompt_text: Some(p), .. }) = self {
+            if v["events"].as_array().is_some_and(|e| e.iter().any(|e| e["name"] == PROMPT_BODY)) {
+                let _ = p.compare_exchange(PROMPT_NOT_ARRIVED, PROMPT_WRITTEN, Ordering::Relaxed, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// The fixed part of the system prompt, with `{…}` where the person's data goes (never the data): what Kalango Train
+/// keeps in its prompt registry. The text of a version never changes.
+#[derive(Debug, PartialEq)]
+pub struct Prompt {
+    pub name: String,
+    pub version: i64,
+    pub body: String,
 }
 
 fn attr_json(a: &Attr, red: &Redactor, redact_text: bool, stats: &mut Stats) -> Value {
@@ -221,8 +416,8 @@ struct Tally {
 /// depth, reads the keys, and reads the text with its escapes as separators; it trusts nothing the first pass parsed.
 /// A span in which it finds a secret goes without its events (so without any content), with
 /// `kalango.redactions.final` saying how many it found; if it is still not clean the span is left out.
-fn guarded_otlp(sp: &SpanData, first: &Redactor, guard: &Redactor, tally: &mut Tally) -> Option<Value> {
-    let mut v = sp.to_otlp(first);
+fn guarded_otlp<S: Outgoing>(sp: &S, first: &Redactor, guard: &Redactor, tally: &mut Tally) -> Option<Value> {
+    let mut v = sp.otlp(first);
     // two looks: the values, each with the same rules as the first pass (the serialized JSON around a value,
     // `"}}],"name":`, must not make a kept `${{ … }}` or "Password:" look like a secret; strings in strings are decoded
     // by scan_value); and the span's content as one text, its values joined by line breaks, so a secret whose name is
@@ -231,6 +426,10 @@ fn guarded_otlp(sp: &SpanData, first: &Redactor, guard: &Redactor, tally: &mut T
     let hits = look(&v);
     if hits == 0 {
         return Some(v);
+    }
+    if !sp.finished() {
+        // (a start has no content to take out: what was found is in the name, so it does not go; its end is counted)
+        return None;
     }
     tally.hits += 1;
     if let Some(o) = v.as_object_mut() {
@@ -271,21 +470,24 @@ fn joined_content(v: &Value) -> String {
 }
 
 /// The request body for spans: one `resourceSpans` per privacy mode (the mode is a resource attribute).
-fn request_body(spans: &[&SpanData], red: &Redactor, guard: &Redactor, tally: &mut Tally) -> Value {
+fn request_body<S: Outgoing>(spans: &[&S], red: &Redactor, guard: &Redactor, tally: &mut Tally) -> Value {
     let mut by_mode: Vec<(&'static str, Vec<Value>)> = Vec::new();
     for s in spans {
         // (a bug in a detector costs this span only, never the sender thread: the text comes from outside)
-        let v = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| guarded_otlp(s, red, guard, tally))) {
-            Ok(Some(v)) => v,
+        let v = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| guarded_otlp(*s, red, guard, tally))) {
+            Ok(Some(v)) => {
+                s.written(&v);
+                v
+            }
             Ok(None) => continue,
             Err(_) => {
-                tally.dropped += 1;
+                tally.dropped += s.finished() as u64;
                 continue;
             }
         };
-        match by_mode.iter_mut().find(|(m, _)| *m == s.privacy) {
+        match by_mode.iter_mut().find(|(m, _)| *m == s.privacy()) {
             Some((_, l)) => l.push(v),
-            None => by_mode.push((s.privacy, vec![v])),
+            None => by_mode.push((s.privacy(), vec![v])),
         }
     }
     json!({"resourceSpans": by_mode.into_iter().map(|(mode, spans)| json!({
@@ -333,15 +535,28 @@ impl Default for Tuning {
 
 #[derive(Default)]
 struct Queue {
-    items: VecDeque<SpanData>,
-    /// a root span is waiting (the turn ended: send now), or a flush was asked
+    /// finished spans, and apart from them the few that only began: room is made, and a span finds its own start, without
+    /// going through a long queue on the engine's thread
+    ended: VecDeque<SpanData>,
+    starts: VecDeque<StartData>,
+    /// goes up when the person turns the collection off: what a turn begun before that still records is refused
+    generation: u64,
+    /// a finished root span is waiting (the turn ended: send now), or a flush was asked
     send_now: bool,
     inflight: bool,
     stop: bool,
 }
 
+impl Queue {
+    fn len(&self) -> usize {
+        self.ended.len() + self.starts.len()
+    }
+}
+
 struct Shared {
     q: Mutex<Queue>,
+    /// the person's switches as they are now (read on the sender's thread, before each request)
+    switches: Box<dyn Fn() -> Config + Send + Sync>,
     cv: Condvar,
     path: PathBuf,
     tuning: Tuning,
@@ -382,9 +597,10 @@ impl Drop for StopOnDrop {
 
 impl Sink {
     /// Starts the sender thread for this socket path.
-    pub fn start(path: &Path, tuning: Tuning) -> Sink {
+    pub fn start(path: &Path, tuning: Tuning, switches: impl Fn() -> Config + Send + Sync + 'static) -> Sink {
         let shared = Arc::new(Shared {
             q: Mutex::new(Queue::default()),
+            switches: Box::new(switches),
             cv: Condvar::new(),
             path: path.to_path_buf(),
             tuning,
@@ -414,20 +630,57 @@ impl Sink {
         }
     }
 
-    fn push(&self, span: SpanData) {
+    /// The collection's generation now: a turn keeps it (`Queue::generation`).
+    fn generation(&self) -> u64 {
+        self.shared.q.lock().map_or(0, |q| q.generation)
+    }
+
+    /// A span began. With the queue full it takes the place of the oldest start, and of nothing else: with no start
+    /// waiting, it is the new one that is left out.
+    fn push_start(&self, start: StartData, generation: u64) {
         let s = &self.shared;
         let Ok(mut q) = s.q.lock() else { return };
-        if q.items.len() >= s.tuning.capacity {
-            q.items.pop_front();
+        if q.generation != generation || (q.len() >= s.tuning.capacity && q.starts.pop_front().is_none()) {
+            return;
+        }
+        q.starts.push_back(start);
+        self.wake(q);
+    }
+
+    /// A span ended. With the queue full the oldest start makes room (its end says it all); only with no start waiting
+    /// is the oldest finished span lost.
+    fn push(&self, span: SpanData, generation: u64) {
+        let s = &self.shared;
+        let Ok(mut q) = s.q.lock() else { return };
+        if q.generation != generation {
+            return;
+        }
+        // (a start still waiting has nothing left to say: a short call goes once, as before there were starts)
+        if let Some(p) = q.starts.iter().rposition(|x| x.span_id == span.span_id) {
+            q.starts.remove(p);
+        }
+        if q.len() >= s.tuning.capacity && q.starts.pop_front().is_none() {
+            q.ended.pop_front();
             s.dropped.fetch_add(1, Ordering::Relaxed);
         }
         if span.is_root {
             q.send_now = true;
         }
-        q.items.push_back(span);
+        q.ended.push_back(span);
         s.queued.fetch_add(1, Ordering::Relaxed);
+        self.wake(q);
+    }
+
+    /// Wakes the sender only when it has something to do: the first item (it was asleep), a full batch, the end of a turn.
+    /// In between it is gathering, and wakes by itself: waking it for each item would cost the engine's thread more than
+    /// the item does.
+    fn wake(&self, q: std::sync::MutexGuard<Queue>) {
+        let needed = q.len() == 1 || q.len() >= self.shared.tuning.max_batch_spans || q.send_now;
         drop(q);
-        s.cv.notify_one();
+        if needed {
+            // (all: the other one that may be waiting is `flush`)
+            self.shared.cv.notify_all();
+        }
     }
 
     /// Waits until what was queued is out (or lost), at most `timeout`: for the end of a one-shot process.
@@ -437,7 +690,7 @@ impl Sink {
         let Ok(mut q) = s.q.lock() else { return };
         q.send_now = true;
         s.cv.notify_all();
-        while !(q.items.is_empty() && !q.inflight) {
+        while !(q.len() == 0 && !q.inflight) {
             let now = Instant::now();
             if now >= deadline {
                 return;
@@ -454,11 +707,13 @@ fn worker_loop(s: &Shared) {
     let red = Redactor::default();
     let guard = Redactor::default();
     let mut next_try = Instant::now();
+    // (a request with only starts that failed holds back the next ones like it, never a finished span)
+    let mut next_start = next_try;
     let mut failures = 0u32;
     loop {
-        let batch: Vec<SpanData> = {
+        let batch: Vec<Queued> = {
             let Ok(mut q) = s.q.lock() else { return };
-            while q.items.is_empty() {
+            while q.len() == 0 {
                 if q.stop {
                     return;
                 }
@@ -469,7 +724,7 @@ fn worker_loop(s: &Shared) {
             }
             // gather for a moment, unless a turn ended or the batch is full
             let deadline = Instant::now() + s.tuning.linger;
-            while !q.send_now && q.items.len() < s.tuning.max_batch_spans && !q.stop {
+            while !q.send_now && q.len() < s.tuning.max_batch_spans && !q.stop {
                 let now = Instant::now();
                 if now >= deadline {
                     break;
@@ -479,15 +734,20 @@ fn worker_loop(s: &Shared) {
                     Err(_) => return,
                 };
             }
-            let n = q.items.len().min(s.tuning.max_batch_spans);
-            let batch: Vec<SpanData> = q.items.drain(..n).collect();
-            q.send_now = q.items.iter().any(|x| x.is_root);
+            let max = s.tuning.max_batch_spans;
+            let n = q.starts.len().min(max);
+            let mut batch: Vec<Queued> = q.starts.drain(..n).map(Queued::Start).collect();
+            let n = q.ended.len().min(max - n);
+            batch.extend(q.ended.drain(..n).map(Queued::End));
+            q.send_now = q.ended.iter().any(|x| x.is_root);
             q.inflight = true;
             batch
         };
-        if Instant::now() < next_try {
+        let finished = batch.iter().filter(|x| x.finished()).count() as u64;
+        let not_before = if finished > 0 { next_try } else { next_try.max(next_start) };
+        if Instant::now() < not_before {
             // the daemon failed a moment ago: not tried again yet; these spans are lost
-            s.dropped.fetch_add(batch.len() as u64, Ordering::Relaxed);
+            s.dropped.fetch_add(finished, Ordering::Relaxed);
         } else {
             let (outcome, tally) = send_batch(s, &batch, &red, &guard);
             s.redacted_final.fetch_add(tally.hits, Ordering::Relaxed);
@@ -495,13 +755,22 @@ fn worker_loop(s: &Shared) {
             match outcome {
                 Outcome::Sent => {
                     failures = 0;
-                    s.sent.fetch_add((batch.len() as u64).saturating_sub(tally.dropped), Ordering::Relaxed);
+                    s.sent.fetch_add(finished.saturating_sub(tally.dropped), Ordering::Relaxed);
                 }
                 Outcome::Rejected => {
-                    s.dropped.fetch_add(batch.len() as u64, Ordering::Relaxed);
+                    s.dropped.fetch_add(finished, Ordering::Relaxed);
                 }
+                Outcome::Off => {
+                    // the person turned the collection off: nothing more goes of the turns that were being recorded
+                    s.dropped.fetch_add(finished, Ordering::Relaxed);
+                    if let Ok(mut q) = s.q.lock() {
+                        s.dropped.fetch_add(q.ended.len() as u64, Ordering::Relaxed);
+                        *q = Queue { generation: q.generation + 1, stop: q.stop, ..Queue::default() };
+                    }
+                }
+                Outcome::Down if finished == 0 => next_start = Instant::now() + s.tuning.retry_base,
                 Outcome::Down => {
-                    s.dropped.fetch_add(batch.len() as u64, Ordering::Relaxed);
+                    s.dropped.fetch_add(finished, Ordering::Relaxed);
                     let wait = s.tuning.retry_base.saturating_mul(1 << failures.min(6)).min(s.tuning.retry_max);
                     failures = failures.saturating_add(1);
                     next_try = Instant::now() + wait;
@@ -521,37 +790,68 @@ enum Outcome {
     Rejected,
     /// no socket, refused, stalled, or busy: the batch is lost and the daemon is left alone for a while
     Down,
+    /// the collection is off
+    Off,
 }
 
 /// The body to write for `chunk`, or None when nothing may be sent. The last look (`scan`, the final detector over the
 /// values of the whole body, the resource's included, as it will be written to the socket) runs here: after the spans were each cleaned it should never find
 /// anything, and if it does, or if it fails (a panic), nothing is sent and the spans are counted as dropped.
-fn final_body(chunk: &[&SpanData], red: &Redactor, guard: &Redactor, tally: &mut Tally, scan: &dyn Fn(&Value) -> usize) -> Option<String> {
+fn final_body<S: Outgoing>(chunk: &[&S], red: &Redactor, guard: &Redactor, tally: &mut Tally, scan: &dyn Fn(&Value) -> usize) -> Option<String> {
     let body = request_body(chunk, red, guard, tally);
     let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan(&body))).unwrap_or(1);
     if found > 0 {
         tally.hits += 1;
-        tally.dropped += chunk.len() as u64;
+        tally.dropped += chunk.iter().filter(|s| s.finished()).count() as u64;
         return None;
     }
     Some(body.to_string())
 }
 
-fn send_batch(s: &Shared, batch: &[SpanData], red: &Redactor, guard: &Redactor) -> (Outcome, Tally) {
+fn send_batch(s: &Shared, batch: &[Queued], red: &Redactor, guard: &Redactor) -> (Outcome, Tally) {
     // chunks of at most the body size the contract recommends
-    let mut chunk: Vec<&SpanData> = Vec::new();
+    let mut chunk: Vec<&Queued> = Vec::new();
     let mut size = 0usize;
     let mut worst = Outcome::Sent;
     let tally = std::cell::RefCell::new(Tally::default());
-    let flush = |chunk: &mut Vec<&SpanData>, worst: &mut Outcome| {
+    let flush = |chunk: &mut Vec<&Queued>, worst: &mut Outcome| {
         if chunk.is_empty() {
             return;
         }
-        let Some(body) = final_body(chunk, red, guard, &mut tally.borrow_mut(), &|b| guard.scan_value(b)) else {
+        // (the switches are read before the body is written and again when it is ready: the redaction takes a while, and what
+        // the person turned off meanwhile does not go)
+        let mut on = (s.switches)();
+        let (body, counted) = loop {
+            if !on.record {
+                *worst = Outcome::Off;
+                chunk.clear();
+                return;
+            }
+            let plain: Vec<Queued> = if on.content { Vec::new() } else { chunk.iter().map(|q| q.without_content()).collect() };
+            let refs: Vec<&Queued> = if on.content { chunk.clone() } else { plain.iter().collect() };
+            let mut counted = Tally::default();
+            let body = final_body(&refs, red, guard, &mut counted, &|b| guard.scan_value(b));
+            let now = (s.switches)();
+            if now == on {
+                break (body, counted);
+            }
+            on = now;
+        };
+        {
+            let mut t = tally.borrow_mut();
+            t.hits += counted.hits;
+            t.dropped += counted.dropped;
+        }
+        let Some(body) = body else {
             chunk.clear();
             return;
         };
-        match post(&s.path, &body, s.tuning.io_timeout) {
+        let answer = post(&s.path, &body, s.tuning.io_timeout);
+        let got = if matches!(answer, Ok(200..=299)) { PROMPT_ARRIVED } else { PROMPT_NOT_ARRIVED };
+        for p in chunk.iter().filter_map(|q| q.written_prompt()) {
+            p.store(got, Ordering::Relaxed);
+        }
+        match answer {
             Ok(200..=299) => {}
             Ok(503) | Err(_) => *worst = Outcome::Down,
             Ok(_) => {
@@ -563,9 +863,13 @@ fn send_batch(s: &Shared, batch: &[SpanData], red: &Redactor, guard: &Redactor) 
         chunk.clear();
     };
     for sp in batch {
+        let events = match sp {
+            Queued::Start(_) => &[][..],
+            Queued::End(s) => &s.events[..],
+        };
         // (a rough size: the text of the events and attributes)
         let approx = 600
-            + sp.events
+            + events
                 .iter()
                 .flat_map(|e| e.attrs.iter())
                 .map(|(_, a)| match a {
@@ -577,7 +881,7 @@ fn send_batch(s: &Shared, batch: &[SpanData], red: &Redactor, guard: &Redactor) 
         if !chunk.is_empty() && size + approx > s.tuning.max_batch_bytes {
             flush(&mut chunk, &mut worst);
             size = 0;
-            if matches!(worst, Outcome::Down) {
+            if matches!(worst, Outcome::Down | Outcome::Off) {
                 return (worst, tally.into_inner());
             }
         }
@@ -668,7 +972,7 @@ static GLOBAL: OnceLock<Option<Sink>> = OnceLock::new();
 
 /// The process's sink, started on first use (None without a runtime directory).
 pub fn global() -> Option<&'static Sink> {
-    GLOBAL.get_or_init(|| socket_path().map(|p| Sink::start(&p, Tuning::default()))).as_ref()
+    GLOBAL.get_or_init(|| socket_path().map(|p| Sink::start(&p, Tuning::default(), Config::load))).as_ref()
 }
 
 /// Called before the process ends: what is queued gets a moment to go (never more than `timeout`).
@@ -710,6 +1014,7 @@ struct Approval {
 const NO_APPROVAL: Approval = Approval { outcome: ApprovalState::None, auto: false, asked_at: None, latency_ms: None };
 
 struct OpenTool {
+    span_id: [u8; 8],
     name: String,
     args: Value,
     level: String,
@@ -761,6 +1066,11 @@ struct Inner {
     /// the Mind's part of this turn's system prompt and the ids it shows (`Turn::set_mind_part`): in the traces only the
     /// ids, never the text
     mind_part: Mutex<(String, Vec<String>)>,
+    /// the registered prompt the turn's model calls use (`Turn::set_prompt`)
+    prompt: OnceLock<Arc<Prompt>>,
+    prompt_text: Arc<AtomicU8>,
+    /// the sink's when the turn began (`Sink::generation`)
+    generation: u64,
 }
 
 /// One conversation turn being recorded. A cheap handle: disabled (no daemon, recording off) it holds nothing and
@@ -769,7 +1079,14 @@ struct Inner {
 pub struct Turn(Option<Arc<Inner>>);
 
 /// A model call's start (None when the turn is not recorded).
-pub struct Clock(Option<(u64, Instant)>);
+pub struct Clock(Option<ChatBegun>);
+
+struct ChatBegun {
+    start_ns: u64,
+    started: Instant,
+    span_id: [u8; 8],
+    model: &'static str,
+}
 
 pub struct Begin<'a> {
     pub session: &'a str,
@@ -989,6 +1306,29 @@ pub fn external_kind(name: &str, connectors: &[String]) -> Option<&'static str> 
     }
 }
 
+impl Inner {
+    fn finished(&self, span: SpanData) {
+        self.sink.push(span, self.generation);
+    }
+
+    fn began(&self, span_id: [u8; 8], parent: Option<[u8; 8]>, what: Began, start_ns: u64) {
+        self.sink.push_start(StartData { trace_id: self.trace_id, span_id, parent, what, start_ns, privacy: self.privacy }, self.generation);
+    }
+
+    /// How a start says this tool. A name is the system's when the turn's tools have it or its family is reserved to the
+    /// system (a connector cannot have one: `Agent::connector_of`), but for what a registered MCP server offers through
+    /// kalangod; any other is a third party's.
+    fn began_tool(&self, name: &str) -> Began {
+        let family = name.split('.').next().unwrap_or("");
+        let of_the_system = self.meta.contains_key(name) || kalango_d1::is_system_family(family);
+        if of_the_system && (family != "mcp" || name == "mcp.registrar") {
+            Began::Tool { name: name.to_string() }
+        } else {
+            Began::Connector { kind: external_kind(name, &self.connectors).unwrap_or("external:tool") }
+        }
+    }
+}
+
 impl Turn {
     pub fn disabled() -> Turn {
         Turn(None)
@@ -1015,7 +1355,7 @@ impl Turn {
             return Turn(None);
         }
         let meta = b.tools.iter().cloned().chain((b.local_tools)()).map(|t| (t.name.clone(), (t.level.clone(), t.read_only))).collect();
-        Turn(Some(Arc::new(Inner {
+        let turn = Inner {
             sink: sink.clone(),
             content: cfg.content,
             privacy: cfg.privacy_mode(),
@@ -1031,6 +1371,9 @@ impl Turn {
             meta,
             connectors: b.connectors,
             mind_part: Mutex::default(),
+            prompt: OnceLock::new(),
+            prompt_text: Arc::new(AtomicU8::new(PROMPT_NOT_ARRIVED)),
+            generation: sink.generation(),
             st: Mutex::new(State {
                 // (what the person pasted is not their own words: the turn is tainted from its first call)
                 taint: b.taint.into_iter().chain((!b.pasted.is_empty()).then(|| PASTE.to_string())).collect(),
@@ -1048,7 +1391,17 @@ impl Turn {
                 secret_in_context: b.secret,
                 pending_calls: Vec::new(),
             }),
-        })))
+        };
+        turn.began(turn.root_id, None, Began::Turn, turn.start_ns);
+        Turn(Some(Arc::new(turn)))
+    }
+
+    /// The registered prompt this turn's model calls use: its name and version go on each call, its text with the first
+    /// finished one that may carry content.
+    pub fn set_prompt(&self, prompt: &Arc<Prompt>) {
+        if let Some(i) = &self.0 {
+            let _ = i.prompt.set(prompt.clone());
+        }
     }
 
     /// The Mind's part of this turn's system prompt (`mind::block`) and the ids of what it shows: the traces keep the ids
@@ -1092,8 +1445,14 @@ impl Turn {
         }
     }
 
-    pub fn clock(&self) -> Clock {
-        Clock(self.0.as_ref().map(|_| (now_ns(), Instant::now())))
+    /// A model call begins: `chat_marked` ends it with the clock returned here. `model` is its file's name; the trace says the
+    /// catalogue's, in the start and in the end.
+    pub fn chat_start(&self, model: &str) -> Clock {
+        Clock(self.0.as_ref().map(|i| {
+            let c = ChatBegun { start_ns: now_ns(), started: Instant::now(), span_id: random_id(), model: crate::modelo::catalogue_name(model) };
+            i.began(c.span_id, Some(i.root_id), Began::Chat { model: c.model, prompt: i.prompt.get().cloned() }, c.start_ns);
+            c
+        }))
     }
 
     /// The person was asked (the card is up): the time to the answer is measured from here.
@@ -1137,17 +1496,20 @@ impl Turn {
             Event::Ask { .. } => self.approval_asked(),
             Event::ToolStart { tool, args, level, .. } => {
                 let (lvl, ro) = i.meta.get(tool).cloned().unwrap_or_else(|| (level.clone(), level == "observar"));
+                let (span_id, start_ns) = (random_id(), now_ns());
                 if let Ok(mut s) = i.st.lock() {
                     let approval = std::mem::replace(&mut s.pending_approval, NO_APPROVAL);
                     let parent = s.last_chat;
                     // the first call of the last reply with this tool's name (a call the engine made itself has none)
                     let call_id = s.pending_calls.iter().position(|(_, n)| n == tool).map(|p| s.pending_calls.remove(p).0);
+                    i.began(span_id, Some(parent.unwrap_or(i.root_id)), i.began_tool(tool), start_ns);
                     s.open.push(OpenTool {
+                        span_id,
                         name: tool.clone(),
                         args: args.clone(),
                         level: lvl,
                         read_only: ro,
-                        start_ns: now_ns(),
+                        start_ns,
                         start: Instant::now(),
                         approval,
                         parent,
@@ -1161,7 +1523,7 @@ impl Turn {
                     s.warned = true;
                 }
                 let t = now_ns();
-                i.sink.push(SpanData {
+                i.finished(SpanData {
                     trace_id: i.trace_id,
                     span_id: random_id(),
                     parent: Some(i.root_id),
@@ -1178,6 +1540,7 @@ impl Turn {
                     error: None,
                     is_root: false,
                     privacy: i.privacy,
+            prompt_text: None,
                 });
             }
             Event::Stopped { .. } => {
@@ -1283,9 +1646,9 @@ impl Turn {
         }
         // a denial is the person's answer, not the tool's failure
         let failed = !ok && open.approval.outcome != ApprovalState::Denied;
-        i.sink.push(SpanData {
+        i.finished(SpanData {
             trace_id: i.trace_id,
-            span_id: random_id(),
+            span_id: open.span_id,
             parent: Some(open.parent.unwrap_or(i.root_id)),
             name: format!("execute_tool {name}"),
             kind: 1,
@@ -1296,21 +1659,21 @@ impl Turn {
             error: failed.then(|| "tool_failed".to_string()),
             is_root: false,
             privacy: i.privacy,
+            prompt_text: None,
         });
     }
 
     /// One call of the model, finished (or failed). `input` is what was sent.
     #[cfg(test)]
-    pub fn chat(&self, model: &str, input: &[Value], clock: Clock, result: &Result<Reply, String>) {
-        self.chat_marked(model, input, &[], clock, result)
+    pub fn chat(&self, input: &[Value], clock: Clock, result: &Result<Reply, String>) {
+        self.chat_marked(input, &[], clock, result)
     }
 
     /// `chat` with where each message of `input` came from when the conversation's own marks say so (the context
     /// window's `marks`: an engine's note is `agent`, a request with pasted text is `external:paste`, in any turn).
-    pub fn chat_marked(&self, model: &str, input: &[Value], marks: &[Option<&str>], clock: Clock, result: &Result<Reply, String>) {
-        let (Some(i), Some((start_ns, started))) = (&self.0, clock.0) else { return };
+    pub fn chat_marked(&self, input: &[Value], marks: &[Option<&str>], clock: Clock, result: &Result<Reply, String>) {
+        let (Some(i), Some(ChatBegun { start_ns, started, span_id, model })) = (&self.0, clock.0) else { return };
         let end_ns = start_ns + started.elapsed().as_nanos() as u64;
-        let span_id = random_id();
         let secret_in_input = context_has_secret(input);
         let (taint, gate, secret_now, secret_before) = {
             let Ok(mut s) = i.st.lock() else { return };
@@ -1330,6 +1693,11 @@ impl Turn {
             ("gen_ai.request.model".into(), Attr::Str(model.to_string())),
             ("gen_ai.response.model".into(), Attr::Str(model.to_string())),
         ];
+        let prompt = i.prompt.get();
+        if let Some(p) = prompt {
+            attrs.push(("kalango.prompt.name".into(), Attr::Str(p.name.clone())));
+            attrs.push(("kalango.prompt.version".into(), Attr::Int(p.version)));
+        }
         if let Some(g) = gate {
             attrs.push(("kalango.gate".into(), Attr::Str(g.to_string())));
         }
@@ -1347,6 +1715,7 @@ impl Turn {
             attrs.push(("kalango.tool.call.ids".into(), Attr::List(result_ids)));
         }
         let mut events = Vec::new();
+        let mut prompt_text = None;
         let mut error = None;
         match result {
             Ok(r) => {
@@ -1377,6 +1746,14 @@ impl Turn {
                     let omitted = input.len().saturating_sub(events.len());
                     if omitted > 0 {
                         attrs.push(("kalango.input.omitted_messages".into(), Attr::Int(omitted as i64)));
+                    }
+                    // (with no secret in the turn so far, like everything else the call says; until a call's arrived)
+                    if let Some(p) = prompt.filter(|_| !secret_now && i.prompt_text.load(Ordering::Relaxed) != PROMPT_ARRIVED) {
+                        prompt_text = Some(i.prompt_text.clone());
+                        // (first, so that what the final pass reads before it is never a message's last words: "senha:" and
+                        // then the prompt would look like a password)
+                        let body = vec![("body".into(), Attr::Str(p.body.clone()))];
+                        events.insert(0, EventData { name: PROMPT_BODY, time_ns: start_ns, attrs: body });
                     }
                     if secret_now {
                         // the model has seen a secret: what it said or asked for may repeat it, so only metadata goes
@@ -1419,7 +1796,7 @@ impl Turn {
                 error = Some("model_error".to_string());
             }
         }
-        i.sink.push(SpanData {
+        i.finished(SpanData {
             trace_id: i.trace_id,
             span_id,
             parent: Some(i.root_id),
@@ -1432,6 +1809,7 @@ impl Turn {
             error,
             is_root: false,
             privacy: i.privacy,
+            prompt_text,
         });
     }
 
@@ -1533,7 +1911,7 @@ impl Turn {
             Ok(()) if stopped => Some("stopped_by_defence".to_string()),
             Ok(()) => None,
         };
-        i.sink.push(SpanData {
+        i.finished(SpanData {
             trace_id: i.trace_id,
             span_id: i.root_id,
             parent: None,
@@ -1546,6 +1924,7 @@ impl Turn {
             error,
             is_root: true,
             privacy: i.privacy,
+            prompt_text: None,
         });
     }
 }

@@ -206,7 +206,17 @@ fn assert_accepted(statuses: &Arc<Mutex<Vec<u16>>>) {
     assert!(st.iter().all(|s| *s == 200), "the daemon refused a request: {st:?}");
 }
 
+/// The finished spans.
 fn spans_of(bodies: &Arc<Mutex<Vec<Value>>>) -> Vec<Value> {
+    received(bodies).into_iter().filter(|s| s["endTimeUnixNano"].is_string()).collect()
+}
+
+/// What was sent when a call began.
+fn starts_of(bodies: &Arc<Mutex<Vec<Value>>>) -> Vec<Value> {
+    received(bodies).into_iter().filter(|s| s["endTimeUnixNano"].is_null()).collect()
+}
+
+fn received(bodies: &Arc<Mutex<Vec<Value>>>) -> Vec<Value> {
     bodies
         .lock()
         .unwrap()
@@ -285,6 +295,30 @@ fn a_tool_calling_conversation_is_captured_with_the_real_model_and_leaks_no_secr
             "the model's own token count"
         );
         assert!(c["events"].as_array().unwrap().iter().any(|e| e["name"] == "gen_ai.choice"));
+        let name = attr(c, "kalango.prompt.name").unwrap()["stringValue"].as_str().unwrap();
+        assert!(name.starts_with("kalango.agent.system.pt_BR."), "{name}");
+        assert!(attr(c, "kalango.prompt.version").unwrap()["intValue"].is_string());
+    }
+    // the prompt's fixed text, once, with blanks where the person's data goes
+    let prompts: Vec<String> = chats
+        .iter()
+        .flat_map(|c| c["events"].as_array().unwrap())
+        .filter(|e| e["name"] == "kalango.prompt.body")
+        .map(|e| e["attributes"][0]["value"]["stringValue"].as_str().unwrap().to_string())
+        .collect();
+    // (a call that ends before the first one's text arrived carries it again)
+    assert!(!prompts.is_empty() && prompts.iter().all(|p| *p == prompts[0]), "{prompts:?}");
+    assert!(chats.iter().all(|c| c["name"] == "chat lfm3-1.7b"), "the catalogue's name, not the file's");
+    assert!(["{language}", "{folders}", "{kalangod_instructions}"].iter().all(|b| prompts[0].contains(b)), "{}", prompts[0]);
+    assert!(!prompts[0].contains("[REDACTED") && !prompts[0].contains("uid "), "{}", prompts[0]);
+    // what showed while it ran: the turn began, with no word of it, and each start has its end
+    let starts = starts_of(&bodies);
+    eprintln!("starts sent while it ran: {:?}", starts.iter().map(|s| s["name"].as_str().unwrap()).collect::<Vec<_>>());
+    assert!(starts.iter().any(|s| s["spanId"] == root["spanId"]), "a turn of more than a second shows while it runs");
+    for s in &starts {
+        assert!(s["events"].is_null() && s["status"].is_null(), "{s}");
+        assert!(!s.to_string().contains("area") && !s.to_string().contains("chaves"), "{s}");
+        assert!(spans.iter().any(|e| e["spanId"] == s["spanId"] && e["name"] == s["name"]), "no end for {s}");
     }
     let tools: Vec<&Value> = spans.iter().filter(|s| s["name"].as_str().unwrap().starts_with("execute_tool ")).collect();
     let called: Vec<&str> = ev.iter().filter(|e| e["tipo"] == "ferramenta").filter_map(|e| e["nome"].as_str()).collect();
@@ -343,12 +377,13 @@ fn metadata_only_and_recording_off_with_the_real_model() {
     let raw = bodies.lock().unwrap().iter().map(|b| b.to_string()).collect::<Vec<_>>().join("\n");
     assert!(!raw.contains("orcamento") && !raw.contains("Liste a pasta"), "no text of the conversation");
     assert_accepted(&statuses);
-    let (n, requests) = (spans.len(), statuses.lock().unwrap().len());
+    assert!(!raw.contains("kalango.prompt.body"), "nor the prompt's");
+    let (n, requests) = (received(&bodies).len(), statuses.lock().unwrap().len());
     // paused by the person: nothing more is sent
     let off = config(&env, "cfg-off", Some(json!({"gravar": false})));
     ask(&env, &off, &socket, &request);
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(spans_of(&bodies).len(), n, "recording off sends nothing");
+    assert_eq!(received(&bodies).len(), n, "recording off sends nothing");
     assert_eq!(statuses.lock().unwrap().len(), requests, "not even a request");
 }
 

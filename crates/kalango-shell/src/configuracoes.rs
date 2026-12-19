@@ -223,7 +223,7 @@ struct Leitura {
 
 fn sh(prog: &str, args: &[&str]) -> Option<String> {
     let prog = if prog == "nmcli" { crate::configuracoes_rede::nmcli() } else { prog.to_string() };
-    let o = std::process::Command::new(prog).args(args).env("LC_ALL", "C").output().ok()?;
+    let o = kalango_proc::command(prog).args(args).env("LC_ALL", "C").output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 

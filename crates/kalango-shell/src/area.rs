@@ -11,7 +11,6 @@ use gtk::prelude::*;
 use gtk::{glib, Align, Orientation};
 use kalango_i18n::{tr, trf};
 use serde_json::Value;
-use std::process::Command;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -135,7 +134,7 @@ impl Summary {
                 let me = me.clone();
                 let bin = agent_binary();
                 crate::lateral::em_segundo_plano(move || {
-                    Command::new(bin).arg("resumo").output().ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
+                    kalango_proc::command(bin).arg("resumo").output().ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
                 }, move |v: Option<Value>| {
                     if let (Some(s), Some(v)) = (me.upgrade(), v) {
                         s.show(&v);
@@ -634,7 +633,7 @@ impl Agora {
             let me = Rc::downgrade(&a);
             crate::lateral::em_segundo_plano(move || {
                 use std::io::Write;
-                let mut c = Command::new(agent_binary()).arg("agora").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+                let mut c = kalango_proc::command(agent_binary()).arg("agora").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::null()).spawn().ok()?;
                 c.stdin.take()?.write_all(dados.to_string().as_bytes()).ok()?;
                 serde_json::from_slice::<Value>(&c.wait_with_output().ok()?.stdout).ok()
