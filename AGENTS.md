@@ -84,6 +84,8 @@ sessao/testar.sh                                    # a suíte da sessão (demor
 scripts/testes-gtk.sh [filtro]                      # os testes de GTK, com tela própria (xvfb-run, dbus-run-session)
 # Os testes de GTK começam com gtk_test::started() e têm `_gtk_` no nome. O GTK só vale na thread que o iniciou
 # (gtk4 rt.rs), então cada um roda num processo só dele; sem o script eles são pulados.
+# As duas comparações com capturas do desenho (`*_matches_the_design`) não rodam no script: precisam de fontes e
+# arquivos que as máquinas da CI não têm.
 ```
 
 Formatação: o `rustfmt.toml` vale para código novo, mas não reformate arquivos inteiros num pull request até a
