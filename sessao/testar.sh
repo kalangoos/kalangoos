@@ -4315,7 +4315,8 @@ for _ in $(seq 20); do grep -aqi "debug terminal: «echo .*disco.*» terminou co
 ok "Ditado: no Terminal as palavras também chegam (Ctrl+Shift+V)" 'grep -aqi "debug terminal: «echo .*disco.*» terminou com" "$T/shell.log"'
 fechar_apps
 ditar
-ok "Ditado: sem um campo em uso, as palavras ficam na área de transferência" 'grep -a "debug colar: " "$T/shell.log" | tail -1 | grep -q "Ok(Kept)"'
+ok "Ditado: sem um campo em uso, as palavras ficam num aviso e a área de transferência não muda" \
+  'grep -a "debug colar: " "$T/shell.log" | tail -1 | grep -q "guardado no aviso" && python3 -c "import json,sys; sys.exit(\"disco\" in json.load(open(sys.argv[1]))[0][\"content\"].lower() and not \"copia da pessoa\" in json.load(open(sys.argv[1]))[0][\"content\"])" "$HIST"'
 
 # 47. Super alone (niri patch 0003; the nested session's Mod is Alt) and voice mode (design "Modo voz"): a tap opens the
 #     search; held, the island listens (the test recorder "says" $KALANGO_TESTE_FALA) and on release the local model

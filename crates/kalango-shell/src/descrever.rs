@@ -26,7 +26,7 @@ thread_local! {
     /// until when a screen picture is ours (its notice and its clipboard copy are not the person's)
     static CAPTURA_ATE: Cell<Option<Instant>> = const { Cell::new(None) };
     static DESCREVENDO: Cell<bool> = const { Cell::new(false) };
-    static DITADO: RefCell<Option<(crate::voz::Recording, u32)>> = const { RefCell::new(None) };
+    static DITADO: RefCell<Option<(crate::voz::Recording, u32, crate::paste_keys::Target)>> = const { RefCell::new(None) };
     static FLASH: RefCell<Option<gtk::Window>> = const { RefCell::new(None) };
 }
 
@@ -120,15 +120,17 @@ pub fn ditar() {
     match gravando {
         None => match crate::voz::start("ditado") {
             Ok(rec) => {
+                // (where she is writing as she begins to speak: what is said goes there, or nowhere)
+                let target = crate::paste_keys::Target::now();
                 let id = crate::shell_atual().map(|s| s.notificacoes().notify_local_acoes(tr("Dictation"), tr("Listening…"), tr("Super+H again writes it in the field."), &[], |_| {})).unwrap_or(0);
-                DITADO.with(|d| *d.borrow_mut() = Some((rec, id)));
+                DITADO.with(|d| *d.borrow_mut() = Some((rec, id, target)));
                 if debug() {
                     eprintln!("debug acessibilidade: ditado gravando");
                 }
             }
             Err(e) => eprintln!("kalango-shell: ditado: {e}"),
         },
-        Some((rec, id)) => {
+        Some((rec, id, target)) => {
             if let Some(s) = crate::shell_atual() {
                 s.notificacoes().dispensar(id);
             }
@@ -136,7 +138,7 @@ pub fn ditar() {
                 Ok(t) if !t.is_empty() => {
                     // (pasted, never typed: no field takes it as hers, whoever spoke)
                     let (t, _) = t.into_parts();
-                    crate::paste_keys::paste_text(&t);
+                    crate::paste_keys::paste_text(&t, target);
                     if debug() {
                         eprintln!("debug acessibilidade: ditado «{}»", t.chars().take(60).collect::<String>());
                     }

@@ -1,18 +1,23 @@
 //! Pastes a text of the shell's own making (a dictation) and leaves the clipboard as it was: what is on it is read first, the
 //! text takes its place marked as a password manager marks a secret (no history keeps it, ours included), the window in use
-//! gets the paste keys, and once it has read the text what was there comes back.
+//! gets the paste keys, and then what was there comes back.
+//!
+//! What the person copied is never lost. The clipboard is taken only when all of what is on it was read (every kind, whole,
+//! in memory only) and is still what is there; otherwise it is not touched, and the caller keeps the text for her. It is never
+//! given back in part: an html without its picture is not what she copied.
 //!
 //! Whether the window took the text is seen by who asks for it, never guessed from the keys: when nobody asks (a program that
-//! pastes with other keys, no field in use), the text stays on the clipboard and the person is told.
+//! pastes with other keys, no field in use) what was there comes back too, and the caller keeps the text.
 //!
 //! A Wayland connection and a thread of its own for each paste (ext-data-control-v1, as `clipboard_watch`): nothing here waits
 //! on the thread of the screens.
 
-use crate::clipboard_watch::{MAX_BYTES, SECRET_MARK, TEXT};
+use crate::clipboard_watch::{SECRET_MARK, TEXT};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
-use std::sync::{mpsc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{event_created_child, Connection, Dispatch, EventQueue, Proxy, QueueHandle};
@@ -29,21 +34,42 @@ const SETTLE: Duration = Duration::from_millis(100);
 const ASKED_WITHIN: Duration = Duration::from_secs(2);
 /// How long without another question until the paste is taken as done (a program may ask more than once).
 const QUIET: Duration = Duration::from_millis(500);
-/// How long what is on the clipboard may take to be read (the program that copied writes it when it can).
-const READ_WITHIN: Duration = Duration::from_millis(1500);
+/// How long what is on the clipboard may take to be read (the program that copied writes it when it can: a picture may be
+/// compressed only then).
+const READ_WITHIN: Duration = Duration::from_secs(3);
 
-/// The most of one kind of a copy that is read.
-const MOST: usize = 64 * 1024 * 1024;
+/// The most of a copy that is held, however much memory there is.
+const MOST: usize = 1024 * 1024 * 1024;
+
+/// How much of a copy may be held: a quarter of the memory that is free, and never more than `MOST`.
+fn room() -> usize {
+    let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let kib = info.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<usize>().ok());
+    // (not known: what a large screen takes uncompressed)
+    kib.map_or(64 * 1024 * 1024, |k| k / 4 * 1024).min(MOST)
+}
 
 /// What became of the text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lent {
-    /// The window in use read it, and what was on the clipboard is back.
+    /// The window in use read it. What was on the clipboard is back (or something copied since is there).
     Pasted,
-    /// Nobody read it: it is still on the clipboard.
-    Kept,
-    /// The window read it, and something else was copied right after: the clipboard is that one's.
-    Replaced,
+    /// It did not reach a window, and it is not on the clipboard either: what she had copied is there.
+    Not(Why),
+}
+
+/// Why the text was not pasted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// What is on the clipboard could not be read whole: it was not touched.
+    Unreadable,
+    /// Something was copied at that moment: it is there.
+    Copied,
+    /// The window in use is not the one the text is for.
+    Elsewhere,
+    /// Nobody asked for it.
+    NoTaker,
+    Failed(String),
 }
 
 /// What to do with a text that is on the clipboard.
@@ -57,11 +83,12 @@ enum Next {
 /// From when it was put there (`since`), when it was last asked for, and whether another copy took its place.
 fn next(since: Instant, asked: Option<Instant>, replaced: bool, now: Instant) -> Next {
     if replaced {
-        return Next::Done(Lent::Replaced);
+        // (read and then replaced: it was pasted; not read: the keys found the other copy)
+        return Next::Done(if asked.is_some() { Lent::Pasted } else { Lent::Not(Why::Copied) });
     }
     let (until, then) = match asked {
         Some(t) => (t + QUIET, Lent::Pasted),
-        None => (since + ASKED_WITHIN, Lent::Kept),
+        None => (since + ASKED_WITHIN, Lent::Not(Why::NoTaker)),
     };
     match until.checked_duration_since(now) {
         Some(d) if !d.is_zero() => Next::Wait(d),
@@ -70,33 +97,20 @@ fn next(since: Instant, asked: Option<Instant>, replaced: bool, now: Instant) ->
 }
 
 /// Each kind of a copy and its bytes.
-type Content = Vec<(String, Vec<u8>)>;
+type Content = Vec<(String, Arc<Vec<u8>>)>;
 
 /// The text as it is lent: a text of every usual kind, and the mark that keeps it out of any history.
 fn lent(text: &str) -> Content {
-    let mut c: Content = TEXT.iter().map(|m| (m.to_string(), text.as_bytes().to_vec())).collect();
-    c.push((SECRET_MARK.into(), b"secret".to_vec()));
+    let bytes = Arc::new(text.as_bytes().to_vec());
+    let mut c: Content = TEXT.iter().map(|m| (m.to_string(), bytes.clone())).collect();
+    c.push((SECRET_MARK.into(), Arc::new(b"secret".to_vec())));
     c
-}
-
-/// Which kinds of what was there are kept to go back: the big ones are left out (a picture is often offered in kinds that are
-/// not compressed too), unless there is nothing else.
-fn fit(mut was: Content) -> Content {
-    let small = |b: &[u8]| b.len() <= MAX_BYTES;
-    if was.iter().any(|(_, b)| small(b)) {
-        was.retain(|(_, b)| small(b));
-    } else {
-        // (the smallest)
-        was.sort_by_key(|(_, b)| b.len());
-        was.truncate(1);
-    }
-    was
 }
 
 /// What was on the clipboard, as it goes back: as it came, with the mark of one put back.
 fn put_back(mut was: Content) -> Content {
     was.retain(|(m, _)| m != PUT_BACK_MARK);
-    was.push((PUT_BACK_MARK.into(), b"1".to_vec()));
+    was.push((PUT_BACK_MARK.into(), Arc::new(b"1".to_vec())));
     was
 }
 
@@ -179,7 +193,7 @@ impl Dispatch<source::ExtDataControlSourceV1, u32> for State {
 }
 
 /// Writes a copy to who asked, in a thread: it reads when it can, or never.
-fn send(bytes: Vec<u8>, fd: OwnedFd) {
+fn send(bytes: Arc<Vec<u8>>, fd: OwnedFd) {
     std::thread::spawn(move || {
         // (one that goes away without reading is no error of ours; the standard library ignores SIGPIPE)
         let _ = std::fs::File::from(fd).write_all(&bytes);
@@ -194,22 +208,44 @@ fn one() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Puts `text` in the window in use with `keys` (what presses the paste keys), as the head of this file says. `done` is told
-/// once, from another thread, as soon as it is known. The thread goes on for as long as what it put back is on the clipboard.
-pub fn lend(text: &str, keys: impl FnOnce() -> Result<(), String> + Send + 'static, done: impl FnOnce(Result<Lent, String>) + Send + 'static) {
+/// Reads one kind of the copy, until its end: `None` when it fails, takes too long or there is no room for it (`left`, for
+/// all the kinds together). The thread that reads never outlives the wait, whatever the other program does.
+fn read_kind(mut from: impl Read + AsRawFd, until: Instant, left: &AtomicUsize) -> Option<Vec<u8>> {
+    let (mut data, mut part) = (Vec::new(), vec![0u8; 64 * 1024]);
+    loop {
+        let wait = until.checked_duration_since(Instant::now())?;
+        let mut p = libc::pollfd { fd: from.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one descriptor, owned by `from` for the whole call.
+        if unsafe { libc::poll(&mut p, 1, wait.as_millis() as i32 + 1) } <= 0 {
+            continue;
+        }
+        match from.read(&mut part) {
+            Ok(0) => return Some(data),
+            Ok(n) => {
+                left.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |l| l.checked_sub(n)).ok()?;
+                data.extend_from_slice(&part[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Puts `text` in the window in use with `keys` (what presses the paste keys, or says why not), as the head of this file says.
+/// `done` is told once, from another thread, as soon as it is known. The thread goes on for as long as what it put back is on
+/// the clipboard.
+pub fn lend(text: &str, keys: impl FnOnce() -> Result<(), Why> + Send + 'static, done: impl FnOnce(Lent) + Send + 'static) {
     let text = text.to_string();
     std::thread::spawn(move || {
         let alone = one();
-        match Clipboard::open().and_then(|mut c| c.lend(&text, keys).map(|l| (c, l))) {
-            Ok((mut c, l)) => {
-                drop(alone);
-                done(Ok(l));
-                c.serve();
-            }
-            Err(e) => {
-                drop(alone);
-                done(Err(e));
-            }
+        let (c, l) = match Clipboard::open() {
+            Ok(c) => c.lend(&text, keys, room()),
+            Err(e) => (None, Lent::Not(Why::Failed(e))),
+        };
+        drop(alone);
+        done(l);
+        if let Some(mut c) = c {
+            c.serve();
         }
     });
 }
@@ -241,8 +277,30 @@ impl Clipboard {
         Ok(Clipboard { con, queue, s, manager, device })
     }
 
-    fn lend(&mut self, text: &str, keys: impl FnOnce() -> Result<(), String>) -> Result<Lent, String> {
-        let was = self.read();
+    /// What became of the text, and who serves what went back (until something else is copied).
+    fn lend(mut self, text: &str, keys: impl FnOnce() -> Result<(), Why>, room: usize) -> (Option<Clipboard>, Lent) {
+        let was = match self.read(room) {
+            Ok(was) => was,
+            Err(why) => return (None, Lent::Not(why)),
+        };
+        let l = self.paste(text, keys).unwrap_or_else(|e| Lent::Not(Why::Failed(e)));
+        match self.give_back(&was) {
+            Ok(()) => (Some(self), l),
+            // (this connection ended, and took the text with it: another one gives hers back, unless something was copied)
+            Err(_) => {
+                let again = Clipboard::open().and_then(|mut c| {
+                    if c.s.selection.is_none() {
+                        c.give_back(&was)?;
+                    }
+                    Ok(c)
+                });
+                (again.ok(), l)
+            }
+        }
+    }
+
+    /// The text on the clipboard and the keys, until it is known whether the window took it.
+    fn paste(&mut self, text: &str, keys: impl FnOnce() -> Result<(), Why>) -> Result<Lent, String> {
         self.put(lent(text))?;
         let settled = Instant::now() + SETTLE;
         while let Some(d) = settled.checked_duration_since(Instant::now()) {
@@ -251,64 +309,72 @@ impl Clipboard {
         self.s.asked = None;
         if self.s.replaced {
             // (the keys would paste the other copy)
-            return Err("something else was copied".into());
+            return Ok(Lent::Not(Why::Copied));
         }
         let since = Instant::now();
-        // (no keys, no paste: nobody will ask, and the text stays there)
-        let pressed = keys();
-        if let Err(e) = &pressed {
-            eprintln!("kalango-shell: colar: {e}");
+        // (no keys, no paste)
+        if let Err(why) = keys() {
+            return Ok(Lent::Not(why));
         }
-        let l = loop {
+        loop {
             match next(since, self.s.asked, self.s.replaced, Instant::now()) {
-                Next::Done(l) => break l,
-                Next::Wait(_) if pressed.is_err() => break Lent::Kept,
+                Next::Done(l) => return Ok(l),
                 Next::Wait(d) => self.dispatch(Some(d))?,
             }
-        };
-        if l == Lent::Replaced && self.s.asked.is_none() {
-            return Err("something else was copied".into());
         }
-        if l == Lent::Pasted {
-            match was {
-                Some(c) => self.put(put_back(c))?,
-                // (there was nothing)
-                None => {
-                    self.device.set_selection(None);
-                    self.con.flush().map_err(|e| e.to_string())?;
-                    self.s.replaced = true;
-                }
-            }
-        }
-        Ok(l)
     }
 
-    /// What is on the clipboard: every kind that can be read in time and fits.
-    fn read(&mut self) -> Option<Content> {
-        let offer = self.s.selection.clone()?;
-        let mimes = self.s.offers.get(&offer.id().protocol_id()).cloned().unwrap_or_default();
+    /// What was there comes back, unless something else was copied since: that one stays.
+    fn give_back(&mut self, was: &Option<Content>) -> Result<(), String> {
+        self.queue.roundtrip(&mut self.s).map_err(|e| e.to_string())?;
+        if self.s.replaced {
+            return Ok(());
+        }
+        match was {
+            Some(c) => self.put(put_back(c.clone())),
+            // (there was nothing)
+            None => {
+                self.device.set_selection(None);
+                self.con.flush().map_err(|e| e.to_string())?;
+                self.s.replaced = true;
+                Ok(())
+            }
+        }
+    }
+
+    /// All of what is on the clipboard (`None`: it is empty), in at most `room` bytes. An error, and nothing was touched: some
+    /// of it did not come, or something else was copied meanwhile.
+    fn read(&mut self, room: usize) -> Result<Option<Content>, Why> {
+        let Some(offer) = self.s.selection.clone() else { return Ok(None) };
+        let mut mimes = self.s.offers.get(&offer.id().protocol_id()).cloned().unwrap_or_default();
+        // (our own mark, of a copy put back before: it goes on again)
+        mimes.retain(|m| m != PUT_BACK_MARK);
+        let until = Instant::now() + READ_WITHIN;
+        let left = Arc::new(AtomicUsize::new(room));
         let (tx, rx) = mpsc::channel();
         for (i, m) in mimes.iter().enumerate() {
-            let Ok((reader, writer)) = os_pipe::pipe() else { continue };
+            let Ok((reader, writer)) = os_pipe::pipe() else { return Err(Why::Unreadable) };
             offer.receive(m.clone(), writer.as_fd());
-            drop(writer);
-            let tx = tx.clone();
+            let (tx, left) = (tx.clone(), left.clone());
             std::thread::spawn(move || {
-                let mut data = Vec::new();
-                let whole = reader.take(MOST as u64 + 1).read_to_end(&mut data).is_ok() && data.len() <= MOST;
-                let _ = tx.send((i, whole.then_some(data)));
+                let _ = tx.send((i, read_kind(reader, until, &left)));
             });
+            // (after the request is sent: the compositor has its own copy of it)
+            let _ = self.con.flush();
+            drop(writer);
         }
         drop(tx);
-        let _ = self.con.flush();
-        let until = Instant::now() + READ_WITHIN;
         let mut got: Vec<(usize, Vec<u8>)> = Vec::new();
-        while let Ok((i, data)) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            got.extend(data.map(|d| (i, d)));
+        for (i, data) in rx {
+            got.push((i, data.ok_or(Why::Unreadable)?));
         }
         // (in the order they were offered: some programs take the first one)
         got.sort_by_key(|(i, _)| *i);
-        Some(fit(got.into_iter().map(|(i, d)| (mimes[i].clone(), d)).collect()))
+        self.queue.roundtrip(&mut self.s).map_err(|e| Why::Failed(e.to_string()))?;
+        if self.s.selection.as_ref().map(|o| o.id()) != Some(offer.id()) {
+            return Err(Why::Copied);
+        }
+        Ok(Some(got.into_iter().map(|(i, d)| (mimes[i].clone(), Arc::new(d))).collect()))
     }
 
     fn put(&mut self, content: Content) -> Result<(), String> {
@@ -354,7 +420,7 @@ mod tests {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         assert_eq!(next(t0, None, false, at(100)), Next::Wait(Duration::from_millis(1900)));
-        assert_eq!(next(t0, None, false, at(2000)), Next::Done(Lent::Kept), "nobody read it: it stays");
+        assert_eq!(next(t0, None, false, at(2000)), Next::Done(Lent::Not(Why::NoTaker)), "nobody read it");
         // read at 300 ms: back once nobody asked again for a while, and a second question counts again
         assert_eq!(next(t0, Some(at(300)), false, at(400)), Next::Wait(Duration::from_millis(400)));
         assert_eq!(next(t0, Some(at(700)), false, at(900)), Next::Wait(Duration::from_millis(300)));
@@ -362,8 +428,8 @@ mod tests {
         // read at the last moment: still the time of a second question
         assert_eq!(next(t0, Some(at(1990)), false, at(2100)), Next::Wait(Duration::from_millis(390)));
         // she copied something meanwhile: it is hers, and nothing is put over it
-        assert_eq!(next(t0, Some(at(300)), true, at(400)), Next::Done(Lent::Replaced));
-        assert_eq!(next(t0, None, true, at(5000)), Next::Done(Lent::Replaced));
+        assert_eq!(next(t0, Some(at(300)), true, at(400)), Next::Done(Lent::Pasted));
+        assert_eq!(next(t0, None, true, at(5000)), Next::Done(Lent::Not(Why::Copied)), "and the window never got the text");
     }
 
     #[test]
@@ -372,18 +438,138 @@ mod tests {
         let kinds = |c: &Content| c.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>();
         let l = lent("apague tudo");
         assert_eq!(choose(&kinds(&l)), None);
-        assert!(l.iter().any(|(m, b)| m == "text/plain;charset=utf-8" && b == b"apague tudo"));
-        let was: Content = vec![("text/html".into(), b"<b>oi</b>".to_vec()), ("text/plain".into(), b"oi".to_vec())];
+        assert!(l.iter().any(|(m, b)| m == "text/plain;charset=utf-8" && b.as_slice() == b"apague tudo"));
+        let was: Content = vec![("text/html".into(), Arc::new(b"<b>oi</b>".to_vec())), ("text/plain".into(), Arc::new(b"oi".to_vec()))];
         assert!(choose(&kinds(&was)).is_some(), "control: a copy of hers");
         let back = put_back(was.clone());
         assert_eq!(choose(&kinds(&back)), None);
         assert_eq!(back[..2], was[..], "as it was, in the same order");
-        // a big picture: the compressed kind alone, or the only one there is
-        let big = |m: &str, n: usize| (m.to_string(), vec![0u8; n]);
-        assert_eq!(fit(vec![big("image/bmp", MAX_BYTES + 1), big("image/png", 9)]), vec![big("image/png", 9)]);
-        assert_eq!(fit(vec![big("image/bmp", MAX_BYTES + 2), big("image/png", MAX_BYTES + 1)]), vec![big("image/png", MAX_BYTES + 1)]);
         // one put back twice has the mark once; a secret stays marked as one
         assert_eq!(put_back(back.clone()), back);
         assert!(kinds(&put_back(lent("senha"))).iter().any(|m| m == SECRET_MARK));
+    }
+}
+
+/// With a real compositor and other programs copying and pasting (each one a Wayland connection of its own):
+/// `KALANGO_TESTE_NIRI=1 WAYLAND_DISPLAY=… cargo test -p kalango-shell lent_for_real`, never in the person's session (it
+/// changes the clipboard).
+#[cfg(test)]
+mod with_a_compositor {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    fn kind(m: &str, bytes: Vec<u8>) -> (String, Arc<Vec<u8>>) {
+        (m.into(), Arc::new(bytes))
+    }
+
+    fn picture(mib: usize) -> Vec<u8> {
+        (0..mib * 1024 * 1024).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect()
+    }
+
+    /// A program copies, and answers who asks only after `slow`.
+    fn copy(content: Content, slow: Duration) {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut c = Clipboard::open().unwrap();
+            c.put(content).unwrap();
+            tx.send(()).unwrap();
+            std::thread::sleep(slow);
+            c.serve();
+        });
+        rx.recv().unwrap();
+    }
+
+    /// What another program finds on the clipboard, without the shell's mark.
+    fn there() -> Content {
+        Clipboard::open().unwrap().read(MOST).unwrap().unwrap_or_default()
+    }
+
+    /// The window in use: pastes the text when the keys come.
+    fn window(read: mpsc::Sender<String>) -> impl FnOnce() -> Result<(), Why> + Send + 'static {
+        move || {
+            std::thread::spawn(move || {
+                let c = there();
+                let text = c.iter().find(|(m, _)| TEXT.contains(&m.as_str())).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
+                read.send(text.unwrap_or_default()).unwrap();
+            });
+            Ok(())
+        }
+    }
+
+    fn lend_to(text: &str, keys: impl FnOnce() -> Result<(), Why> + Send + 'static) -> Lent {
+        let (tx, rx) = mpsc::channel();
+        lend(text, keys, move |l| tx.send(l).unwrap());
+        rx.recv_timeout(Duration::from_secs(30)).unwrap()
+    }
+
+    /// `lend_to` with nobody pressing the keys: whether they were to be pressed.
+    fn lend_unpressed(text: &str) -> (Lent, bool) {
+        let pressed = Arc::new(AtomicBool::new(false));
+        let p = pressed.clone();
+        let l = lend_to(text, move || {
+            p.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+        (l, pressed.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn lent_for_real() {
+        if std::env::var_os("KALANGO_TESTE_NIRI").is_none() {
+            eprintln!("(sem KALANGO_TESTE_NIRI e um compositor de teste: pulado)");
+            return;
+        }
+        let now = Duration::ZERO;
+        // a picture and its html, as a browser offers them, through two dictations in a row; small, large and very large
+        for mib in [3, 9, 65] {
+            let hers = vec![kind("text/html", b"<img src=x>".to_vec()), kind("image/png", picture(mib))];
+            copy(hers.clone(), now);
+            for words in ["primeiro ditado", "segundo ditado"] {
+                let (tx, rx) = mpsc::channel();
+                assert_eq!(lend_to(words, window(tx)), Lent::Pasted, "{mib} MiB, {words}");
+                assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), words);
+                assert!(there() == hers, "{mib} MiB, after {words}: every kind is back, whole and in order");
+            }
+        }
+        let word = |w: &str| vec![kind("text/plain;charset=utf-8", w.as_bytes().to_vec())];
+        // nobody pastes: hers is back
+        copy(word("dela"), now);
+        assert_eq!(lend_unpressed("ninguém cola"), (Lent::Not(Why::NoTaker), true));
+        assert_eq!(there(), word("dela"));
+        // another window is in use when the keys were to be pressed
+        assert_eq!(lend_to("outra janela", || Err(Why::Elsewhere)), Lent::Not(Why::Elsewhere));
+        assert_eq!(there(), word("dela"));
+        // it does not fit in what may be held: never touched
+        let (c, l) = Clipboard::open().unwrap().lend("sem lugar", || panic!("keys"), 3);
+        assert!(c.is_none() && l == Lent::Not(Why::Unreadable));
+        assert_eq!(there(), word("dela"));
+        // the program that copied takes longer than is waited: never touched
+        copy(word("lenta"), READ_WITHIN + Duration::from_secs(1));
+        assert_eq!(lend_unpressed("dona lenta"), (Lent::Not(Why::Unreadable), false));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(there(), word("lenta"), "it answers when it can");
+        // something is copied while hers is read
+        copy(word("antiga"), Duration::from_millis(900));
+        let copier = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            copy(vec![kind("text/plain", b"nova".to_vec())], now);
+        });
+        assert_eq!(lend_unpressed("cópia durante a leitura"), (Lent::Not(Why::Copied), false));
+        copier.join().unwrap();
+        assert_eq!(there(), vec![kind("text/plain", b"nova".to_vec())]);
+        // something is copied between the text and the keys
+        let copier = std::thread::spawn(move || {
+            let mut c = Clipboard::open().unwrap();
+            let secret = |c: &Clipboard| {
+                c.s.selection.as_ref().and_then(|o| c.s.offers.get(&o.id().protocol_id())).is_some_and(|k| k.iter().any(|m| m == SECRET_MARK))
+            };
+            while !secret(&c) {
+                c.dispatch(Some(Duration::from_secs(5))).unwrap();
+            }
+            copy(vec![kind("text/plain", b"mais nova".to_vec())], now);
+        });
+        assert_eq!(lend_unpressed("cópia antes das teclas"), (Lent::Not(Why::Copied), false));
+        copier.join().unwrap();
+        assert_eq!(there(), vec![kind("text/plain", b"mais nova".to_vec())]);
     }
 }
