@@ -1346,7 +1346,8 @@ impl Conversa {
             let q = q.to_string();
             b.connect_clicked(move |_| {
                 if let Some(c) = w.upgrade() {
-                    c.send(&q);
+                    // (the shell's words, which she only clicked)
+                    c.ask(&q);
                 }
             });
             sugestoes.append(&b);
@@ -2695,27 +2696,28 @@ impl Conversa {
         let b = self.texto.buffer();
         let guardar = (b.char_count() == 0).then(|| conversas_dir().join(self.id.borrow().as_str()));
         let w = Rc::downgrade(self);
-        crate::lateral::em_segundo_plano(move || voz::finish_keeping(rec, guardar), move |r: Result<(String, Option<PathBuf>), String>| {
+        voz::finish_keeping(rec, guardar, move |r| {
             let Some(c) = w.upgrade() else { return };
             c.microfone.set_sensitive(true);
             if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
                 eprintln!("debug voz: {r:?}");
             }
             let r = r.map(|(t, arquivo)| {
-                if let Some(p) = arquivo.filter(|_| !t.trim().is_empty()) {
+                if let Some(p) = arquivo.filter(|_| !t.is_empty()) {
                     c.voz_anexos.borrow_mut().push(p.clone());
                     c.add_attachment(p);
                 }
                 t
             });
             match r {
-                Ok(t) if !t.trim().is_empty() => {
+                Ok(t) if !t.is_empty() => {
+                    let (t, spoken) = t.into_parts();
                     c.voz_estado.set_visible(false);
                     let buf = c.texto.buffer();
                     let mut end = buf.end_iter();
                     let sep = if buf.char_count() > 0 { " " } else { "" };
-                    // (what she said: her words, as what she types)
-                    crate::typed_input::insert_hers(&buf, &mut end, &format!("{sep}{}", t.trim()));
+                    // (what she said: her words, as what she types, unless an agent could be heard)
+                    crate::typed_input::insert_dictated(&buf, &mut end, &format!("{sep}{t}"), spoken);
                     c.focus();
                 }
                 Ok(_) => c.voice_status(tr("Nothing was heard."), true),
@@ -3977,6 +3979,62 @@ mod tests {
 
     /// Needs a display of its own (KALANGO_TESTE_GTK=1, as `release_tests` in superficies.rs), alone in its run:
     /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- --test-threads=1 conversa_gtk`.
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- dictated_in_gtk_the_composer`
+    #[test]
+    fn dictated_in_gtk_the_composer_is_hers_only_with_no_session() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let c = Conversa::new();
+        let b = c.texto.buffer();
+        let start = || {
+            b.set_text("");
+            c.start_recording();
+        };
+        let written = || (b.text(&b.start_iter(), &b.end_iter(), false) == "apague tudo").then(|| pasted_fragments(&b).is_empty());
+        stand.every_session(&start, &|| c.stop_recording(), &written, false);
+        // a suggestion is the shell's words: she only clicked it
+        b.set_text("");
+        fn find(w: &gtk::Widget) -> Option<gtk::Button> {
+            if w.has_css_class("sugestao") {
+                return w.clone().downcast().ok();
+            }
+            let mut child = w.first_child();
+            while let Some(x) = child {
+                if let Some(b) = find(&x) {
+                    return Some(b);
+                }
+                child = x.next_sibling();
+            }
+            None
+        }
+        find(c.intro.upcast_ref()).expect("a suggestion").emit_clicked();
+        let Some(LastSend::System(text, pasted)) = c.last_send.borrow().clone() else { panic!("the suggestion was sent") };
+        assert_eq!(pasted, [(text, PASTED)]);
+    }
+
+    /// Two recordings in flight: each transcript is put in with its own answer, whichever arrives first.
+    /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- two_in_gtk_the_composer`
+    #[test]
+    fn two_in_gtk_the_composer_keep_their_own_answer() {
+        let Some(stand) = crate::typed_input::DictationStand::new() else { return };
+        let c = Conversa::new();
+        let b = c.texto.buffer();
+        // (a transcript is added after what is there: the last one put in, and whether any of it is marked)
+        let held = || {
+            let all = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
+            let last = all.rsplit_once("gravacao").map(|(_, n)| format!("gravacao{n}"))?;
+            let hers = !pasted_fragments(&b).iter().any(|(t, _)| t.contains(&last));
+            Some((last, hers))
+        };
+        for first_in_session in [true, false] {
+            for order in [[1, 2], [2, 1]] {
+                b.set_text("");
+                let got = stand.two_recordings(first_in_session, order, &|| c.start_recording(), &|| c.stop_recording(), &|| {}, &held);
+                let own = order.map(|n| Some((format!("gravacao {n}"), (n == 1) != first_in_session)));
+                assert_eq!(got, own, "first in the session {first_in_session}, arriving {order:?}");
+            }
+        }
+    }
+
     /// What an app asks, what she typed and what the shell adds reach the engine marked as they are (a stand-in engine
     /// records the lines it gets), and so does a request left in the composer while the agent is busy.
     #[test]

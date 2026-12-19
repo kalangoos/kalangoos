@@ -58,6 +58,33 @@ impl Dispatch<keyboard::ZwpVirtualKeyboardV1, ()> for State {
     fn event(_: &mut Self, _: &keyboard::ZwpVirtualKeyboardV1, _: keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
+/// Puts `text` in the field in use through the clipboard: what is pasted is never taken as typed by her.
+pub fn paste_text(text: &str) -> Result<(), String> {
+    #[cfg(test)]
+    {
+        SENT.with_borrow_mut(|s| s.push((Sent::Pasted, text.to_string())));
+        Ok(())
+    }
+    #[cfg(not(test))]
+    crate::clipboard::copy_text(text, false).and_then(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        paste(false)
+    })
+}
+
+/// Test help: what the shell sent to the field in use. The virtual keyboard (`osk::type_text`) says it too.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Sent {
+    Typed,
+    Pasted,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SENT: std::cell::RefCell<Vec<(Sent, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Ctrl+V into the focused window (with Shift for a terminal). Blocking for a few milliseconds.
 pub fn paste(shift: bool) -> Result<(), String> {
     let con = Connection::connect_to_env().map_err(|e| e.to_string())?;

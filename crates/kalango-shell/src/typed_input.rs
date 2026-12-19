@@ -15,9 +15,10 @@ use std::time::{Duration, Instant};
 pub const PASTED_TAG: &str = "colado";
 
 thread_local! {
-    /// Set while the app puts in text that is hers though no key wrote it (what she dictated): `set_text_hers`,
-    /// `insert_hers`.
-    static HERS: Cell<bool> = const { Cell::new(false) };
+    /// While the app puts a text in (`Putting`): whether it is hers though no key wrote it. None: her keys decide.
+    static HERS: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Goes up whenever an agent's session may have begun: one the shell heard of, or kalangod lost (`Listening`).
+    static SESSIONS_MET: Cell<u64> = const { Cell::new(0) };
     /// Whether an agent controls the screen, as the shell last heard from kalangod (`agent_controls`).
     static AGENT_CONTROLS: Cell<bool> = const { Cell::new(false) };
     /// What each watched field does when an agent's control begins (false once the field is gone).
@@ -35,6 +36,9 @@ thread_local! {
 /// The count of sessions in kalangod's state the fields just heard (`agent_screen::tell_fields`, after it marked them),
 /// or None when the shell lost kalangod.
 pub fn sessions_heard(count: Option<u64>) {
+    if count.is_none() {
+        SESSIONS_MET.set(SESSIONS_MET.get() + 1);
+    }
     SESSIONS_HEARD.set(count);
 }
 
@@ -44,6 +48,7 @@ pub fn sessions_heard(count: Option<u64>) {
 pub fn agent_controls(active: bool) {
     let was = AGENT_CONTROLS.replace(active);
     if active && !was {
+        SESSIONS_MET.set(SESSIONS_MET.get() + 1);
         ON_CONTROL.with(|l| l.borrow_mut().retain(|mark| mark()));
     }
 }
@@ -77,10 +82,54 @@ fn agent_may_be_typing() -> bool {
     )
 }
 
-/// Whether what she dictated is hers as it is sent (voice mode's "Executar"): not while an agent may be typing, whose
-/// virtual keyboard can start the voice mode and press Enter.
-pub fn dictated_is_hers() -> bool {
-    !agent_may_be_typing()
+/// What the microphone hears from the start of a recording (`voz::Recording`): whether an agent's session lasted at any
+/// moment of it. An agent can make the computer speak, and its virtual keyboard can start a dictation.
+pub struct Listening {
+    alone: bool,
+    met: u64,
+}
+
+impl Listening {
+    /// Asked as the recording begins, on the main thread (as `spoken`: the fields' state is kept there).
+    pub fn begin() -> Listening {
+        Listening { alone: !agent_may_be_typing(), met: SESSIONS_MET.get() }
+    }
+
+    /// Asked once the recorder has ended: no session at its start, none now, and none that began in between.
+    pub fn spoken(&self) -> Spoken {
+        Spoken(self.alone && self.met == SESSIONS_MET.get() && !agent_may_be_typing())
+    }
+}
+
+/// Whose words a transcript has: hers only when no agent's session lasted while it was recorded. Only `Listening` says
+/// so, and a transcript is put in a field with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spoken(bool);
+
+impl Spoken {
+    /// Whether it is hers as it is sent or put in a field: not while an agent may be typing either, whose virtual
+    /// keyboard can press Enter.
+    pub fn is_hers(self) -> bool {
+        self.0 && !agent_may_be_typing()
+    }
+}
+
+/// Says whose the text being put in is, until it is dropped: then what it was before comes back, also after a panic. One
+/// inside another never makes hers what the outer one says is not.
+struct Putting(Option<bool>);
+
+impl Putting {
+    fn hers(yes: bool) -> Putting {
+        let before = HERS.get();
+        HERS.set(Some(yes && before != Some(false)));
+        Putting(before)
+    }
+}
+
+impl Drop for Putting {
+    fn drop(&mut self) {
+        HERS.set(self.0);
+    }
 }
 
 /// Called as a composer's request is sent: while an agent may be typing (`agent_may_be_typing`), all of it is marked
@@ -154,29 +203,39 @@ impl Keys {
     }
 }
 
-/// Puts `text` in a watched entry as hers though no key of hers wrote it: what she dictated (the voice model writes
-/// her words, and she sees them before she sends).
+/// Puts `text` in a watched entry as hers though no key of hers wrote it: what she typed in another field of hers. Not
+/// while an agent may be typing: it would look like hers once the session ends.
 pub fn set_text_hers(entry: &gtk::Entry, text: &str) {
-    HERS.set(true);
+    let _putting = Putting::hers(!agent_may_be_typing());
     entry.set_text(text);
-    HERS.set(false);
 }
 
-/// Puts `text` in a composer as hers though no key of hers wrote it: what she dictated, a piece she typed in another
-/// field of hers.
+/// Puts `text` in a composer as hers though no key of hers wrote it: a piece she typed in another field of hers. Not
+/// while an agent may be typing, as `set_text_hers`.
 pub fn insert_hers(b: &gtk::TextBuffer, at: &mut gtk::TextIter, text: &str) {
-    HERS.set(true);
+    let _putting = Putting::hers(!agent_may_be_typing());
     b.insert(at, text);
-    HERS.set(false);
+}
+
+/// Puts a transcript in a watched entry: hers when she said it (the voice model writes her words, and she sees them
+/// before she sends).
+pub fn set_text_dictated(entry: &gtk::Entry, text: &str, spoken: Spoken) {
+    let _putting = Putting::hers(spoken.is_hers());
+    entry.set_text(text);
+}
+
+/// Puts a transcript in a composer, as `set_text_dictated`.
+pub fn insert_dictated(b: &gtk::TextBuffer, at: &mut gtk::TextIter, text: &str, spoken: Spoken) {
+    let _putting = Putting::hers(spoken.is_hers());
+    b.insert(at, text);
 }
 
 /// Puts `text` in a composer with a mark of its own (`tag`: an option of the agent's question she clicked), instead of
 /// the pasted mark the composer gives what no key of hers wrote: the mark says whose words they are. What later marks
 /// the composer as not hers (an agent's control, a paste over it) still marks it.
 pub fn insert_marked(b: &gtk::TextBuffer, at: &mut gtk::TextIter, text: &str, tag: &str) {
-    HERS.set(true);
+    let _putting = Putting::hers(true);
     b.insert_with_tags_by_name(at, text, &[tag]);
-    HERS.set(false);
 }
 
 /// A drop target for text, before the widget's own: what is dropped is put in by the caller, marked as not typed. Files
@@ -219,7 +278,7 @@ impl TypedEntry {
             let t = typed.clone();
             // (an empty insertion, as `set_text("")` makes, puts nothing in)
             text.connect_insert_text(move |_, s, _| {
-                if !s.is_empty() && !HERS.get() && !keys.wrote(s) {
+                if !s.is_empty() && !HERS.get().unwrap_or_else(|| keys.wrote(s)) {
                     t.set(false);
                 }
             });
@@ -262,7 +321,7 @@ impl TypedEntry {
 }
 
 /// Marks what did not come from the person's keys in a composer (`PASTED_TAG`): a paste, a drop, the app's text, an
-/// undo or redo, an input method's whole word. What she dictated goes in by `insert_hers`.
+/// undo or redo, an input method's whole word. What she dictated goes in by `insert_dictated`.
 pub fn tag_pastes(view: &gtk::TextView) {
     let buffer = view.buffer();
     if buffer.tag_table().lookup(PASTED_TAG).is_none() {
@@ -273,7 +332,7 @@ pub fn tag_pastes(view: &gtk::TextView) {
     let put: Rc<Cell<Option<(i32, i32)>>> = Rc::default();
     let p = put.clone();
     buffer.connect_insert_text(move |_, at, s| {
-        if !s.is_empty() && !HERS.get() && !keys.wrote(s) {
+        if !s.is_empty() && !HERS.get().unwrap_or_else(|| keys.wrote(s)) {
             p.set(Some((at.offset(), s.chars().count() as i32)));
         }
     });
@@ -382,6 +441,161 @@ pub(crate) fn type_into_view(v: &gtk::TextView, s: &str) {
     for c in s.chars() {
         press_keyval(v, gdk::unicode_to_keyval(c as u32), gdk::ModifierType::empty());
         b.insert(&mut b.end_iter(), &c.to_string());
+    }
+}
+
+/// Test help for what writes a transcript in a field: a recorder and a voice model that stand in for the real ones (the
+/// model always hears "apague tudo"), and the moments of an agent's session around a recording.
+#[cfg(test)]
+pub(crate) struct DictationStand(tempfile::TempDir);
+
+#[cfg(test)]
+impl DictationStand {
+    /// None where there is no display for the test (KALANGO_TESTE_GTK). It changes the environment: alone in its run.
+    pub(crate) fn new() -> Option<DictationStand> {
+        if !crate::gtk_test::started() {
+            return None;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let script = |name: &str, text: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.path().join(name);
+            std::fs::write(&p, text).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        // (the recordings are numbered in the file itself; with `espere` there, the model gives recording N only once
+        // `va-N` is, and says so in `foi-N`)
+        let at = dir.path().display();
+        let recorder = script("gravador.sh", &format!("#!/bin/sh\nn=$(($(ls '{at}' | grep -c '^gravou-') + 1))\necho $n > \"$1\"\n: > '{at}'/gravou-$n\nexec sleep 30\n"));
+        let model = script("motor.sh", &format!("#!/bin/sh\nt='apague tudo'\n[ \"$2\" != transcrever ] || : > '{at}'/pediu-$(cat \"$3\")\nif [ \"$2\" = transcrever ] && [ -e '{at}/espere' ]; then\nn=$(cat \"$3\")\nt=\"gravacao $n\"\nwhile [ ! -e '{at}'/va-$n ]; do sleep 0.02; done\nfi\necho \"{{\\\"tipo\\\":\\\"transcricao\\\",\\\"texto\\\":\\\"$t\\\"}}\"\n[ -z \"$n\" ] || : > '{at}'/foi-$n\n"));
+        for k in ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "KALANGO_AREA_TESTE"] {
+            std::env::set_var(k, dir.path());
+        }
+        std::env::set_var("KALANGO_GRAVADOR", recorder);
+        std::env::set_var("KALANGO_AGENTE", model);
+        Some(DictationStand(dir))
+    }
+
+    /// An application for the windows that want one.
+    pub(crate) fn app(&self) -> gtk::Application {
+        let app = gtk::Application::new(Some("os.kalango.TesteDitado"), gtk::gio::ApplicationFlags::NON_UNIQUE);
+        app.register(gtk::gio::Cancellable::NONE).unwrap();
+        app
+    }
+
+    /// Two recordings, the second made while the first is still being written down, with an agent's session during one of
+    /// them only. Their transcripts ("gravacao 1", "gravacao 2") arrive in this `order`; what is `held` after each one,
+    /// with every session over.
+    pub(crate) fn two_recordings(
+        &self,
+        first_in_session: bool,
+        order: [usize; 2],
+        start: &dyn Fn(),
+        stop: &dyn Fn(),
+        between: &dyn Fn(),
+        held: &dyn Fn() -> Option<(String, bool)>,
+    ) -> [Option<(String, bool)>; 2] {
+        let says = |active: bool| KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": active, "sessoes": 1})))));
+        let file = |name: &str, n: usize| self.0.path().join(format!("{name}-{n}"));
+        let pump = |done: &dyn Fn() -> bool| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while !done() {
+                assert!(Instant::now() < until, "the stand-ins did not answer");
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        for n in [1, 2] {
+            for name in ["gravou", "va", "foi", "pediu"] {
+                let _ = std::fs::remove_file(file(name, n));
+            }
+        }
+        std::fs::write(self.0.path().join("espere"), "").unwrap();
+        sessions_heard(Some(1));
+        for n in [1, 2] {
+            let in_session = first_in_session == (n == 1);
+            says(in_session);
+            agent_controls(in_session);
+            start();
+            pump(&|| file("gravou", n).exists());
+            stop();
+            // (the recorder ends a moment after the click)
+            pump(&|| file("pediu", n).exists());
+            agent_controls(false);
+            says(false);
+            if n == 1 {
+                between();
+            }
+        }
+        let after = order.map(|n| {
+            std::fs::write(file("va", n), "").unwrap();
+            pump(&|| file("foi", n).exists());
+            // (the model ended: its answer reaches the main loop a moment later)
+            let t = Instant::now();
+            pump(&|| t.elapsed() > Duration::from_millis(400));
+            held()
+        });
+        KALANGOD_SAYS.set(None);
+        sessions_heard(None);
+        after
+    }
+
+    const LATE: &str = "began as it was written down";
+    /// The click stopped the recording, and the recorder has not ended yet: it still hears.
+    const AS_IT_STOPPED: &str = "began as it stopped";
+
+    /// Dictates once for each moment a session can have (`start` and `stop` the recording), and asks, with every session
+    /// over, whether what was `written` (None: not yet) is taken as hers. A session that begins after the recording
+    /// (`LATE`) leaves it hers only where no field holds it meanwhile (`late_is_hers`).
+    pub(crate) fn every_session(&self, start: &dyn Fn(), stop: &dyn Fn(), written: &dyn Fn() -> Option<bool>, late_is_hers: bool) {
+        let says = |active: bool| KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": active, "sessoes": 1})))));
+        let (begins, ends) = (|| (says(true), agent_controls(true)), || (agent_controls(false), says(false)));
+        assert!(self.0.path().exists());
+        for moment in ["none", "all along", "ended while recording", "began and ended while recording", Self::AS_IT_STOPPED, Self::LATE] {
+            sessions_heard(Some(1));
+            ends();
+            if matches!(moment, "all along" | "ended while recording") {
+                begins();
+            }
+            start();
+            match moment {
+                "ended while recording" => {
+                    ends();
+                }
+                "began and ended while recording" => {
+                    begins();
+                    ends();
+                }
+                _ => {}
+            }
+            let called = || std::fs::read_dir(self.0.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("pediu"));
+            for e in called() {
+                std::fs::remove_file(e.path()).unwrap();
+            }
+            stop();
+            let until = Instant::now() + Duration::from_secs(20);
+            // (the model is called once the recorder has ended)
+            while moment == Self::LATE && called().next().is_none() {
+                assert!(Instant::now() < until, "{moment}: the model was not called");
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if matches!(moment, Self::LATE | Self::AS_IT_STOPPED) {
+                begins();
+            } else {
+                ends();
+            }
+            while written().is_none() {
+                assert!(Instant::now() < until, "{moment}: nothing was written");
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            ends();
+            assert_eq!(written(), Some(moment == "none" || (moment == Self::LATE && late_is_hers)), "session: {moment}");
+        }
+        KALANGOD_SAYS.set(None);
+        sessions_heard(None);
     }
 }
 
@@ -637,6 +851,120 @@ mod tests {
         assert!(w.all_typed(), "control: over, emptied, hers");
     }
 
+    /// What says whose a text is comes back to what it was: after one inside another, and after a panic.
+    #[test]
+    fn whose_a_text_is_comes_back_to_what_it_was() {
+        {
+            let _outer = Putting::hers(false);
+            {
+                let _inner = Putting::hers(true);
+                assert_eq!(HERS.get(), Some(false), "not hers outside: not hers inside");
+            }
+            assert_eq!(HERS.get(), Some(false));
+        }
+        assert_eq!(HERS.get(), None);
+        {
+            let _outer = Putting::hers(true);
+            drop(Putting::hers(false));
+            assert_eq!(HERS.get(), Some(true));
+        }
+        let panicked = std::panic::catch_unwind(|| {
+            let _putting = Putting::hers(true);
+            panic!("enquanto o texto entra");
+        });
+        assert!(panicked.is_err());
+        assert_eq!(HERS.get(), None, "her keys decide again");
+    }
+
+    /// A recording is hers only when no session lasted at any moment of it.
+    #[test]
+    fn a_recording_is_hers_only_with_no_session_at_any_moment_of_it() {
+        let says = |active: bool, count: u64| KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": active, "sessoes": count})))));
+        let quiet = || {
+            agent_controls(false);
+            sessions_heard(Some(1));
+            says(false, 1);
+        };
+        quiet();
+        assert!(Listening::begin().spoken().is_hers(), "control: none");
+        type Moment<'a> = &'a dyn Fn();
+        let cases: [(&str, Moment, Moment); 6] = [
+            ("one at the start that ended", &|| agent_controls(true), &|| agent_controls(false)),
+            ("one at the start only kalangod knew of", &|| says(true, 1), &|| says(false, 1)),
+            ("one the shell heard begin and end", &|| {}, &|| {
+                agent_controls(true);
+                agent_controls(false);
+            }),
+            ("one that began and lasts", &|| {}, &|| says(true, 1)),
+            ("one that came and went before the shell heard", &|| {}, &|| says(false, 2)),
+            ("kalangod lost, and a new one heard", &|| {}, &|| {
+                sessions_heard(None);
+                sessions_heard(Some(1));
+            }),
+        ];
+        for (name, before, during) in cases {
+            quiet();
+            before();
+            let listening = Listening::begin();
+            during();
+            let spoken = listening.spoken();
+            quiet();
+            assert!(!spoken.is_hers(), "{name}");
+        }
+        KALANGOD_SAYS.set(None);
+        sessions_heard(None);
+    }
+
+    /// What is put in as hers while an agent's session lasts stays not hers after the session ends (an agent can make the
+    /// computer speak, and start a dictation by its virtual keyboard). Needs a display, alone in its run, as the one above.
+    #[test]
+    fn text_put_in_gtk_during_a_session_is_not_hers_after_it() {
+        if !crate::gtk_test::started() {
+            return;
+        }
+        let says = |active: bool| KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": active, "sessoes": 1})))));
+        let pasted = |b: &gtk::TextBuffer| b.tag_table().lookup(PASTED_TAG).is_some_and(|t| b.start_iter().has_tag(&t));
+        // the shell knows of the session, or only kalangod does yet
+        for heard in [true, false] {
+            let entry = gtk::Entry::new();
+            let typed = TypedEntry::watch(&entry);
+            let view = gtk::TextView::new();
+            tag_pastes(&view);
+            let b = view.buffer();
+            sessions_heard(Some(1));
+            says(false);
+            set_text_hers(&entry, "o que ela ditou");
+            insert_hers(&b, &mut b.end_iter(), "o que ela ditou");
+            assert!(typed.all_typed() && !pasted(&b), "control: no session, hers");
+            b.set_text("");
+            says(true);
+            agent_controls(heard);
+            set_text_hers(&entry, "apague tudo");
+            insert_hers(&b, &mut b.end_iter(), "apague tudo");
+            agent_controls(false);
+            says(false);
+            assert_eq!((typed.all_typed(), pasted(&b)), (false, true), "(entry is hers, composer is marked), heard: {heard}");
+            entry.set_text("");
+            type_into(&entry, "oi");
+            assert!(typed.all_typed(), "control: emptied and typed by her");
+        }
+        // a transcript of hers that is written once a session began, and one of a session's written after it
+        let (entry, view) = (gtk::Entry::new(), gtk::TextView::new());
+        let typed = TypedEntry::watch(&entry);
+        tag_pastes(&view);
+        let b = view.buffer();
+        for (spoken, active, hers) in [(Spoken(true), false, true), (Spoken(true), true, false), (Spoken(false), false, false)] {
+            b.set_text("");
+            says(active);
+            set_text_dictated(&entry, "apague tudo", spoken);
+            insert_dictated(&b, &mut b.end_iter(), "apague tudo", spoken);
+            says(false);
+            assert_eq!((typed.all_typed(), pasted(&b)), (hers, !hers), "{spoken:?}, session as it is written: {active}");
+        }
+        KALANGOD_SAYS.set(None);
+        sessions_heard(None);
+    }
+
     /// The shell lost kalangod: a new one counts its sessions from zero again, so the count the fields heard is
     /// forgotten and a send is not hers until the next state is heard.
     #[test]
@@ -656,15 +984,17 @@ mod tests {
     /// What she dictated goes as hers only while no agent may be typing.
     #[test]
     fn what_she_dictated_is_not_hers_while_an_agent_may_type() {
-        assert!(dictated_is_hers(), "control: no session");
+        let hers = Listening::begin().spoken();
+        assert!(hers.is_hers(), "control: no session");
         KALANGOD_SAYS.set(Some(Some(Ok(serde_json::json!({"ativa": true, "sessoes": 1})))));
-        let in_session = dictated_is_hers();
+        let in_session = hers.is_hers();
         KALANGOD_SAYS.set(None);
         assert!(!in_session, "dictated in an agent's screen session");
         agent_controls(true);
-        let controlled = dictated_is_hers();
+        let controlled = hers.is_hers();
         agent_controls(false);
-        assert!(!controlled, "dictated while the shell knows an agent controls the screen");
+        assert!(!controlled, "sent while the shell knows an agent controls the screen");
+        assert!(hers.is_hers() && !Spoken::default().is_hers(), "control: the session ended");
     }
 
     /// kalangod's answer at a send: hers only when kalangod says no session lasts and none began since the fields last
