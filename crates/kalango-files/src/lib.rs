@@ -569,6 +569,14 @@ mod tests {
             assert_eq!((names(dir.path()).len(), names(&room)), (2, vec!["lock".to_string()]));
         }
         // a write in course is in that folder: the file is not replaced when it cannot be made there
+        let closed = |m: &mut Map<String, Value>| {
+            std::fs::set_permissions(&room, std::fs::Permissions::from_mode(0o500)).unwrap();
+            m.clear();
+        };
+        assert!(secrets.change(closed).is_err());
+        assert_eq!(read_json(&file).unwrap().unwrap()["um"], "1");
+        std::fs::set_permissions(&room, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // (left read-only by the person: not replaced)
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o400)).unwrap();
         assert!(secrets.change(|m| m.clear()).is_err());
         assert_eq!(read_json(&file).unwrap().unwrap()["um"], "1");
