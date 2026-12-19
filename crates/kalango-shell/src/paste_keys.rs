@@ -1,6 +1,7 @@
 //! Pastes into the focused window as the person would: Ctrl+V (Ctrl+Shift+V in a terminal) through the
 //! compositor's virtual keyboard (zwp_virtual_keyboard_v1), once the clipboard holds what was chosen.
 
+use crate::clipboard_lend::{Lent, Why};
 use std::io::Write;
 use std::os::fd::AsFd;
 use wayland_client::protocol::{wl_registry, wl_seat};
@@ -58,18 +59,143 @@ impl Dispatch<keyboard::ZwpVirtualKeyboardV1, ()> for State {
     fn event(_: &mut Self, _: &keyboard::ZwpVirtualKeyboardV1, _: keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
-/// Puts `text` in the field in use through the clipboard: what is pasted is never taken as typed by her.
-pub fn paste_text(text: &str) -> Result<(), String> {
-    #[cfg(test)]
-    {
-        SENT.with_borrow_mut(|s| s.push((Sent::Pasted, text.to_string())));
-        Ok(())
+/// Where she was writing: the window in use, and whether a panel of the shell over it had the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Target {
+    window: Option<u64>,
+    over: bool,
+}
+
+impl Target {
+    /// The one now. A dictation takes it when she begins to speak.
+    pub fn now() -> Target {
+        Target { window: window_in_use().0, over: shell_field_in_use() }
     }
+
+    /// Whether what was said for this one may be written where she is now.
+    fn still(self, now: Target) -> bool {
+        self == now && (self.over || self.window.is_some())
+    }
+}
+
+/// Puts what was said in the field she was in when she began to speak, through the clipboard: what is pasted is never taken as
+/// typed by her. The clipboard is lent (`clipboard_lend`): what she had copied is never lost, and the text enters no history.
+/// When it cannot be written (another window is in use, the clipboard could not be taken, nobody took the paste), it is kept in
+/// a notice, with a button that copies it. Returns at once, whatever the program does.
+pub fn paste_text(text: &str, target: Target) {
+    let Some(text) = writable(text, target) else { return };
+    #[cfg(test)]
+    SENT.with_borrow_mut(|s| s.push((Sent::Pasted, text.clone())));
+    if cfg!(test) {
+        return;
+    }
+    let words = text.clone();
+    let keys = move || {
+        // (again: the clipboard took a moment to be read)
+        let (window, app) = window_in_use();
+        if window != target.window {
+            return Err(Why::Elsewhere);
+        }
+        paste(!target.over && crate::clipboard::is_terminal(&app)).map_err(Why::Failed)
+    };
+    crate::clipboard_lend::lend(&text, keys, move |l| {
+        if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
+            eprintln!("debug colar: {l:?}");
+        }
+        if let Lent::Not(why) = l {
+            gtk::glib::idle_add_once(move || keep(&words, why));
+        }
+    });
+}
+
+/// What was said as it may go to `target`, or nothing when she is in another window by now: then it is in a notice.
+pub fn writable(text: &str, target: Target) -> Option<String> {
+    if !target.still(Target::now()) {
+        keep(text, Why::Elsewhere);
+        return None;
+    }
+    Some(clean(text, !target.over && runs_lines(&window_in_use().1)))
+}
+
+/// A window where a line break may run what came before it: a terminal, by its usual names, or one that is not known.
+fn runs_lines(app_id: &str) -> bool {
+    let a = app_id.to_lowercase();
+    a.is_empty() || crate::clipboard::is_terminal(&a) || ["term", "rxvt", "tabby", "hyper", "warp", "contour"].iter().any(|t| a.contains(t))
+}
+
+/// A transcript is words: no control character of it reaches a program. Line breaks and tabs stay, except where a line break
+/// runs the line (`runs_lines`): whoever was heard must not be able to press Enter there.
+fn clean(text: &str, one_line: bool) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .map(|c| match c {
+            '\n' | '\t' if !one_line => c,
+            '\u{2028}' | '\u{2029}' if one_line => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect()
+}
+
+/// A panel of the shell has the keyboard.
+fn shell_field_in_use() -> bool {
+    use gtk::prelude::*;
+    use gtk4_layer_shell::LayerShell;
+    if !gtk::is_initialized() {
+        return false;
+    }
+    gtk::Window::list_toplevels().iter().filter_map(|w| w.downcast_ref::<gtk::Window>()).any(|w| w.is_active() && w.is_layer_window())
+}
+
+/// The window in use and its app id (none and empty: there is none, or it is not known).
+fn window_in_use() -> (Option<u64>, String) {
+    #[cfg(test)]
+    let v = IN_USE.with_borrow(|(id, app)| serde_json::json!({ "FocusedWindow": { "id": id, "app_id": app } }));
     #[cfg(not(test))]
-    crate::clipboard::copy_text(text, false).and_then(|_| {
-        std::thread::sleep(std::time::Duration::from_millis(120));
-        paste(false)
-    })
+    let v = crate::servicos::niri_pedido(serde_json::json!("FocusedWindow")).unwrap_or_default();
+    let w = &v["FocusedWindow"];
+    (w["id"].as_u64(), w["app_id"].as_str().unwrap_or("").to_string())
+}
+
+/// The words that were not written stay in a notice, with why and a button that copies them.
+fn keep(words: &str, why: Why) {
+    use kalango_i18n::{tr, trf};
+    #[cfg(test)]
+    SENT.with_borrow_mut(|s| s.push((Sent::Kept, words.to_string())));
+    if cfg!(test) {
+        return;
+    }
+    let why = match why {
+        Why::Unreadable => tr("What you said was not written: what you had copied could not be kept aside, so the clipboard was not touched.").to_string(),
+        Why::Copied => tr("What you said was not written: something was copied at that moment, and it is on the clipboard.").to_string(),
+        Why::Elsewhere => tr("What you said was not written: you are in another window now.").to_string(),
+        Why::NoTaker => tr("What you said was not written: no field took it.").to_string(),
+        Why::Failed(e) => trf("What you said could not be written: {error}", &[("error", e)]),
+    };
+    if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
+        eprintln!("debug colar: guardado no aviso ({} caracteres)", words.chars().count());
+    }
+    let words = words.trim().to_string();
+    if let Some(s) = crate::shell_atual() {
+        let body = format!("{why}\n“{words}”");
+        s.notificacoes().notify_local_acoes(tr("Dictation"), tr("Dictation"), &body, &[("copiar", tr("Copy"))], move |_| {
+            if let Err(e) = crate::clipboard::copy_text(&words, false) {
+                eprintln!("kalango-shell: copiar o ditado: {e}");
+            }
+        });
+    }
+}
+
+// Test help: the window in use (no compositor in the tests).
+#[cfg(test)]
+thread_local! {
+    static IN_USE: std::cell::RefCell<(Option<u64>, String)> = const { std::cell::RefCell::new((None, String::new())) };
+}
+
+/// Test help: `app` has the window in use from here on.
+#[cfg(test)]
+pub fn use_window(id: u64, app: &str) {
+    IN_USE.set((Some(id), app.into()));
 }
 
 /// Test help: what the shell sent to the field in use. The virtual keyboard (`osk::type_text`) says it too.
@@ -78,6 +204,8 @@ pub fn paste_text(text: &str) -> Result<(), String> {
 pub(crate) enum Sent {
     Typed,
     Pasted,
+    /// in the notice, not in a field
+    Kept,
 }
 
 #[cfg(test)]
@@ -122,4 +250,44 @@ pub fn paste(shift: bool) -> Result<(), String> {
     kb.destroy();
     let _ = con.flush();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_said_goes_only_where_she_began_to_speak() {
+        let at = |window: Option<u64>, over: bool| Target { window, over };
+        assert!(at(Some(7), false).still(at(Some(7), false)));
+        assert!(!at(Some(7), false).still(at(Some(8), false)), "another window");
+        assert!(!at(Some(7), true).still(at(Some(7), false)), "the shell's panel closed: the window below never asked for it");
+        assert!(!at(Some(7), false).still(at(Some(7), true)), "a panel of the shell opened over it");
+        assert!(!at(None, false).still(at(None, false)), "no window: nowhere to write");
+        assert!(at(None, true).still(at(None, true)), "a panel of the shell over an empty desktop");
+    }
+
+    #[test]
+    fn what_was_said_is_not_written_in_another_window() {
+        SENT.take();
+        use_window(1, "os.kalango.Editor");
+        let began = Target::now();
+        paste_text("um\ndois", began);
+        use_window(1, "xterm");
+        paste_text("um\ndois", began);
+        use_window(2, "os.kalango.Editor");
+        paste_text("três", began);
+        let said = |how, t: &str| (how, t.to_string());
+        assert_eq!(SENT.take(), [said(Sent::Pasted, "um\ndois"), said(Sent::Pasted, "um dois"), said(Sent::Kept, "três")]);
+    }
+
+    #[test]
+    fn no_control_character_of_a_transcript_reaches_a_program() {
+        assert_eq!(clean("ls\nrm -rf x\r\n\u{3}\u{1b}[A fim\u{2028}a\tb\u{85}", true), "ls rm -rf x   [A fim a b ");
+        assert_eq!(clean("um\r\ndois\ttrês\u{1b}\u{8}\r", false), "um\ndois\ttrês   ");
+        for a in ["os.kalango.Terminal", "XTerm", "terminator", "URxvt", "foot", ""] {
+            assert!(runs_lines(a), "{a}");
+        }
+        assert!(!runs_lines("os.kalango.Editor") && !runs_lines("firefox"));
+    }
 }
