@@ -258,8 +258,12 @@ mod tests {
         kalango_files::read_json(p).unwrap().unwrap_or(Value::Null)
     }
 
+    /// (what waits, and `settle_now`, are of the whole process: these tests run one at a time)
+    static ALONE: Mutex<()> = Mutex::new(());
+
     #[test]
     fn a_drag_is_seen_at_once_and_written_once() {
+        let _alone = ALONE.lock().unwrap_or_else(|p| p.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("a.json");
         TEST.write_at(&f, one("outro", json!(1))).unwrap();
@@ -285,6 +289,7 @@ mod tests {
     /// go; while it does not, nothing is written without the lock.
     #[test]
     fn a_file_another_program_has_does_not_stop_the_screen() {
+        let _alone = ALONE.lock().unwrap_or_else(|p| p.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let (f, g) = (dir.path().join("a.json"), dir.path().join("b.json"));
         TEST.write_at(&f, one("outro", json!(1))).unwrap();
