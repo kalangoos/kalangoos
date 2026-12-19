@@ -1577,8 +1577,7 @@ mod release_tests {
     /// `KALANGO_TESTE_GTK=1 xvfb-run -a cargo test -p kalango-shell --bin kalango-shell -- --test-threads=1 release_tests`).
     #[test]
     fn a_closed_window_lets_go_of_its_surface_and_keeps_its_widgets() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         let win = gtk::Window::new();

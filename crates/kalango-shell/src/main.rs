@@ -95,6 +95,8 @@ mod emoji;
 mod osd;
 #[cfg(test)]
 mod gold_test;
+#[cfg(test)]
+mod gtk_test;
 mod osk;
 mod alertas;
 mod bluez_agent;

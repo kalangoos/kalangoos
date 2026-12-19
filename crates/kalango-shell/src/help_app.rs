@@ -801,8 +801,7 @@ mod tests {
     /// while the recorder runs stops it, resets the button and says why; closing it when not listening does nothing.
     #[test]
     fn closing_the_window_stops_the_listening() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         let dir = std::env::temp_dir().join(format!("kalango-ajuda-teste-{}", std::process::id()));
