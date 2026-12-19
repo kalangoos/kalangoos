@@ -33,7 +33,9 @@ VirtualDesk e o serviço dos Fluxos (que rodam como a pessoa, nunca como root) s
 estiverem em `~/.local/bin` servem apenas ao kalangod que a própria pessoa roda. Pacotes, versões e serviços são pedidos
 pelo nome: um caminho (`/…/x.deb`, `/…/x.service`) é recusado, e um pacote, pelo nome exato e por
 uma versão que o apt lista (`crates/kalangod/src/apt.rs`: o apt leria `x.deb` como uma expressão regular, e `x=1.0-` como
-"remova x"), e instalar ou trocar de versão nunca remove um pacote. Um interpretador aprovado pela pessoa em `sistema.executar`
+"remova x"), e instalar ou trocar de versão nunca remove um pacote. A pessoa aprova o que o próprio apt diz que vai fazer
+(`apt-get -s`, com os mesmos argumentos, também ao desfazer e ao voltar a um ponto); antes de cada comando o apt é
+consultado de novo, e se a resposta não é a aprovada, nada roda. Um interpretador aprovado pela pessoa em `sistema.executar`
 (`sh arquivo`) ainda lê o arquivo que lhe derem: é o que a aprovação do nível total mostra.
 
 ### Dado local no endereço da web

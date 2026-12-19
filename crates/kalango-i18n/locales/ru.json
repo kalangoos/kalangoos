@@ -3836,7 +3836,6 @@
  "approved by you": "одобрено вами",
  "apps and services linked to the agents": "приложения и службы, связанные с агентами",
  "argument 'agente' is required": "аргумент 'agente' обязателен",
- "argument 'desde' is required": "аргумент 'desde' обязателен",
  "argument 'ferramenta' is required": "аргумент 'ferramenta' обязателен",
  "argument 'id' is required": "аргумент 'id' обязателен",
  "argument 'ligado' is required": "аргумент 'ligado' обязателен",
@@ -6466,5 +6465,13 @@
  "the connector {name} says: “{text}”": "коннектор {name} сообщает: “{text}”",
  "There is more below: scroll to the end to allow": "Ниже есть ещё: прокрутите до конца, чтобы разрешить",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "это действие слишком велико, чтобы человек мог его проверить (больше {n} КиБ): ничего не спрошено и ничего не сделано; разделите его на меньшие действия",
- "refused without asking: {caller} asked for {tool} with a request too large to review": "отклонено без вопроса: {caller} запросил {tool} со слишком большим запросом для проверки"
+ "refused without asking: {caller} asked for {tool} with a request too large to review": "отклонено без вопроса: {caller} запросил {tool} со слишком большим запросом для проверки",
+ "packages that will be installed: {list}": "будут установлены пакеты: {list}",
+ "packages that change version: {list}": "изменится версия пакетов: {list}",
+ "packages that will be removed: {list}": "будут удалены пакеты: {list}",
+ "no package changes": "пакеты не изменятся",
+ "apt refuses: {error}": "apt отказывает: {error}",
+ "refused: it would remove {packages}; ask to remove them first": "отклонено: будет удалено {packages}; сначала попросите удалить их",
+ "the packages this would change are no longer the ones approved: ask again": "изменяемые пакеты уже не те, что были одобрены: запросите снова",
+ "the files of /etc went back, but not all the packages: {e}": "файлы /etc возвращены, но не все пакеты: {e}"
 }

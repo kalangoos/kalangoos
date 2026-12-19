@@ -3836,7 +3836,6 @@
  "approved by you": "由你批准",
  "apps and services linked to the agents": "与智能体关联的应用和服务",
  "argument 'agente' is required": "参数'agente'为必填项",
- "argument 'desde' is required": "参数'desde'为必填项",
  "argument 'ferramenta' is required": "参数'ferramenta'为必填项",
  "argument 'id' is required": "参数'id'为必填项",
  "argument 'ligado' is required": "参数'ligado'为必填项",
@@ -6466,5 +6465,13 @@
  "the connector {name} says: “{text}”": "连接器 {name} 说：“{text}”",
  "There is more below: scroll to the end to allow": "下方还有内容：滚动到末尾才能允许",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "此操作太大，无法由本人审阅（超过 {n} KiB）：未询问也未执行任何操作；请拆分为更小的操作",
- "refused without asking: {caller} asked for {tool} with a request too large to review": "未询问即拒绝：{caller} 以过大无法审阅的请求调用 {tool}"
+ "refused without asking: {caller} asked for {tool} with a request too large to review": "未询问即拒绝：{caller} 以过大无法审阅的请求调用 {tool}",
+ "packages that will be installed: {list}": "将安装的软件包：{list}",
+ "packages that change version: {list}": "将更改版本的软件包：{list}",
+ "packages that will be removed: {list}": "将移除的软件包：{list}",
+ "no package changes": "没有软件包变更",
+ "apt refuses: {error}": "apt 拒绝：{error}",
+ "refused: it would remove {packages}; ask to remove them first": "已拒绝：这会移除 {packages}；请先请求移除它们",
+ "the packages this would change are no longer the ones approved: ask again": "将更改的软件包与已批准的不同：请重新请求",
+ "the files of /etc went back, but not all the packages: {e}": "/etc 中的文件已恢复，但并非所有软件包都已恢复：{e}"
 }

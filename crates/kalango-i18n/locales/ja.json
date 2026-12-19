@@ -3836,7 +3836,6 @@
  "approved by you": "あなたが承認",
  "apps and services linked to the agents": "エージェントに連携しているアプリとサービス",
  "argument 'agente' is required": "引数'agente'は必須です",
- "argument 'desde' is required": "引数'desde'は必須です",
  "argument 'ferramenta' is required": "引数'ferramenta'は必須です",
  "argument 'id' is required": "引数'id'は必須です",
  "argument 'ligado' is required": "引数'ligado'は必須です",
@@ -6466,5 +6465,13 @@
  "the connector {name} says: “{text}”": "コネクター {name} の説明: “{text}”",
  "There is more below: scroll to the end to allow": "下に続きがあります: 許可するには最後までスクロールしてください",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "この操作は大きすぎて本人が確認できません ({n} KiB 超): 何も尋ねず、何も実行していません。小さな操作に分けてください",
- "refused without asking: {caller} asked for {tool} with a request too large to review": "確認せずに拒否: {caller} が確認できないほど大きな要求で {tool} を求めました"
+ "refused without asking: {caller} asked for {tool} with a request too large to review": "確認せずに拒否: {caller} が確認できないほど大きな要求で {tool} を求めました",
+ "packages that will be installed: {list}": "インストールされるパッケージ：{list}",
+ "packages that change version: {list}": "バージョンが変わるパッケージ：{list}",
+ "packages that will be removed: {list}": "削除されるパッケージ：{list}",
+ "no package changes": "変更されるパッケージはありません",
+ "apt refuses: {error}": "apt が拒否しました：{error}",
+ "refused: it would remove {packages}; ask to remove them first": "拒否しました：{packages} が削除されます。先にその削除を依頼してください",
+ "the packages this would change are no longer the ones approved: ask again": "変更されるパッケージが承認時と異なります。もう一度依頼してください",
+ "the files of /etc went back, but not all the packages: {e}": "/etc のファイルは元に戻りましたが、一部のパッケージは戻っていません: {e}"
 }

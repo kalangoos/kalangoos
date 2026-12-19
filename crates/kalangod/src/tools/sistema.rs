@@ -32,7 +32,7 @@ fn run_or_simulate(c: &Ctx, prog: &str, args: &[&str]) -> Result<String, String>
 }
 
 fn apt(c: &Ctx, tool: &str, a: &Value) -> Result<String, String> {
-    let out = crate::apt::run(tool, a, c.cfg.dry_run)?;
+    let out = crate::apt::run_tool(c, tool, a)?;
     if c.cfg.dry_run {
         return Ok(out);
     }

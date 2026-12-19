@@ -148,7 +148,7 @@ def prepara_pacotes():
         d = f"/srv/vm-{nome}_{versao}"; os.makedirs(f"{d}/DEBIAN")
         open(f"{d}/DEBIAN/control", "w").write(f"Package: {nome}\nVersion: {versao}\nArchitecture: all\nMaintainer: t <t@example.invalid>\n{extra}Description: t\n")
         subprocess.run(["dpkg-deb", "--root-owner-group", "-b", d, f"{r}/{nome}_{versao}.deb"], capture_output=True, check=True)
-    faz("vm-um", "1.0"); faz("vm-um", "2.0"); faz("vm-briga", "1.0", "Conflicts: vm-um\n")
+    faz("vm-um", "1.0"); faz("vm-um", "2.0"); faz("vm-briga", "1.0", "Conflicts: vm-um\n"); faz("vm-usa", "1.0", "Depends: vm-um\n")
     faz("vm-oferecea", "1.0", "Provides: vm-virtual\n"); faz("vm-ofereceb", "1.0", "Provides: vm-virtual\n"); faz("vm-mais++", "1.0")
     pk = subprocess.run(["dpkg-scanpackages", "-m", "."], cwd=r, capture_output=True, text=True, check=True).stdout
     open(f"{r}/Packages", "w").write(pk)
@@ -157,23 +157,62 @@ def prepara_pacotes():
     check("o repositório local existe para o apt", "vm-um" in subprocess.run(["apt-cache", "policy", "vm-um"], capture_output=True, text=True).stdout, o.stdout + o.stderr)
 
 def parte_pacotes():
-    """Como uid 1000, com o apt de verdade: só nomes e versões exatos, e instalar não remove."""
+    """Como uid 1000, com o apt de verdade: só nomes e versões exatos, e roda só o que a pessoa viu e aprovou."""
     c = Cliente()
     def versao(n):
         o = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}${Version}", n], capture_output=True, text=True).stdout
         return o[3:] if o.startswith("ii") else None
-    def recusa(nome, args, motivo="invalid"):
-        r = c.call(nome, args, aprovar=True); return r["isError"] and motivo in str(r), r
+    def pede(nome, args, enquanto=None):
+        """Pede, guarda o que a pessoa veria, faz `enquanto` com o pedido na tela e aprova."""
+        visto = {}
+        def olha():
+            for _ in range(2400):
+                p = [p for p in Cliente().rpc("kalango/pendentes")["result"] if p["tool"] == nome]
+                if p:
+                    if enquanto: enquanto()
+                    visto.update(p[0]); subprocess.run([K, "aprovar", str(p[0]["id"])], capture_output=True); return
+                time.sleep(0.05)
+        th = threading.Thread(target=olha, daemon=True); th.start()
+        return Cliente().call(nome, args), visto
+    def cartao(visto, o): return sorted((visto.get("cartao") or {}).get(o, []))
+    def recusa(nome, args): # (antes de perguntar: ninguém aprova aqui)
+        t0 = time.time(); r = c.call(nome, args); return r["isError"] and time.time() - t0 < 30, r
     for n in ("vm+um", "vm-u.", "vm-um-", "vm-um+", "vm-virtual", "vm-nada"):
-        ok, r = recusa("pacotes.instalar", {"nomes": [n]}, "invalid name"); check(f"pacotes.instalar recusa {n}", ok and versao("vm-um") is None, r)
-    r = c.call("pacotes.instalar", {"nomes": ["vm-um:all", "vm-mais++"]}, aprovar=True)
+        ok, r = recusa("pacotes.instalar", {"nomes": [n]}); check(f"pacotes.instalar recusa {n}", ok and "invalid name" in str(r) and versao("vm-um") is None, r)
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-um:all", "vm-mais++"]})
     check("instala pelo nome exato (nome:arquitetura e nome com +)", not r["isError"] and versao("vm-um") == "2.0" and versao("vm-mais++") == "1.0", r)
+    check("o cartão diz o que o apt vai instalar", cartao(card, "instala") == ["vm-mais++ 1.0", "vm-um 2.0"] and card.get("no_always") is False, card)
     for x in ("vm-um=1.0-", "vm-um=1.0+", "vm-um=3.0", "vm-u.=1.0"):
-        ok, r = recusa("pacotes.versoes", {"versoes": [x]}); check(f"pacotes.versoes recusa {x}", ok and versao("vm-um") == "2.0", r)
-    r = c.call("pacotes.versoes", {"versoes": ["vm-um=1.0"]}, aprovar=True)
-    check("pacotes.versoes troca pela versão exata", not r["isError"] and versao("vm-um") == "1.0", r)
-    ok, r = recusa("pacotes.instalar", {"nomes": ["vm-briga"]}, "remove")
-    check("instalar nunca remove outro pacote", ok and versao("vm-um") == "1.0" and versao("vm-briga") is None, r)
+        ok, r = recusa("pacotes.versoes", {"versoes": [x]}); check(f"pacotes.versoes recusa {x}", ok and "invalid" in str(r) and versao("vm-um") == "2.0", r)
+    r, card = pede("pacotes.versoes", {"versoes": ["vm-um=1.0"]})
+    check("pacotes.versoes troca pela versão exata, e o cartão diz", not r["isError"] and versao("vm-um") == "1.0" and cartao(card, "muda") == ["vm-um 2.0 → 1.0"], (r, card))
+    ok, r = recusa("pacotes.instalar", {"nomes": ["vm-briga"]})
+    check("instalar nunca remove outro pacote: recusa e diz qual sairia", ok and "vm-um" in str(r) and versao("vm-um") == "1.0" and versao("vm-briga") is None, r)
+
+    # o que se aprova e o que roda
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-usa"]}, lambda: pede("pacotes.remover", {"nomes": ["vm-um"]}))
+    check("se os pacotes mudam enquanto a pessoa lê, o pedido aprovado não roda", r["isError"] and cartao(card, "instala") == ["vm-usa 1.0"] and versao("vm-um") is None and versao("vm-usa") is None, (r, card))
+    pede("pacotes.instalar", {"nomes": ["vm-usa"]})
+    r, card = pede("pacotes.remover", {"nomes": ["vm-um"]})
+    check("remover mostra também o que sai junto, sem Sempre", not r["isError"] and versao("vm-usa") is None and cartao(card, "remove") == ["vm-um 2.0", "vm-usa 1.0"] and card.get("no_always") is True, (r, card))
+    r, card = pede("linha_do_tempo.desfazer", {"id": v(r).get("registro", 0)})
+    check("desfazer também mostra o que o apt vai fazer", not r["isError"] and cartao(card, "instala") == ["vm-um 2.0"] and versao("vm-um") == "2.0", (r, card))
+    r = c.call("pontos.criar", {"descricao": "vm"}, aprovar=True); ponto = (v(r).get("ponto") or {}).get("id", "")
+    time.sleep(1.1); desde = int(time.time())
+    pede("pacotes.remover", {"nomes": ["vm-um"]}); r, _ = pede("pacotes.instalar", {"nomes": ["vm-briga"]})
+    check("(o pacote que conflita entra depois que o outro sai)", versao("vm-um") is None and versao("vm-briga") == "1.0", r)
+    r, card = pede("linha_do_tempo.desfazer_desde", {"desde": desde})
+    check("desfazer vários: cada passo conta com o anterior, e há remoção, então sem Sempre", not r["isError"] and not v(r).get("falhas") and cartao(card, "remove") == ["vm-briga 1.0"]
+          and cartao(card, "instala") == ["vm-um 2.0"] and not cartao(card, "erros") and card.get("no_always") is True and versao("vm-um") == "2.0" and versao("vm-briga") is None, (r, card))
+    time.sleep(1.1); desde = int(time.time())
+    r, card = pede("linha_do_tempo.desfazer_desde", {"desde": desde}, lambda: pede("pacotes.instalar", {"nomes": ["vm-oferecea"]}))
+    check("o que foi feito depois do pedido não é desfeito por ele", versao("vm-oferecea") == "1.0" and not v(r).get("desfeitos"), (r, card))
+    pede("pacotes.remover", {"nomes": ["vm-um"]}); pede("pacotes.instalar", {"nomes": ["vm-briga"]})
+    r, card = pede("pontos.restaurar", {"id": ponto})
+    check("voltar a um ponto mostra os pacotes e faz só aquilo", not r["isError"] and cartao(card, "remove") == ["vm-briga 1.0", "vm-oferecea 1.0"] and cartao(card, "instala") == ["vm-um 2.0"]
+          and card.get("no_always") is True and versao("vm-um") == "2.0" and versao("vm-briga") is None and versao("vm-oferecea") is None, (r, card))
+    sobra = [f for f in os.listdir("/var/lib/kalango") if f.endswith(".status")] if os.access("/var/lib/kalango", os.R_OK) else []
+    check("a simulação não deixa arquivos", not sobra, sobra)
 
 def parte_sistema(c):
     bloq = [e for e in linha_do_tempo(c) if e["tool"] == "auditoria.bloqueio"]

@@ -3836,7 +3836,6 @@
  "approved by you": "von Ihnen genehmigt",
  "apps and services linked to the agents": "mit den Agenten verbundene Apps und Dienste",
  "argument 'agente' is required": "Argument 'agente' ist erforderlich",
- "argument 'desde' is required": "Argument 'desde' ist erforderlich",
  "argument 'ferramenta' is required": "Argument 'ferramenta' ist erforderlich",
  "argument 'id' is required": "Argument 'id' ist erforderlich",
  "argument 'ligado' is required": "Argument 'ligado' ist erforderlich",
@@ -6466,5 +6465,13 @@
  "the connector {name} says: “{text}”": "der Konnektor {name} sagt: “{text}”",
  "There is more below: scroll to the end to allow": "Weiter unten folgt mehr: bis zum Ende scrollen, um zu erlauben",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "diese Aktion ist zu groß, um von der Person geprüft zu werden (über {n} KiB): es wurde nichts gefragt und nichts getan; teile sie in kleinere Aktionen auf",
- "refused without asking: {caller} asked for {tool} with a request too large to review": "ohne Nachfrage abgelehnt: {caller} hat {tool} mit einer zu großen Anfrage angefordert"
+ "refused without asking: {caller} asked for {tool} with a request too large to review": "ohne Nachfrage abgelehnt: {caller} hat {tool} mit einer zu großen Anfrage angefordert",
+ "packages that will be installed: {list}": "zu installierende Pakete: {list}",
+ "packages that change version: {list}": "Pakete mit neuer Version: {list}",
+ "packages that will be removed: {list}": "zu entfernende Pakete: {list}",
+ "no package changes": "kein Paket ändert sich",
+ "apt refuses: {error}": "apt lehnt ab: {error}",
+ "refused: it would remove {packages}; ask to remove them first": "abgelehnt: Dabei würde {packages} entfernt; bitte zuerst um die Entfernung",
+ "the packages this would change are no longer the ones approved: ask again": "die Pakete, die sich ändern würden, sind nicht mehr die erlaubten: bitte erneut fragen",
+ "the files of /etc went back, but not all the packages: {e}": "die Dateien in /etc sind zurück, aber nicht alle Pakete: {e}"
 }

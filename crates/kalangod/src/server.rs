@@ -623,6 +623,51 @@ fn undo_asks_startup(st: &State, peer: &Peer, rule: &CallerRule, args: &Value) -
     gate_hits(st, peer, rule, tname, targs).asks(st, peer)
 }
 
+/// The actions a call undoes, newest first, as they are when it is asked: an action recorded while the person reads the
+/// approval is not part of it.
+fn to_undo(st: &State, peer: &Peer, name: &str, args: &Value) -> Vec<Entry> {
+    let mine = |e: &Entry| peer.uid == 0 || e.uid == peer.uid;
+    match name {
+        "linha_do_tempo.desfazer" => args["id"].as_u64().and_then(|id| st.timeline.get(id)).filter(mine).into_iter().collect(),
+        "linha_do_tempo.desfazer_desde" => {
+            let desde = args["desde"].as_u64().unwrap_or(u64::MAX);
+            let feitos = st.timeline.undone_ids();
+            st.timeline.all().into_iter().rev().filter(|e| e.time >= desde && mine(e) && e.inverse.is_some() && e.status == "ok" && !feitos.contains(&e.id)).collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// What apt will do in this call: its own command, or those of the actions it puts back. None when it has none. An error
+/// when that is all the call does; with several things to put back, what apt refuses is said in the plan.
+fn package_plan(st: &State, name: &str, args: &Value, undone: &[Entry]) -> Result<Option<crate::apt::AptPlan>, String> {
+    if st.cfg.dry_run {
+        return Ok(None);
+    }
+    let of = |tool: &str, a: &Value| -> Vec<Result<Vec<String>, String>> {
+        if crate::apt::TOOLS.contains(&tool) {
+            vec![crate::apt::command(tool, a, false)]
+        } else if tool == "pontos.restaurar" && !a["so_plano"].as_bool().unwrap_or(false) {
+            crate::restore::store(&st.cfg).package_commands(a["id"].as_str().unwrap_or("")).unwrap_or_else(|e| vec![Err(e)])
+        } else {
+            vec![]
+        }
+    };
+    let calls: Vec<(&str, &Value)> = match name {
+        "linha_do_tempo.desfazer" | "linha_do_tempo.desfazer_desde" => undone.iter().filter_map(|e| e.inverse.as_ref()).map(|i| (i["ferramenta"].as_str().unwrap_or(""), &i["argumentos"])).collect(),
+        _ => vec![(name, args)],
+    };
+    let commands: Vec<_> = calls.iter().flat_map(|(t, a)| of(t, a)).collect();
+    if commands.is_empty() {
+        return Ok(None);
+    }
+    let plan = crate::apt::AptPlan::new(commands, &st.cfg.state_dir);
+    match plan.error() {
+        Some(e) if matches!(calls.as_slice(), [(tool, _)] if crate::apt::TOOLS.contains(tool)) => Err(e.to_string()),
+        _ => Ok(Some(plan)),
+    }
+}
+
 /// Fluxo de uma chamada: nível → aprovação → ponto de restauração → execução → registro.
 pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value) -> Result<(Value, String), String> {
     let tool = tools::find(name).ok_or(kalango_i18n::trf("unknown tool: {name}", &[("name", name.to_string())]))?;
@@ -641,13 +686,23 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
         log(st, peer, rule, name, tool.level, args, "negado", &e, None, None);
         return Err(e);
     }
+    // (frozen here: what is approved, and what runs)
+    let undone = to_undo(st, peer, name, args);
+    let packages = match package_plan(st, name, args, &undone) {
+        Ok(p) => p,
+        Err(e) => {
+            log(st, peer, rule, name, tool.level, args, "negado", &e, None, None);
+            return Err(e);
+        }
+    };
+    let always_asks = packages.as_ref().is_some_and(crate::apt::AptPlan::always_asks);
     let timeout = Duration::from_secs(st.cfg.approval_timeout_s);
     // (the card may offer an alternative answer; `true` in the second place says the person chose it)
     let approve_full = |level: &str, reason: String, cartao: Option<Value>| -> (Result<(), String>, bool) {
         let p = Pending {
             id: 0, tool: name.into(), level: level.into(), args: args.clone(), caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid, reason,
             descricao: kalango_i18n::tr(tool.description).into(), efeito: match tool.effect { crate::policy::Effect::Leitura => "leitura", crate::policy::Effect::Escreve => "escreve", crate::policy::Effect::Destrutiva => "destrutiva" }.into(),
-            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: crate::tools::gatilho_internet::asks(name) || no_always_for(name), cartao
+            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: crate::tools::gatilho_internet::asks(name) || no_always_for(name) || always_asks, cartao
         };
         match st.approvals.request_with_always(p, timeout) {
             (Outcome::Approved, alternative) => (Ok(()), alternative),
@@ -701,9 +756,9 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
             }
         },
         // an undo that puts back (or deletes) a startup file asks on the startup screen, with the diff, in undo()
-        Level::Sistema if name == "linha_do_tempo.desfazer" && undo_asks_startup(st, peer, rule, args) => {}
-        Level::Sistema if st.approvals.is_standing(peer.uid, &peer.exe, name, args) => {}
-        Level::Sistema => approve("sistema", "mudança no sistema".into())?,
+        Level::Sistema if packages.is_none() && name == "linha_do_tempo.desfazer" && undo_asks_startup(st, peer, rule, args) => {}
+        Level::Sistema if !always_asks && st.approvals.is_standing(peer.uid, &peer.exe, name, args) => {}
+        Level::Sistema => approve_card("sistema", "mudança no sistema".into(), packages.as_ref().map(crate::apt::AptPlan::card))?,
         // the agents platform: creating or changing an agent, a flow, a tool or a connector always asks, showing
         // exactly what will exist (already fitted to the creator's ceiling: no escalation)
         // (the flow draft never takes a standing "always": what they create is not in their arguments)
@@ -818,6 +873,14 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
             lan = Some((h, p));
         }
     }
+    // the person approved one plan: whatever it is now, also one where there was none, must be that one
+    // (`apt::run` looks again right before each command)
+    let same = package_plan(st, name, args, &undone).map(|now| now.map(|p| p.hash()) == packages.as_ref().map(|p| p.hash()));
+    if same != Ok(true) {
+        let e = same.err().unwrap_or_else(crate::apt::changed_since);
+        log(st, peer, rule, name, tool.level, args, "negado", &e, None, None);
+        return Err(e);
+    }
     // ponto de restauração antes de toda mudança no sistema; sem ponto, a ação não acontece
     // (pontos.* cuidam dos próprios pontos)
     let rp = if tool.level >= Level::Sistema && !name.starts_with("pontos.") {
@@ -833,12 +896,12 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
     };
 
     if name == "linha_do_tempo.desfazer" {
-        return undo(st, peer, rule, args, rp);
+        return undo(st, peer, rule, args, rp, packages.as_ref());
     }
     if name == "linha_do_tempo.desfazer_desde" {
-        return undo_since(st, peer, rule, args, rp);
+        return undo_since(st, peer, rule, undone, rp, packages.as_ref());
     }
-    let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: lan.clone(), state: Some(st), startup_ok };
+    let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: lan.clone(), state: Some(st), startup_ok, apt: packages.as_ref() };
     match (tool.run)(&ctx, args) {
         Ok(Out { value, summary, inverse }) => {
             let status = if st.cfg.dry_run && tool.level >= Level::Sistema { "simulado" } else { "ok" };
@@ -865,15 +928,16 @@ pub fn call(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &Value
     }
 }
 
-/// Every reversible action of the caller since `desde`, newest first, already approved once (this call).
-fn undo_since(st: &State, peer: &Peer, rule: &CallerRule, args: &Value, rp: Option<String>) -> Result<(Value, String), String> {
-    let desde = args.get("desde").and_then(Value::as_u64).ok_or(kalango_i18n::tr("argument 'desde' is required"))?;
-    let feitos = st.timeline.undone_ids();
-    let alvo: Vec<Entry> = st.timeline.all().into_iter().rev()
-        .filter(|e| e.time >= desde && (peer.uid == 0 || e.uid == peer.uid) && e.inverse.is_some() && e.status == "ok" && !feitos.contains(&e.id)).collect();
+/// Undoes these actions (`to_undo`), already approved once (this call).
+fn undo_since(st: &State, peer: &Peer, rule: &CallerRule, alvo: Vec<Entry>, rp: Option<String>, apt: Option<&crate::apt::AptPlan>) -> Result<(Value, String), String> {
     let mut desfeitos = Vec::new();
     let mut falhas = Vec::new();
     for e in alvo {
+        // (one by one, by someone else, while this waited for the person)
+        if st.timeline.is_undone(e.id) {
+            falhas.push(json!({"id": e.id, "erro": kalango_i18n::trf("#{id} was already undone", &[("id", e.id.to_string())])}));
+            continue;
+        }
         let inv = e.inverse.clone().unwrap_or_default();
         let Some(tool) = tools::find(inv["ferramenta"].as_str().unwrap_or("")) else {
             falhas.push(json!({"id": e.id, "erro": kalango_i18n::tr("invalid inverse")}));
@@ -887,7 +951,7 @@ fn undo_since(st: &State, peer: &Peer, rule: &CallerRule, args: &Value, rp: Opti
                 continue;
             }
         };
-        let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: None, state: None, startup_ok };
+        let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: None, state: None, startup_ok, apt };
         match (tool.run)(&ctx, &inv["argumentos"]) {
             Ok(out) => {
                 log_with(st, peer, rule, "linha_do_tempo.desfazer", Level::Sistema, &json!({"id": e.id}), "desfeito",
@@ -904,7 +968,7 @@ fn undo_since(st: &State, peer: &Peer, rule: &CallerRule, args: &Value, rp: Opti
     Ok((json!({"desfeitos": desfeitos, "falhas": falhas}), kalango_i18n::trf("undid {n} actions", &[("n", n.to_string())])))
 }
 
-fn undo(st: &State, peer: &Peer, rule: &CallerRule, args: &Value, rp: Option<String>) -> Result<(Value, String), String> {
+fn undo(st: &State, peer: &Peer, rule: &CallerRule, args: &Value, rp: Option<String>, apt: Option<&crate::apt::AptPlan>) -> Result<(Value, String), String> {
     let id = args.get("id").and_then(Value::as_u64).ok_or(kalango_i18n::tr("argument 'id' is required"))?;
     let e = st.timeline.get(id).ok_or(kalango_i18n::trf("record #{id} does not exist", &[("id", id.to_string())]))?;
     if peer.uid != 0 && e.uid != peer.uid {
@@ -920,7 +984,7 @@ fn undo(st: &State, peer: &Peer, rule: &CallerRule, args: &Value, rp: Option<Str
     // the inverse goes through the startup gate as any call (the paths are checked now, as they are now: a folder
     // made a link to ~/.config/autostart since the record counts as autostart)
     let (mark, startup_ok) = startup_gate(st, peer, rule, &tool, tname, &targs)?.map(|(m, a)| (Some(m), a)).unwrap_or_default();
-    let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: None, state: None, startup_ok };
+    let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: None, state: None, startup_ok, apt };
     let out = (tool.run)(&ctx, &targs)?;
     // undoing what the d1 approved by itself is a denial of that approval
     if e.d1.is_some() {

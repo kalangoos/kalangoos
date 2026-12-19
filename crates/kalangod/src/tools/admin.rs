@@ -637,7 +637,7 @@ fn upd_list(_: &Ctx, _: &Value) -> Result<Out, String> {
 }
 
 fn upd_check(c: &Ctx, _: &Value) -> Result<Out, String> {
-    let r = act(c, "apt-get", &["update", "-q"])?;
+    let r = crate::apt::refresh(c.cfg.dry_run)?;
     let n = if c.cfg.dry_run { 0 } else { upgradable().map(|v| v.len()).unwrap_or(0) };
     Ok(Out { value: json!({"saida": r.lines().last().unwrap_or(""), "disponiveis": n}), summary: trf("index refreshed: {n} updates", &[("n", n.to_string())]), inverse: None })
 }
@@ -663,7 +663,7 @@ fn version_change(before: &std::collections::BTreeMap<String, String>) -> (Vec<V
 
 fn upd_apply(c: &Ctx, a: &Value) -> Result<Out, String> {
     let before = versions();
-    let r = crate::apt::run("atualizacoes.aplicar", a, c.cfg.dry_run)?;
+    let r = crate::apt::run_tool(c, "atualizacoes.aplicar", a)?;
     let (changed, back) = version_change(&before);
     let n = changed.len();
     Ok(Out { value: json!({"atualizados": changed, "saida": r.lines().filter(|l| l.contains("upgraded")).collect::<Vec<_>>()}), summary: trf("{n} packages updated", &[("n", n.to_string())]),
@@ -672,7 +672,7 @@ fn upd_apply(c: &Ctx, a: &Value) -> Result<Out, String> {
 
 fn pkg_versions(c: &Ctx, a: &Value) -> Result<Out, String> {
     let before = versions();
-    let r = crate::apt::run("pacotes.versoes", a, c.cfg.dry_run)?;
+    let r = crate::apt::run_tool(c, "pacotes.versoes", a)?;
     let (changed, back) = version_change(&before);
     Ok(Out { value: json!({"mudancas": changed, "saida": r.lines().filter(|l| l.contains("upgraded") || l.contains("downgraded")).collect::<Vec<_>>()}),
         summary: trf("{n} packages at exact versions", &[("n", changed.len().to_string())]),
@@ -924,12 +924,12 @@ fn points_restore(c: &Ctx, a: &Value) -> Result<Out, String> {
     let id = s(a, "id")?;
     let store = restore::store(c.cfg);
     if a.get("so_plano").and_then(Value::as_bool).unwrap_or(false) || c.cfg.dry_run {
-        let v = store.restore(id, true)?;
+        let v = store.restore(id, true, None)?;
         return Ok(Out::read(v, trf("plan to go back to point {id}", &[("id", id.to_string())])));
     }
     // a própria restauração vira desfazível: guarda o estado de agora antes
     let antes = store.create(&kalango_i18n::trf("before restoring {id}", &[("id", id.to_string())]), false)?;
-    let v = store.restore(id, false)?;
+    let v = store.restore(id, false, c.apt)?;
     let mut v = v;
     v["ponto_anterior"] = json!(antes.id);
     Ok(Out { value: v, summary: trf("went back to point {id} (the previous state is in point {previous})", &[("id", id.to_string()), ("previous", antes.id.clone())]),

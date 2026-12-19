@@ -211,8 +211,14 @@ impl Store<'_> {
         Ok((instalar, remover))
     }
 
-    /// Restaura o ponto `id`. Devolve o plano executado.
-    pub fn restore(&self, id: &str, dry_run: bool) -> Result<Value, String> {
+    /// The apt-get commands that restoring `id` runs, for its plan.
+    pub fn package_commands(&self, id: &str) -> Result<Vec<Result<Vec<String>, String>>, String> {
+        let p = self.get(id).ok_or(kalango_i18n::trf("point {id} does not exist", &[("id", id.to_string())]))?;
+        self.package_diff(&p).map(|(install, remove)| crate::apt::restore_commands(&install, &remove))
+    }
+
+    /// Restaura o ponto `id`. Devolve o plano executado. `apt`: what it may do to the packages.
+    pub fn restore(&self, id: &str, dry_run: bool, apt: Option<&crate::apt::AptPlan>) -> Result<Value, String> {
         let (p, plano, src, staging) = self.plan(id)?;
         if dry_run {
             let _ = std::fs::remove_dir_all(&staging);
@@ -236,28 +242,13 @@ impl Store<'_> {
         let _ = std::fs::remove_dir_all(&staging);
         // 3. pacotes
         let mut saida_pacotes = String::new();
-        let rem: Vec<&str> = plano["pacotes"]["remover"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let ins: Vec<&str> = plano["pacotes"]["instalar"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        if !rem.is_empty() {
-            let mut a = vec!["remove", "-y", "-q"];
-            a.extend(&rem);
-            saida_pacotes += &apt(&a)?;
-        }
-        if !ins.is_empty() {
-            let mut a = vec!["install", "-y", "-q", "--allow-downgrades", "--no-install-recommends"];
-            a.extend(&ins);
-            saida_pacotes += &apt(&a)?;
+        let list = |k: &str| plano["pacotes"][k].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>();
+        for cmd in crate::apt::restore_commands(&list("instalar"), &list("remover")) {
+            saida_pacotes += &cmd.and_then(|cmd| crate::apt::run(apt, &cmd, self.state_dir))
+                .map_err(|e| kalango_i18n::trf("the files of /etc went back, but not all the packages: {e}", &[("e", e)]))?;
         }
         Ok(json!({"ponto": p, "plano": plano, "saida_pacotes": saida_pacotes}))
     }
-}
-
-fn apt(args: &[&str]) -> Result<String, String> {
-    let o = kalango_proc::command("apt-get").args(args).env("DEBIAN_FRONTEND", "noninteractive").env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
-    if !o.status.success() {
-        return Err(format!("apt-get {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
 /// Árvore de arquivos relativa a `base`, com uma "assinatura" de cada entrada (tipo, modo, dono, tamanho, conteúdo).
