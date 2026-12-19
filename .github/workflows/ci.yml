@@ -76,7 +76,8 @@ jobs:
       - uses: ./.github/actions/preparar
         with:
           cache-key: testes
-          pacotes-extras: xvfb xauth dbus
+          # librsvg2-common: the loader that draws the shell's SVG icons
+          pacotes-extras: xvfb xauth dbus librsvg2-common
       - name: Testes do workspace (sem o motor de agentes)
         # kalangod's tests start the daemon in dry-run mode (no root) and its Landlock/seccomp sandboxes. Two need what a
         # GitHub runner lacks and run on a developer machine and in the VM (crates/kalangod/vm/run.sh) instead:
