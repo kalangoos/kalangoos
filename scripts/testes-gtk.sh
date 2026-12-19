@@ -8,6 +8,13 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 filter=${1:-.}
 
+# GTK starts only in gtk_test.rs: anywhere else a test could go back in silence, and pass without running.
+elsewhere=$(grep -rnE '\b(gtk|gtk4|adw)::init\(' crates --include='*.rs' | grep -v '^crates/kalango-shell/src/gtk_test\.rs:')
+[ -z "$elsewhere" ] || { printf 'start GTK with gtk_test::started():\n%s\n' "$elsewhere" >&2; exit 1; }
+
+# The two that compare with captures of the design: they need fonts and files the CI's machines do not have.
+left_out='::the_card_matches_the_design$|::the_mind_card_matches_the_design$'
+
 # The same arguments as the CI's test step, so cargo builds nothing again (-p would choose other features).
 built=$(cargo test --workspace --locked --exclude kalango-agente --no-run --message-format=json) || exit 1
 tests=()
@@ -23,6 +30,15 @@ for line in sys.stdin:
   mapfile -t found < <("$binary" --list --format terse | sed -n 's/: test$//p' |
     grep -E '_gtk_|::release_tests::|::closing_the_window_stops_the_listening$|::down_then_enter_opens_the_first_file$|::requests_retry_and_pages_freed$')
   [ "${#found[@]}" -gt 0 ] || { echo "$crate has no GTK test" >&2; exit 1; }
+  # Every test that asks for GTK is in the list: each one is asked for its name, with nothing on a screen (the threads have the
+  # tests' names, but not with --test-threads=1).
+  asked=$(mktemp -d)
+  (cd "crates/$crate" && env -i PATH="$PATH" LANG=C.UTF-8 ${LD_LIBRARY_PATH:+LD_LIBRARY_PATH="$LD_LIBRARY_PATH"} HOME="$asked" \
+    KALANGO_TESTE_GTK_LISTA="$asked/list" timeout -k 5 300 "$binary" --test-threads=4) > "$asked/out" 2>&1
+  missing=$(sort -u "$asked/list" | grep -vE "$left_out" | grep -vxF -f <(printf '%s\n' "${found[@]}"))
+  [ -s "$asked/list" ] || missing="(no test of $crate asked for GTK)"
+  rm -rf "$asked"
+  [ -z "$missing" ] || { printf 'GTK tests that would never run, name them <something>_gtk_<what it checks>:\n%s\n' "$missing" >&2; exit 1; }
   for t in "${found[@]}"; do
     [[ $t =~ $filter ]] && tests+=("$crate $binary $t")
   done
