@@ -412,14 +412,19 @@ inventario() {  # inventario PASTA-DO-APP DESTINO-NA-CAMADA BINÁRIO
     aviso_ou_erro "$1: sem a lista de dependências (cargo metadata --locked --offline --filter-platform x86_64-unknown-linux-gnu falhou)"
   fi
   if grep -q '(sem licença declarada)$' "$C/$2/DEPENDENCIAS.txt"; then
-    aviso_ou_erro "$1: crates sem licença declarada, e imagem/licencas/crates.tsv não diz qual é: $(sed -n 's/ (sem licença declarada)$//p' "$C/$2/DEPENDENCIAS.txt" | xargs)"
+    aviso_ou_erro "$1: crates sem licença declarada, e imagem/licencas/crates.tsv não diz qual é: $(sed -n 's/ (sem licença declarada)$//p' "$C/$2/DEPENDENCIAS.txt" | tr '\n' ' ')"
   fi
   # (o RustDesk, de que o Remote deriva, escreve LICENCE)
   local lic=""; for f in LICENSE LICENCE COPYING; do [ -n "$lic" ] || [ ! -s "$1/$f" ] || lic=$1/$f; done
   if [ -n "$lic" ]; then install -m 644 "$lic" "$C/$2/LICENSE"; else aviso_ou_erro "$1: sem o texto da licença (LICENSE)"; fi
   if [ -f "$1/NOTICE" ]; then install -m 644 "$1/NOTICE" "$C/$2/NOTICE"; fi
   # (a procedência: o binário vem de qual commit, e a árvore e o binário estão em dia com ele?)
-  local commit; commit=$(git -C "$1" rev-parse HEAD 2>/dev/null || echo desconhecido)
+  # (uma pasta só com as peças, sem o fonte, traz o commit num arquivo: nela o git responderia pelo repositório de fora)
+  local commit
+  if [ -s "$1/COMMIT" ] && [ ! -e "$1/.git" ]; then
+    commit=$(cat "$1/COMMIT"); echo "$commit" > "$C/$2/COMMIT"; echo "$(basename "$1"): commit $commit (só as peças)" >&2; return 0
+  fi
+  commit=$(git -C "$1" rev-parse HEAD 2>/dev/null || echo desconhecido)
   echo "$commit" > "$C/$2/COMMIT"
   echo "$(basename "$1"): commit $commit" >&2
   if [ "$commit" = desconhecido ]; then
