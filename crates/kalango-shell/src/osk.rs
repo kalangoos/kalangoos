@@ -234,13 +234,13 @@ fn type_text(text: &str) {
 
 /// Writes what was dictated in the field in use: as keys when she said it, else pasted as Super+H does. The keys arrive as any
 /// key of hers: once an agent's session is over, nothing else would tell that the words are not hers.
-fn write_transcript(t: crate::voz::Transcript) {
+fn write_transcript(t: crate::voz::Transcript, target: crate::paste_keys::Target) {
     let (text, spoken) = t.into_parts();
     let text = format!("{text} ");
-    if spoken.is_hers() {
+    if !spoken.is_hers() {
+        crate::paste_keys::paste_text(&text, target);
+    } else if let Some(text) = crate::paste_keys::writable(&text, target) {
         type_text(&text);
-    } else if let Err(e) = crate::paste_keys::paste_text(&text) {
-        eprintln!("kalango-shell: teclado: {e}");
     }
 }
 
@@ -345,7 +345,8 @@ pub struct Osk {
     learned: RefCell<HashMap<String, u32>>,
     shown_by_person: Cell<bool>,
     put_away: Cell<bool>,
-    recording: RefCell<Option<crate::voz::Recording>>,
+    /// what is being said, and where she was writing as she began
+    recording: RefCell<Option<(crate::voz::Recording, crate::paste_keys::Target)>>,
     /// a long press showed the accents: the release that follows types nothing
     held: Cell<bool>,
     bubble: gtk::Popover,
@@ -783,10 +784,10 @@ impl Osk {
         match rec {
             None => {
                 if let Ok(r) = crate::voz::start("teclado") {
-                    *self.recording.borrow_mut() = Some(r);
+                    *self.recording.borrow_mut() = Some((r, crate::paste_keys::Target::now()));
                 }
             }
-            Some(r) => {
+            Some((r, target)) => {
                 let w = Rc::downgrade(self);
                 crate::voz::finish(r, move |t| {
                     let Some(k) = w.upgrade() else { return };
@@ -794,7 +795,7 @@ impl Osk {
                         if debug() {
                             eprintln!("debug teclado: ditado {t:?}");
                         }
-                        write_transcript(t);
+                        write_transcript(t, target);
                     }
                     k.refresh_suggestions();
                 });
@@ -816,6 +817,7 @@ mod tests {
         // (the keyboard takes the application there is)
         let _app = stand.app();
         let k = Osk::new();
+        crate::paste_keys::use_window(1, "os.kalango.Editor");
         let entry = gtk::Entry::new();
         let typed = crate::typed_input::TypedEntry::watch(&entry);
         let start = || {
@@ -831,6 +833,7 @@ mod tests {
                 match how {
                     Sent::Typed => crate::typed_input::type_into(&entry, &text),
                     Sent::Pasted => entry.insert_text(&text, &mut 0),
+                    Sent::Kept => panic!("the window in use did not change"),
                 }
                 assert_eq!(SENT.with_borrow(Vec::len), 1, "written once");
                 typed.all_typed()

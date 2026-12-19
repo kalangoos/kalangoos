@@ -20,14 +20,12 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const IDLE: Duration = Duration::from_secs(15 * 60);
 const LIFETIME_S: u64 = 3600;
-static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// The page's size in the browser (the side bar shows it scaled).
 const WIDTH: u32 = 1100;
@@ -103,15 +101,7 @@ impl Session {
         let moli = moli().ok_or_else(not_installed)?;
         let moli = std::fs::canonicalize(&moli).unwrap_or(moli);
         let proxy = Proxy::start(local).map_err(|e| format!("proxy: {e}"))?;
-        let dir = std::env::temp_dir().join(format!("kalango-navegador-vivo-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-        }
-        if nix::unistd::geteuid().is_root() {
-            let _ = nix::unistd::chown(&dir, Some(nix::unistd::Uid::from_raw(uid)), Some(nix::unistd::Gid::from_raw(gid)));
-        }
+        let dir = limits::private_tmp("kalango-navegador-vivo", uid, gid)?;
         let args: Vec<String> = ["serve", "--remote-debugging-pipe", "--layout", "--http-proxy", &format!("http://127.0.0.1:{}", proxy.port),
             "--http-max-response-size", "8388608", "--disable-subframes"].iter().map(|s| s.to_string()).collect();
         let env: BTreeMap<String, String> = [("PATH", "/usr/bin:/bin"), ("LANG", "C.UTF-8")].iter().map(|(k, v)| (k.to_string(), v.to_string()))
@@ -134,8 +124,9 @@ impl Session {
         let (child_reads, we_write) = pipe().map_err(|e| e.to_string())?;
         let (we_read, child_writes) = pipe().map_err(|e| e.to_string())?;
         let (cr, cw) = (child_reads.as_raw_fd(), child_writes.as_raw_fd());
-        let err = std::fs::File::create(dir.join("moli.err")).map_err(|e| e.to_string())?;
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(err).env("LC_ALL", "C");
+        // (its messages are not kept: kalangod would write them as root into a folder of the person's, and a page could
+        // fill the disk with them)
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env("LC_ALL", "C");
         unsafe {
             cmd.pre_exec(move || {
                 // (out of the way first: one of them may already be 3 or 4)
