@@ -403,7 +403,12 @@ inventario() {  # inventario PASTA-DO-APP DESTINO-NA-CAMADA BINÁRIO
   fi
   for f in LICENSE NOTICE; do [ -f "$1/$f" ] && install -m 644 "$1/$f" "$C/$2/$f"; done
   # (a procedência: o binário vem de qual commit, e a árvore e o binário estão em dia com ele?)
-  local commit; commit=$(git -C "$1" rev-parse HEAD 2>/dev/null || echo desconhecido)
+  # (uma pasta só com as peças, sem o fonte, traz o commit num arquivo: nela o git responderia pelo repositório de fora)
+  local commit
+  if [ -s "$1/COMMIT" ] && [ ! -e "$1/.git" ]; then
+    commit=$(cat "$1/COMMIT"); echo "$commit" > "$C/$2/COMMIT"; echo "$(basename "$1"): commit $commit (só as peças)" >&2; return 0
+  fi
+  commit=$(git -C "$1" rev-parse HEAD 2>/dev/null || echo desconhecido)
   echo "$commit" > "$C/$2/COMMIT"
   echo "$(basename "$1"): commit $commit" >&2
   if [ "$commit" = desconhecido ]; then

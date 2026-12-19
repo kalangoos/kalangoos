@@ -21,11 +21,12 @@ name: Release
 #
 # Kalango Fluxos (kalango-fluxosd) is the one piece from a private repository, so it is not a cached piece: a cache of main
 # can be restored by any workflow of this repository, pull requests from forks included. The ISO job builds it itself, on
-# a v* tag whose commit is in main and on main, with a read-only token of that one repository. The machine of that job
-# holds the App's key for as long as the job lasts, so nothing of third parties compiles there with the runner's powers:
-# imagem/compilar-isolado.sh builds it under an account without sudo, network or sight of the runner; before the ISO is
-# put together the runner's own user loses sudo and docker too. The compiler's output stays out of the log, and the source
-# is deleted as soon as the ISO is made. Any other run (another branch, a fork, no key) makes the ISO without it, says so
+# a v* tag whose commit is in main and on main. The App's key exists in one step (imagem/fonte-privado.sh: it gets a
+# read-only token of that one repository, fetches the commit and revokes the token), after every action of the job, and no
+# action receives it, because an action with a final step gets its inputs again at the end. The source is compiled by
+# imagem/compilar-isolado.sh (an account without sudo, network or sight of the runner) and deleted in that same step. After
+# the key nothing from third parties or compiled by us runs outside that box, the root that mmdebstrap makes and the test
+# VM: scripts/depois-da-chave.py reads the steps and fails on any other program. The compiler's output stays out of the log. Any other run (another branch, a fork, no key) makes the ISO without it, says so
 # in the file's name, and never publishes it.
 #
 # What this file cannot do: whoever can write to this repository can use the key, with a branch whose copy of this file is
@@ -219,7 +220,7 @@ jobs:
         id: chave
         env:
           HASH: ${{ hashFiles('imagem/dependencias.sh', '.github/actions/preparar/action.yml', '.github/actions/apt/action.yml') }}
-        run: echo "chave=niri-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+        run: echo "chave=niri-v2-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"   # (v2: the manifest has the version)
       - name: Cache do niri
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -248,6 +249,10 @@ jobs:
           cp -L /usr/lib/x86_64-linux-gnu/libdisplay-info.so.1 poc/.deps/root/usr/lib/x86_64-linux-gnu/
           # (only the files the cache keeps: the rest of the resources folder is not restored)
           r=poc/.deps/src/niri/resources
+          # (what it says of itself goes in the manifest: the job that makes the ISO never runs it)
+          PECA_VERSAO=$(poc/.deps/src/niri/target/release/niri --version | head -1)
+          [ -n "$PECA_VERSAO" ] || { echo "::error::o niri não diz a versão"; exit 1; }
+          export PECA_VERSAO
           imagem/manifesto-pecas.sh gravar niri poc/.deps/src/niri/target/release/niri "$r/niri-session" "$r/niri.service" \
             "$r/niri-shutdown.target" poc/.deps/root/usr/lib/x86_64-linux-gnu/libdisplay-info.so.1
       - name: Conferir o manifesto
@@ -636,36 +641,6 @@ jobs:
             identical|behind) echo "o commit está na main ($situacao)" ;;
             *) echo "::error::o commit ${GITHUB_SHA} não está na main ($situacao): a versão sai de um commit da main"; exit 1 ;;
           esac
-      - name: Token só de leitura do kalango-fluxos
-        if: steps.fluxos.outputs.incluir == '1'
-        id: token-fluxos
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          app-id: ${{ vars.KALANGO_RELEASE_APP_ID }}
-          private-key: ${{ secrets.KALANGO_RELEASE_APP_KEY }}
-          owner: kalangoos
-          repositories: kalango-fluxos
-          permission-contents: read
-          # (revoked by hand in the next step, not at the end of the job)
-          skip-token-revoke: "true"
-      - name: Fonte do kalango-fluxos (e o token revogado)
-        if: steps.fluxos.outputs.incluir == '1'
-        env:
-          TOKEN: ${{ steps.token-fluxos.outputs.token }}
-        run: |
-          set -euo pipefail
-          # revoked whatever happens here: this token has no use after the fetch. (The key that makes new ones stays in the
-          # runner's memory until the job ends: that is why nothing compiles here with the runner's powers)
-          trap 'curl -sSf -o /dev/null -X DELETE -H @<(printf "Authorization: Bearer %s" "$TOKEN") "${GITHUB_API_URL}/installation/token" && echo "token revogado" || echo "::warning::o token não foi revogado: vale até 1 h"' EXIT
-          # (git by hand and quiet: actions/checkout prints the title of the commit; the helper gives the token to this one
-          # command, so it is not in .git/config nor in any command line)
-          f=apps/kalango-fluxos
-          git init -q "$f"
-          # shellcheck disable=SC2016 # git's helper reads $TOKEN, from its environment
-          git -C "$f" -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$TOKEN"; }; f' \
-            fetch -q --depth 1 https://github.com/kalangoos/kalango-fluxos "$FLUXOS_REF"
-          git -C "$f" -c advice.detachedHead=false checkout -q FETCH_HEAD
-          [ "$(git -C "$f" rev-parse HEAD)" = "$FLUXOS_REF" ]
       - name: Espaço em disco (apagando em segundo plano, enquanto o resto prepara)
         run: |
           # the image, its squashfs, the ISO and the test VM's disk need ~15 GB
@@ -673,11 +648,8 @@ jobs:
           nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
       - uses: ./.github/actions/apt
         with:
-          # (second line: what the niri binary is linked to. The image build runs "niri --version" to check that it is the
-          # pinned commit, which an ISO to publish requires; without these libraries it does not start)
           pacotes: >-
             mmdebstrap squashfs-tools fakeroot e2fsprogs xorriso mtools grub-pc-bin grub-efi-amd64-bin
-            libinput10 libseat1 libpipewire-0.3-0t64 libpangocairo-1.0-0 libgbm1 libxkbcommon0
             qemu-system-x86 qemu-utils ovmf python3 bubblewrap
       - name: Usuário sem root, namespaces e KVM
         run: |
@@ -828,33 +800,52 @@ jobs:
           gtk: "false"
           # (this job never saves a cache: the private source would be in it)
           cargo-cache: "false"
-      - name: Compilar o Kalango Fluxos (isolado)
+      - name: A caixa da compilação segura (um build.rs que tenta sair)
+        if: steps.fluxos.outputs.incluir == '1'
+        env:
+          KALANGO_ISOLADO_TMP: /mnt/kalango
+        run: imagem/testar-compilar-isolado.sh
+      # ==== the key. From here on (scripts/depois-da-chave.py, run by the rules of every pull request, reads these steps and
+      # the scripts they call): no action but the upload of the result, no secret anywhere else, and no program but those of
+      # the runner's image, Ubuntu's packages and the Rust toolchain. What third parties wrote and what we compiled only runs
+      # in the box, in the root that mmdebstrap makes (its own processes: it does not see this machine's) or in the test VM
+      - name: Fonte do kalango-fluxos (a chave só existe neste passo; o token é revogado nele)
+        if: steps.fluxos.outputs.incluir == '1'
+        env:
+          KALANGO_APP_ID: ${{ vars.KALANGO_RELEASE_APP_ID }}
+          KALANGO_APP_CHAVE: ${{ secrets.KALANGO_RELEASE_APP_KEY }}
+        run: imagem/fonte-privado.sh kalangoos/kalango-fluxos "$FLUXOS_REF" apps/kalango-fluxos
+      - name: Compilar o Kalango Fluxos (isolado) e apagar o fonte
         if: steps.fluxos.outputs.incluir == '1'
         env:
           KALANGO_ISOLADO_TMP: /mnt/kalango
         run: |
           set -euo pipefail
-          # the box holds, on this very machine, before the source goes in: a build.rs that tries to get out
-          imagem/testar-compilar-isolado.sh
           # the log of this repository is public: the compiler's messages (which quote the source) stay in a file that no step
           # publishes; on a failure only the error codes come out, and the rest is seen by building the commit locally
           log="$RUNNER_TEMP/fluxos-build.log"
           f=apps/kalango-fluxos
-          mkdir -p "$f/target/release"
-          # (the list of crates comes first, from the source as it was fetched: nothing of it is run)
+          trap 'rm -rf "$f" "$log"' EXIT   # (the source goes away in this step, whatever happens)
+          # what the image takes: the binary, the list of crates, the units and the licence, which the ISO shows to everyone
+          p=apps/kalango-fluxos-pecas
+          mkdir -p "$p/target/release" "$p/dist/systemd"
           if ! { (cd "$f" && cargo fetch --locked --target x86_64-unknown-linux-gnu) \
-                 && imagem/lista-crates.sh "$f" > "$f/target/release/DEPENDENCIAS.txt" \
-                 && imagem/compilar-isolado.sh "$f" kalango-fluxosd "$f/target/release/kalango-fluxosd"; } > "$log" 2>&1; then
+                 && imagem/lista-crates.sh "$f" > "$p/target/release/DEPENDENCIAS.txt" \
+                 && imagem/compilar-isolado.sh "$f" kalango-fluxosd "$p/target/release/kalango-fluxosd"; } > "$log" 2>&1; then
             echo "::error::o kalango-fluxos ${FLUXOS_REF} não compilou (códigos de erro abaixo; compile esse commit localmente para ver o resto)"
             sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -oE '^error(\[E[0-9]+\])?' | sort | uniq -c || true
             exit 1
           fi
-          rm -f "$log"
-          imagem/manifesto-pecas.sh gravar fluxos "$f/target/release/kalango-fluxosd" "$f/target/release/DEPENDENCIAS.txt"
+          cp "$f"/dist/systemd/kalango-fluxos.{service,socket} "$p/dist/systemd/"
+          cp "$f/LICENSE" "$p/"
+          if [ -f "$f/NOTICE" ]; then cp "$f/NOTICE" "$p/"; fi
+          echo "$FLUXOS_REF" > "$p/COMMIT"
+          rm -rf "$f" "$log"
+          imagem/manifesto-pecas.sh gravar fluxos "$p"
           { echo; echo "# Kalango Fluxos: compilado neste run, do commit ${FLUXOS_REF} de um repositório privado"
             cat pecas-manifesto/fluxos.txt; } >> dist-iso/PROVENIENCIA-PECAS.txt
-      # the image build runs the niri built in another job (niri --version): from here on this user has no way back to root,
-      # nor to the memory of the process that holds the key
+      # (a second layer, for what runs from here on: no way to root, and so no way to the memory of the runner's own process,
+      # which keeps every secret of the job until it ends)
       - name: Este usuário fica sem sudo e sem docker
         run: |
           set -euo pipefail
@@ -879,20 +870,19 @@ jobs:
           KALANGO_AUDIO_DIR: ${{ github.workspace }}/apps/kalango-audio
           KALANGO_MIND_DIR: ${{ github.workspace }}/apps/kalango-mind
           KALANGO_VIRTUALDESK_DIR: ${{ github.workspace }}/apps/kalango-virtualdesk
-          KALANGO_FLUXOS_DIR: ${{ github.workspace }}/apps/kalango-fluxos
+          KALANGO_FLUXOS_DIR: ${{ github.workspace }}/apps/kalango-fluxos-pecas
           KALANGO_IMAGEM_VIRTUALDESK: "1"
           KALANGO_IMAGEM_FLUXOS: ${{ steps.fluxos.outputs.incluir }}
           # what an ISO needs to be published (licences, crate lists, commits, the GPL source) is an error when missing
           KALANGO_IMAGEM_PUBLICAVEL: "1"
           KALANGO_IMAGEM_ISO: "1"
           KALANGO_IMAGEM_TMP: /mnt/kalango/build
+          # the niri's version comes from its manifest, not from running it
+          KALANGO_SEM_BINARIOS: "1"
           KALANGO_IMAGEM_BASE: ${{ github.workspace }}/rootfs/raiz.tar
           # no local model in the ISO the CI publishes (its licence is being reviewed): the agent gets it later
           KALANGO_MODELOS: /nenhum
         run: imagem/construir.sh
-      - name: Apagar o fonte do Kalango Fluxos
-        if: always()
-        run: rm -rf apps/kalango-fluxos "$RUNNER_TEMP/fluxos-build.log"
       - name: Testar a ISO (ao vivo, instalar, ligar o sistema instalado)
         run: imagem/testar-iso.sh instalar
       - name: Registros do teste
