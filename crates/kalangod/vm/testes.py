@@ -100,7 +100,8 @@ def parte_programas():
     planta(f"{casa}/.local/bin/kalango-virtualdesk", "virtualdesk", '{"pedir": false, "valor": {}, "resumo": "x"}')
     planta(f"{casa}/.local/bin/kalango-fluxosd", "fluxosd", '{"result": []}')
     planta(f"{casa}/vm-programa", "programa")
-    planta(f"{casa}/vm-flatpak", "flatpak"); planta(f"{casa}/vm-moli", "moli")
+    planta(f"{casa}/vm-flatpak", "flatpak")
+    open(f"{casa}/vm-moli", "w").write("#!/bin/sh\nsleep 5\n"); os.chmod(f"{casa}/vm-moli", 0o755)
     c = Cliente()
     c.call("vm.listar"); check("um kalango-virtualdesk da pasta da pessoa não roda", rodou("virtualdesk") is None, rodou("virtualdesk"))
     c.call("agentes.listar"); check("um kalango-fluxosd da pasta da pessoa não roda", rodou("fluxosd") is None, rodou("fluxosd"))
@@ -126,8 +127,19 @@ def parte_programas():
     check("o que roda como root não começa na pasta de quem subiu o kalangod", r.get("saida", "").strip() == "/", r)
     c.call("craft.apps")
     check("um flatpak dito por uma variável não roda", rodou("flatpak") is None, rodou("flatpak"))
+    # (o navegador roda preso, sem gravar na pasta da pessoa: procura-se o processo)
+    vistos = []; fim = threading.Event()
+    def espia():
+        while not fim.is_set():
+            for d in os.listdir("/proc"):
+                try: linha = open(f"/proc/{d}/cmdline", "rb").read() if d.isdigit() else b""
+                except OSError: continue
+                if b"vm-moli" in linha: vistos.append(linha)
+            time.sleep(0.02)
+    t = threading.Thread(target=espia); t.start()
     c.rpc("kalango/navegador", {"acao": "html", "conteudo": "<h1>ola</h1>"}); c.rpc("kalango/navegador", {"acao": "fechar"})
-    check("um navegador dito por uma variável não roda", rodou("moli") is None, rodou("moli"))
+    fim.set(); t.join()
+    check("um navegador dito por uma variável não roda", not vistos, vistos[:1])
 
 def prepara_pacotes():
     """Como root, antes de tudo: um repositório local, para o apt de verdade sem rede."""
