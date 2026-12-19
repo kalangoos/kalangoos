@@ -68,7 +68,7 @@ fn put_aside(path: &Path, bytes: &[u8]) -> Result<()> {
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 if std::fs::read(&aside).is_ok_and(|b| b == bytes) {
-                    return Ok(());
+                    return std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o600));
                 }
             }
             Err(e) => return Err(e),
@@ -433,11 +433,11 @@ mod tests {
         replace_read(&file, r#"{"a": 2}"#).unwrap();
         assert_eq!(read_json(&file).unwrap().unwrap()["a"], 2);
         assert_eq!(names(dir.path()), ["a.json"], "read and written: nothing to keep");
-        for half in ["", r#"{"a": 1, "b"#, "[]"] {
+        for (half, aside) in [("", "a.json.ilegivel"), (r#"{"a": 1, "b"#, "a.json.ilegivel-2"), ("[]", "a.json.ilegivel-3")] {
             std::fs::write(&file, half).unwrap();
             assert!(read_json(&file).is_err(), "{half:?} is not \"nothing chosen\"");
             replace_read(&file, r#"{"a": 3}"#).unwrap();
-            assert_eq!(std::fs::read_to_string(dir.path().join("a.json.ilegivel")).unwrap(), half);
+            assert_eq!(std::fs::read_to_string(dir.path().join(aside)).unwrap(), half);
             assert_eq!(read_json(&file).unwrap().unwrap()["a"], 3);
         }
     }

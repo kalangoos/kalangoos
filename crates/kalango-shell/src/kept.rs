@@ -77,7 +77,8 @@ impl Store {
     /// other settings).
     pub(crate) fn write_at(&self, path: &Path, changes: Map<String, Value>) -> std::io::Result<()> {
         let _lock = kalango_files::lock(path)?;
-        let mut all = pending(path);
+        let waited = pending(path);
+        let mut all = waited.clone();
         all.extend(changes);
         if all.is_empty() {
             return Ok(());
@@ -87,10 +88,10 @@ impl Store {
             v[k] = x.clone();
         }
         let done = (self.write)(path, &serde_json::to_string_pretty(&v)?);
-        // (a step made meanwhile waits for its own write)
+        // (what waited is in the file, or gave way to `changes`; a step made meanwhile waits for its own write)
         let mut waiting = PENDING.lock().unwrap_or_else(|p| p.into_inner());
         if let Some((_, _, m)) = waiting.iter_mut().find(|(p, _, _)| p == path) {
-            m.retain(|k, x| all.get(k) != Some(x));
+            m.retain(|k, x| waited.get(k) != Some(x));
         }
         waiting.retain(|(_, _, m)| !m.is_empty());
         drop(waiting);
@@ -203,8 +204,7 @@ mod tests {
     /// A real slider: its steps write nothing; at rest, and when its page closes, one write.
     #[test]
     fn kept_gtk_a_slider_is_written_at_rest_and_when_its_page_closes() {
-        if std::env::var_os("KALANGO_TESTE_GTK").is_none() || gtk::init().is_err() {
-            eprintln!("(sem KALANGO_TESTE_GTK e uma tela: pulado)");
+        if !crate::gtk_test::started() {
             return;
         }
         static SLIDER: Store = Store { path: || std::env::temp_dir().join(format!("kalango-kept-{}.json", std::process::id())), ..COUNTED };
