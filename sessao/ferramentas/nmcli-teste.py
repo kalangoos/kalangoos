@@ -58,6 +58,8 @@ def main(a):
             campos = a.pop(0).split(",")
         elif o == "-g":
             valor = a.pop(0)
+        elif o == "--wait":
+            a.pop(0)
     ativa = e.get("ativa")
     if a[:1] == ["radio"]:
         if len(a) >= 3:
@@ -112,7 +114,7 @@ def main(a):
         sub = a[1] if len(a) > 1 else "show"
         nome = a[2] if len(a) > 2 else None
         if sub == "show" and (nome is None or nome == "--active"):
-            regs = [{"NAME": c["nome"], "TYPE": c["tipo"], "AUTOCONNECT": "yes" if c["auto"] else "no", "ACTIVE": "yes" if c["nome"] == ativa else "no",
+            regs = [{"NAME": c["nome"], "TYPE": c["tipo"], "AUTOCONNECT": "yes" if c["auto"] else "no", "ACTIVE": "yes" if c["nome"] == ativa else "no", "ACTIVE-PATH": "/org/freedesktop/NetworkManager/ActiveConnection/1",
                      "DEVICE": "wlan0" if c["nome"] == ativa else "--"} for c in e["conexoes"]]
             if nome == "--active":
                 regs = [r for r in regs if r["ACTIVE"] == "yes"]
