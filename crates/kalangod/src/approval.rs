@@ -538,9 +538,22 @@ impl Approvals {
     /// The account starts again from nothing (the guest): its "always" answers go.
     pub fn forget_account(&self, uid: u32) {
         let mut g = self.inner.lock().unwrap();
+        let asked: Vec<u64> = g.pending.values().filter(|p| p.uid == uid).map(|p| p.id).collect();
+        for id in asked {
+            g.take(id);
+        }
+        g.total_grants.remove(&uid);
+        g.quiet.remove(&uid);
+        g.refusals.remove(&uid);
+        g.own_refusals.remove(&uid);
+        if g.refusing.remove(&uid).is_some() {
+            self.save_refusing(&g.refusing);
+        }
         g.standing.retain(|s| s.uid != uid);
+        g.generation += 1;
         let all = g.standing.clone();
         drop(g);
+        self.cv.notify_all();
         self.save(&all);
     }
 
@@ -1022,6 +1035,33 @@ mod decision_tests {
         let since = Instant::now();
         assert!(matches!(t.join().unwrap(), Outcome::Gone));
         assert!(since.elapsed() < Duration::from_secs(20) && a.list().is_empty());
+    }
+
+    /// The account of the guest always has the same uid: nothing of one may be there for the next, and nobody else loses theirs.
+    #[test]
+    fn an_account_that_is_forgotten_leaves_no_grant_and_no_request() {
+        let a = std::sync::Arc::new(Approvals::default());
+        let far = Instant::now() + Duration::from_secs(600);
+        {
+            let mut g = a.inner.lock().unwrap();
+            for uid in [1000, 1001] {
+                g.total_grants.insert(uid, vec![(1, far)]);
+                g.refusing.insert(uid, crate::timeline::now() + 300);
+                g.refusals.insert(uid, vec![Instant::now(); 2]);
+                g.own_refusals.insert(uid, vec![Instant::now(); 2]);
+                g.quiet.insert(uid, far);
+            }
+            g.refusing.remove(&1000);
+        }
+        let (t, _) = one_more(&a, Engine::Hers, 1, Duration::from_secs(60));
+        a.forget_account(1000);
+        assert!(!matches!(t.join().unwrap(), Outcome::Approved) && a.list().is_empty());
+        let g = a.inner.lock().unwrap();
+        for map in [&g.refusals, &g.own_refusals] {
+            assert_eq!(map.keys().collect::<Vec<_>>(), [&1001]);
+        }
+        assert_eq!((g.total_grants.keys().collect::<Vec<_>>(), g.quiet.keys().collect::<Vec<_>>()), (vec![&1001], vec![&1001]));
+        assert!(g.refusing_until(1000).is_none() && g.refusing_until(1001).is_some());
     }
 
     /// A request of its own thread, made by a program from outside or by the engine; returns once it is on the list.

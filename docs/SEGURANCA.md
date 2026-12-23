@@ -677,7 +677,7 @@ termina, que senão levaria a limpeza junto). Nesta ordem:
    `no`). Se depois de 20 s ainda houver um, a limpeza falha;
 3. saem as montagens dela, a pasta pessoal (recriada vazia), o que é dela em `/tmp`, `/var/tmp`, `/dev/shm`, `/dev/mqueue`,
    `/run/lock`, `/var/crash` e `/var/spool`, a foto da conta e a memória compartilhada (System V);
-4. o `kalangod` esquece as respostas "Sempre" e as pastas liberadas da conta, e o que está na linha do tempo deixa de ser
+4. o `kalangod` esquece as respostas "Sempre", o acesso total aberto, os pedidos em espera e as pastas liberadas da conta, e o que está na linha do tempo deixa de ser
    dela: o próximo convidado não vê nem desfaz. O registro continua lá, para o root.
 
 Se algo falha antes de uma sessão abrir, ela não abre. Fora do alcance: arquivos que o convidado pôs num disco externo ou
