@@ -1,5 +1,9 @@
 #!/bin/sh
-# The guest's session closed (pam_exec, as root): its home starts empty again. Only for "convidado".
-[ "$PAM_USER" = "convidado" ] && [ "$PAM_TYPE" = "close_session" ] || exit 0
-rm -rf --one-file-system /home/convidado
-install -d -o convidado -g convidado -m 700 /home/convidado
+# PAM (pam_exec, as root, only for "convidado"): everything a guest left is cleaned when its session closes, and again before
+# one opens. The work is done by a service, outside the session that is ending. When it fails at the opening, PAM refuses
+# the session (greetd.pam).
+[ "$PAM_USER" = convidado ] || exit 0
+case "$PAM_TYPE" in
+  open_session) exec systemctl start kalango-convidado-limpar.service ;;
+  close_session) exec systemctl start --no-block kalango-convidado-limpar.service ;;
+esac

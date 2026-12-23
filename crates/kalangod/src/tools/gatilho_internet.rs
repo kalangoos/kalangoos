@@ -718,6 +718,14 @@ pub fn take_preapproved(who: &Who, name: &str, args: &Value) -> bool {
     }
 }
 
+/// The account starts again from nothing (the guest): the answers kept for requests that have not run.
+pub fn forget_account(uid: u32) {
+    let theirs = |key: &str| key.starts_with(&format!("{uid}|"));
+    APPROVED_RISES.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| r.0 != uid);
+    EXPECTED.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| !theirs(&x.0));
+    PREAPPROVED.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| !theirs(&x.0));
+}
+
 /// A short label of a level, as the cards say it.
 fn level_label(level: &str) -> String {
     match level {

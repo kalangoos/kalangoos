@@ -87,30 +87,38 @@ pub fn serve(cfg: Config) -> std::io::Result<()> {
             crate::tools::maquinas::stop_copies_on_blocked_networks(&st.cfg.state_dir, &st.timeline);
         });
     }
+    accept(&state, &listener, |s| Ok(nix::sys::socket::getsockopt(s, nix::sys::socket::sockopt::PeerCredentials)?.uid()));
+    Ok(())
+}
+
+/// Answers each connection in a thread of its own. Whose it is is known here, in the order they were made, before the next
+/// one is accepted: `accounts::forget` counts on it. (`who`: the kernel's answer; the tests have one uid only)
+pub fn accept(state: &Arc<State>, listener: &UnixListener, who: impl Fn(&UnixStream) -> std::io::Result<u32>) {
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
-        let st = state.clone();
+        let Ok(uid) = who(&stream) else { continue };
+        let (st, conn) = (state.clone(), crate::accounts::Connection::opened(stream, uid));
         std::thread::spawn(move || {
-            if let Err(e) = handle(st, stream) {
+            if let Err(e) = handle(st, conn) {
                 eprintln!("kalangod: {}", kalango_i18n::trf("connection closed: {e}", &[("e", e.to_string())]));
             }
         });
     }
-    Ok(())
 }
 
 /// The longest request line the server reads (the biggest legitimate one is a file written through a tool).
 pub const MAX_LINE: usize = 8 * 1024 * 1024;
 
-fn handle(st: Arc<State>, stream: UnixStream) -> std::io::Result<()> {
-    let mut peer = Peer::from_stream(&stream)?;
+pub fn handle(st: Arc<State>, conn: crate::accounts::Connection) -> std::io::Result<()> {
+    let stream = &*conn.stream;
+    let mut peer = Peer::from_stream(stream)?;
     // (whatever this connection asks the person lasts as long as who is at the other end)
-    let _asking = crate::approval::Asker::connected(&stream, peer.pid)?.during();
+    let _asking = crate::approval::Asker::connected(stream, peer.pid)?.during();
     let _engine = crate::approval::AsEngine::during(crate::tools::conhecimento::which_engine(&peer, &st.cfg));
     if let Some(h) = &st.cfg.home {
         peer.home = h.clone();
     }
-    let mut out = stream.try_clone()?;
+    let mut out = stream;
     let mut reader = BufReader::new(stream);
     loop {
         // a line is read up to MAX_LINE bytes: a client cannot make the privileged daemon hold more by never ending one
@@ -129,7 +137,11 @@ fn handle(st: Arc<State>, stream: UnixStream) -> std::io::Result<()> {
             continue;
         }
         let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => dispatch(&st, &peer, &msg),
+            Ok(msg) => {
+                // (the account was forgotten meanwhile: nothing more is done in its name)
+                let Some(_working) = conn.begin() else { break };
+                dispatch(&st, &peer, &msg)
+            }
             Err(e) => Some(err(Value::Null, -32700, &kalango_i18n::trf("invalid JSON: {e}", &[("e", e.to_string())]))),
         };
         if let Some(r) = reply {
@@ -170,6 +182,18 @@ fn record_refusing(st: &State, peer: &Peer, rule: &CallerRule, uid: u32, on: boo
         id: 0, time: 0, caller: rule.name.clone(), uid, pid: peer.pid, tool: format!("aprovacao.{word}"), level: "usuario".into(),
         args: json!({}), status: "ok".into(), summary, inverse: None, restore_point: None, miniatura: None, startup: None, d1: None,
     });
+}
+
+/// The account that root says starts again, only if it is the guest's (`guest`: what `guest::account` found): a mistake here
+/// would wipe what a person decided.
+fn guest_that_left(peer: &Peer, guest: Result<Option<(u32, u32)>, String>, asked: &Value) -> Result<u32, String> {
+    if peer.uid != 0 {
+        return Err(kalango_i18n::tr("only for root").into());
+    }
+    match guest? {
+        Some((uid, _)) if asked.as_u64() == Some(uid.into()) => Ok(uid),
+        _ => Err(kalango_i18n::trf("{uid} is not the guest's account", &[("uid", asked.to_string())])),
+    }
 }
 
 /// Trata uma mensagem. Notificações (sem id) não têm resposta.
@@ -508,6 +532,17 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
                 Err(e) => err(id, -32003, &e),
             }
         }
+        // the guest's session ended and the account starts again (kalangod convidado-limpar)
+        "kalango/convidado_saiu" => {
+            let guest = crate::guest::account(nix::unistd::User::from_name(crate::guest::NAME));
+            match guest_that_left(peer, guest, &params["uid"]) {
+                Ok(uid) => match crate::accounts::forget(st, uid, peer) {
+                    Ok(()) => ok(id, json!({"esquecido": uid})),
+                    Err(e) => err(id, -32004, &e),
+                },
+                Err(e) => err(id, -32003, &e),
+            }
+        }
         // the folders no agent reaches (the agents center shows them as "never")
         "kalango/protegidas" => {
             // (`%t` as the caller's runtime folder, so the privacy panel shows a place, not a placeholder)
@@ -633,7 +668,7 @@ fn startup_gate(st: &State, peer: &Peer, rule: &CallerRule, tool: &tools::Tool, 
     let paths = crate::startup::paths(&st.cfg, peer);
     let linked_only = !outside_only && g.startup.iter().all(|(_, b)| !paths.iter().any(|x| crate::policy::is_within(b, x) || crate::policy::is_within(x, b)));
     let roots: Vec<std::path::PathBuf> = rule.allowed_paths.iter().map(|a| crate::policy::expand(a, &peer.home)).collect();
-    let copies = st.cfg.state_dir.join("copias").join(peer.uid.to_string());
+    let copies = crate::tools::arquivos::copies_of(&st.cfg.state_dir, peer.uid);
     let mut detail = crate::startup::approval_detail(name, args, &hit, peer, &roots, &copies);
     if outside_only {
         detail["fora"] = json!(true);
@@ -1268,6 +1303,27 @@ mod from_outside_tests {
             d1_marks: Default::default(),
             cfg,
         })
+    }
+
+    #[test]
+    fn only_root_makes_an_account_start_again_and_only_the_guests() {
+        let peer = |uid| Peer { pid: 1, uid, gid: uid, exe: "/x".into(), cgroup: String::new(), home: "/h".into(), passwd_home: "/h".into(), user: "x".into(), has_tty: false };
+        let guest = || Ok(Some((967, 967)));
+        assert_eq!(guest_that_left(&peer(0), guest(), &json!(967)), Ok(967));
+        for asked in [json!(1000), json!(0), json!(967 + (1u64 << 32)), json!(-1), json!("967"), Value::Null] {
+            assert!(guest_that_left(&peer(0), guest(), &asked).is_err(), "{asked}");
+        }
+        assert!(guest_that_left(&peer(967), guest(), &json!(967)).is_err());
+        // no such account here, or one that is not as the image makes it
+        assert!(guest_that_left(&peer(0), Ok(None), &json!(967)).is_err());
+        assert!(guest_that_left(&peer(0), Err("x".into()), &json!(967)).is_err());
+        // and the request itself, with whatever account this computer has: a person's is refused and keeps what is theirs
+        let d = tempfile::tempdir().unwrap();
+        let st = state(&d);
+        let person = 4_107_000;
+        st.folders.add(person, "/h/projeto".into(), (1, 1), "teste");
+        let r = dispatch(&st, &peer(0), &json!({"id": 1, "method": "kalango/convidado_saiu", "params": {"uid": person}})).unwrap();
+        assert_eq!((r["error"]["code"].as_i64(), st.folders.list(person).len()), (Some(-32003), 1), "{r}");
     }
 
     /// A system action called by a conversation that read from outside (the engine says it in `_meta`) waits on the

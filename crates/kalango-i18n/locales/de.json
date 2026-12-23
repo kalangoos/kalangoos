@@ -6502,6 +6502,13 @@
  "the search for updates gave way to a change that was waiting: try again in a moment": "Die Suche nach Aktualisierungen hat einer wartenden Änderung Platz gemacht: Versuchen Sie es gleich noch einmal",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "Etwas wurde entfernt, das Ihnen nicht gezeigt worden war: {packages}. Erlauben Sie, alles wieder so herzustellen, wie es war",
  "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "Die Rückkehr zum Punkt {id} brach mittendrin ab, weil der Systemdienst endete: Ein Teil von /etc und der Pakete kann geändert sein",
+ "the guest has an open session": "der Gast hat eine offene Sitzung",
+ "programs of the guest are still running: {pids}": "Programme des Gasts laufen noch: {pids}",
+ "{folder} is still mounted": "{folder} ist noch eingehängt",
+ "shared memory of the guest is still there": "gemeinsamer Speicher des Gasts ist noch vorhanden",
+ "the guest left, and nothing of it stays": "der Gast ist weg, und nichts von ihm bleibt",
+ "only for root": "nur für root",
+ "{folder} belongs to another account: run this as that person, without sudo": "{folder} gehört einem anderen Konto: Führen Sie dies als diese Person aus, ohne sudo",
  "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "die Person hat entschieden, Anfragen fremder Programme einige Minuten lang abzulehnen: Niemand wurde gefragt und nichts wurde getan; versuchen Sie es jetzt nicht erneut",
  "this request does not offer that": "diese Anfrage bietet das nicht an",
  "this is chosen on the system approval screen": "das wird auf dem Genehmigungsbildschirm des Systems gewählt",
@@ -6513,5 +6520,13 @@
  "What you already allowed keeps working.": "Was Sie bereits erlaubt haben, gilt weiter.",
  "Deny and stop the agent": "Ablehnen und den Agenten anhalten",
  "Requests from outside programs refused until {time}.": "Anfragen fremder Programme werden bis {time} abgelehnt.",
- "Ask again": "Wieder nachfragen"
+ "Ask again": "Wieder nachfragen",
+ "a folder was moved while it was being cleaned: {name}": "ein Ordner wurde beim Aufräumen verschoben: {name}",
+ "the system service is still finishing something the guest asked for": "der Systemdienst beendet noch etwas, das der Gast angefordert hat",
+ "a network of the guest is still saved ({uuid}): {e}": "ein Netzwerk des Gasts ist noch gespeichert ({uuid}): {e}",
+ "NetworkManager does not answer, and it may still have a network of the guest": "NetworkManager antwortet nicht und hat vielleicht noch ein Netzwerk des Gasts",
+ "{file} has a network of the guest among others, and NetworkManager is off": "{file} enthält neben anderen ein Netzwerk des Gasts, und NetworkManager ist aus",
+ "a disk image of the guest is still attached ({device})": "ein Datenträgerabbild des Gasts ist noch angeschlossen ({device})",
+ "{uid} is not the guest's account": "{uid} ist nicht das Konto des Gasts",
+ "keys of the guest are still in the kernel": "Schlüssel des Gasts sind noch im Kernel"
 }

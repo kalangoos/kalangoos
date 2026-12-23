@@ -6502,6 +6502,13 @@
  "the search for updates gave way to a change that was waiting: try again in a moment": "待機中の変更を優先するため、更新の確認を中断しました。少し待ってからもう一度お試しください",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "表示されていなかったものが削除されました: {packages}。許可すると、すべて元の状態に戻します",
  "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "システムサービスが終了したため、ポイント {id} への復元が途中で止まりました。/etc とパッケージの一部が変わっている可能性があります",
+ "the guest has an open session": "ゲストのセッションが開いています",
+ "programs of the guest are still running: {pids}": "ゲストのプログラムがまだ実行中です：{pids}",
+ "{folder} is still mounted": "{folder} はまだマウントされています",
+ "shared memory of the guest is still there": "ゲストの共有メモリがまだ残っています",
+ "the guest left, and nothing of it stays": "ゲストが退出し、何も残っていません",
+ "only for root": "root 専用です",
+ "{folder} belongs to another account: run this as that person, without sudo": "{folder} は別のアカウントのものです。sudo を使わず、その人として実行してください",
  "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "ユーザーは外部プログラムからの要求を数分間拒否することを選びました：確認は行われず、何も実行されていません。今は再試行しないでください",
  "this request does not offer that": "この要求ではそれを選べません",
  "this is chosen on the system approval screen": "これはシステムの承認画面で選びます",
@@ -6513,5 +6520,13 @@
  "What you already allowed keeps working.": "すでに許可したものは引き続き有効です。",
  "Deny and stop the agent": "拒否してエージェントを停止",
  "Requests from outside programs refused until {time}.": "外部プログラムからの要求を {time} まで拒否しています。",
- "Ask again": "再び確認する"
+ "Ask again": "再び確認する",
+ "a folder was moved while it was being cleaned: {name}": "消去中にフォルダーが移動されました: {name}",
+ "the system service is still finishing something the guest asked for": "システムサービスは、ゲストが頼んだ処理をまだ終えていません",
+ "a network of the guest is still saved ({uuid}): {e}": "ゲストのネットワークがまだ保存されています ({uuid}): {e}",
+ "NetworkManager does not answer, and it may still have a network of the guest": "NetworkManager が応答せず、ゲストのネットワークがまだ残っている可能性があります",
+ "{file} has a network of the guest among others, and NetworkManager is off": "{file} にはほかのものと一緒にゲストのネットワークがあり、NetworkManager は停止しています",
+ "a disk image of the guest is still attached ({device})": "ゲストのディスクイメージがまだ接続されています ({device})",
+ "{uid} is not the guest's account": "{uid} はゲストのアカウントではありません",
+ "keys of the guest are still in the kernel": "ゲストの鍵がまだカーネルに残っています"
 }

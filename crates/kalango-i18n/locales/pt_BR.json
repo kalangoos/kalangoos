@@ -6502,6 +6502,13 @@
  "the search for updates gave way to a change that was waiting: try again in a moment": "a busca de atualizações deu a vez a uma mudança que esperava: tente de novo daqui a pouco",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "saiu do sistema algo que não tinha sido mostrado a você: {packages}. Permita para pôr tudo de volta como estava",
  "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "a volta ao ponto {id} parou no meio, porque o serviço do sistema terminou: parte do /etc e dos pacotes pode ter mudado",
+ "the guest has an open session": "o convidado tem uma sessão aberta",
+ "programs of the guest are still running: {pids}": "programas do convidado ainda estão rodando: {pids}",
+ "{folder} is still mounted": "{folder} ainda está montada",
+ "shared memory of the guest is still there": "a memória compartilhada do convidado ainda está lá",
+ "the guest left, and nothing of it stays": "o convidado saiu, e nada dele fica",
+ "only for root": "só para o root",
+ "{folder} belongs to another account: run this as that person, without sudo": "{folder} é de outra conta: rode isto como essa pessoa, sem sudo",
  "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "a pessoa escolheu recusar os pedidos de programas de fora por alguns minutos: ninguém foi perguntado e nada foi feito; não tente de novo agora",
  "this request does not offer that": "este pedido não oferece isso",
  "this is chosen on the system approval screen": "isso se escolhe na tela de aprovação do sistema",
@@ -6513,5 +6520,13 @@
  "What you already allowed keeps working.": "O que você já permitiu continua valendo.",
  "Deny and stop the agent": "Negar e parar o agente",
  "Requests from outside programs refused until {time}.": "Pedidos de programas de fora recusados até {time}.",
- "Ask again": "Voltar a perguntar"
+ "Ask again": "Voltar a perguntar",
+ "a folder was moved while it was being cleaned: {name}": "uma pasta mudou de lugar enquanto era limpa: {name}",
+ "the system service is still finishing something the guest asked for": "o serviço do sistema ainda está terminando algo que o convidado pediu",
+ "a network of the guest is still saved ({uuid}): {e}": "uma rede do convidado ainda está salva ({uuid}): {e}",
+ "NetworkManager does not answer, and it may still have a network of the guest": "o NetworkManager não responde, e pode ainda ter uma rede do convidado",
+ "{file} has a network of the guest among others, and NetworkManager is off": "{file} tem uma rede do convidado entre outras, e o NetworkManager está desligado",
+ "a disk image of the guest is still attached ({device})": "uma imagem de disco do convidado ainda está ligada ({device})",
+ "{uid} is not the guest's account": "{uid} não é a conta do convidado",
+ "keys of the guest are still in the kernel": "chaves do convidado ainda estão no kernel"
 }
