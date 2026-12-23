@@ -710,6 +710,8 @@ Fora do alcance:
 - um disco externo cifrado que ele abriu: fica aberto até ser tirado ou o computador reiniciar;
 - pareamentos de Bluetooth. O BlueZ os guarda para o computador, sem dizer quem pareou: um aparelho que o convidado pareou
   continua pareado para todos, até alguém o esquecer em Configurações › Bluetooth;
+- arquivos do convidado numa pasta de outra conta que essa conta troca de lugar sem parar durante a limpeza: alguns podem
+  ficar até a limpeza seguinte;
 - chaves do kernel num anel que o convidado fechou de propósito, tirando as permissões: nem o root consegue esvaziá-lo. A
   limpeza falha, e a conta do convidado não abre até o computador reiniciar;
 - um trabalho de impressão mandado com o nome de outra pessoa (o CUPS aceita o nome que o programa diz);

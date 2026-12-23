@@ -532,7 +532,6 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
                 Err(e) => err(id, -32003, &e),
             }
         }
-        // the folders no agent reaches (the agents center shows them as "never")
         // the guest's session ended and the account starts again (kalangod convidado-limpar)
         "kalango/convidado_saiu" => {
             let guest = crate::guest::account(nix::unistd::User::from_name(crate::guest::NAME));
@@ -544,6 +543,7 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
                 Err(e) => err(id, -32003, &e),
             }
         }
+        // the folders no agent reaches (the agents center shows them as "never")
         "kalango/protegidas" => {
             // (`%t` as the caller's runtime folder, so the privacy panel shows a place, not a placeholder)
             let pastas: Vec<String> = st.cfg.protected_paths.iter().map(|p| if p.starts_with("%t/") { crate::policy::expand(p, &peer.home).display().to_string() } else { p.clone() }).collect();
