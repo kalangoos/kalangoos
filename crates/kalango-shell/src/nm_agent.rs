@@ -44,6 +44,14 @@ thread_local! {
     static PENDING: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     /// the network whose dialog the person closed without a password
     static CANCELED: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// what the person already typed in Settings › Network, for NetworkManager's first question about that network
+    static TYPED: RefCell<Option<Typed>> = const { RefCell::new(None) };
+}
+
+struct Typed {
+    ssid: String,
+    identity: Option<String>,
+    password: String,
 }
 
 const ALLOW_INTERACTION: u32 = 0x1;
@@ -134,6 +142,22 @@ pub fn was_canceled(ssid: &str) -> bool {
     CANCELED.with(|c| c.borrow().as_deref() == Some(ssid))
 }
 
+/// Keeps what the person typed until NetworkManager asks for it. It goes over D-Bus, to NetworkManager alone: in nmcli's
+/// arguments every program of this computer would read it in /proc while it connects.
+pub fn keep_typed(ssid: &str, identity: Option<String>, password: String) {
+    TYPED.with(|t| *t.borrow_mut() = Some(Typed { ssid: ssid.to_string(), identity, password }));
+}
+
+/// The attempt is over: forgets what was typed. True when NetworkManager never asked for it.
+pub fn forget_typed() -> bool {
+    TYPED.with(|t| t.borrow_mut().take()).is_some()
+}
+
+/// What was typed for this network, once: a second question means that it was refused, and the dialog asks again.
+fn take_typed(ssid: &str) -> Option<Typed> {
+    TYPED.with(|t| t.borrow_mut().take_if(|t| t.ssid == ssid))
+}
+
 fn get_secrets(params: &glib::Variant, inv: gio::DBusMethodInvocation) {
     let conn: Settings = params.child_value(0).get().unwrap_or_default();
     let path: String = params.child_value(1).get::<glib::variant::ObjectPath>().map(|p| p.as_str().to_string()).unwrap_or_default();
@@ -147,6 +171,13 @@ fn get_secrets(params: &glib::Variant, inv: gio::DBusMethodInvocation) {
     let wifi = conn.contains_key("802-11-wireless");
     if !(wifi && (setting == "802-11-wireless-security" || setting == "802-1x")) {
         inv.return_dbus_error("org.freedesktop.NetworkManager.SecretAgent.NoSecrets", "this agent only asks for Wi-Fi passwords");
+        return;
+    }
+    if let Some(t) = take_typed(&ssid) {
+        if debug() {
+            eprintln!("debug wifi: senha já digitada entregue ao NetworkManager ({ssid})");
+        }
+        inv.return_value(Some(&reply(&setting, &security, t.identity, t.password)));
         return;
     }
     if flags & ALLOW_INTERACTION == 0 {
@@ -252,6 +283,50 @@ mod tests {
         assert_eq!(describe(&c), ("Biblioteca".into(), "WPA3".into(), false));
         c.insert("802-11-wireless-security".into(), HashMap::from([("key-mgmt".to_string(), "wpa-eap".to_variant())]));
         assert!(describe(&c).2);
+    }
+
+    #[test]
+    fn what_was_typed_answers_once_and_only_its_network() {
+        keep_typed("Biblioteca", None, "senha-certa".into());
+        assert!(take_typed("Vizinho").is_none());
+        assert_eq!(take_typed("Biblioteca").map(|t| t.password).as_deref(), Some("senha-certa"));
+        assert!(take_typed("Biblioteca").is_none() && !forget_typed());
+        keep_typed("Biblioteca", None, "senha-certa".into());
+        assert!(forget_typed() && take_typed("Biblioteca").is_none());
+    }
+
+    /// With the real NetworkManager, in a virtual machine with a simulated radio (never on a person's network):
+    /// KALANGO_WIFI_TEST is a file with the network's name, the first password and, when that one is wrong, the second.
+    #[test]
+    #[ignore = "needs a virtual machine with NetworkManager and an access point"]
+    fn a_typed_password_connects_through_networkmanager() {
+        let lines = std::fs::read_to_string(std::env::var("KALANGO_WIFI_TEST").expect("KALANGO_WIFI_TEST")).unwrap();
+        let mut lines = lines.lines().map(str::to_string);
+        let ssid = lines.next().unwrap();
+        let mut passwords = lines;
+        start();
+        let main = glib::MainContext::default();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < until {
+            main.iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        keep_typed(&ssid, None, passwords.next().unwrap());
+        let args = crate::configuracoes_rede::join_args(&ssid);
+        let attempt = std::thread::spawn(move || crate::configuracoes_rede::nm(&args.iter().map(String::as_str).collect::<Vec<_>>()));
+        while !attempt.is_finished() {
+            main.iteration(false);
+            // (the second password stands for the dialog's answer)
+            if TYPED.with(|t| t.borrow().is_none()) {
+                if let Some(p) = passwords.next() {
+                    keep_typed(&ssid, None, p);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let r = attempt.join().unwrap();
+        println!("{r:?}, never asked: {}", forget_typed());
+        assert!(r.is_ok());
     }
 
     #[test]

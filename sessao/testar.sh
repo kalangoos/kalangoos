@@ -1848,7 +1848,7 @@ foto_x wifi-senha-recusada
 xdotool type --window "$W" --delay 30 "senha-certa"; xdotool key --window "$W" Return
 for _ in $(seq 20); do grep -aq "debug rede: conectada Vizinho 2.4" "$T/shell.log" && break; sleep 0.3; done
 ok "Rede: uma rede protegida pede a senha no diálogo do sistema — curta não vai, a errada volta em coral, a certa conecta" \
-  '[ "$CURTA" = 0 ] && grep -aq "debug rede: não conectou Vizinho 2.4" "$T/shell.log" && grep -aq "debug wifi: pedindo Vizinho 2.4 (WPA2, senha recusada)" "$T/shell.log" && grep -aq "debug rede: conectada Vizinho 2.4" "$T/shell.log" && grep -q "wifi connect Vizinho 2.4 password senha-certa" "$NMLOG"'
+  '[ "$CURTA" = 0 ] && grep -aq "debug wifi: pedindo Vizinho 2.4 (WPA2, senha recusada)" "$T/shell.log" && grep -aq "debug rede: conectada Vizinho 2.4" "$T/shell.log" && grep -q "wifi connect Vizinho 2.4" "$NMLOG" && ! grep -q "senha-" "$NMLOG"'
 sleep 3.5
 clique_cfg "cfg rede esquecer"
 for _ in $(seq 20); do grep -aq "debug rede: esquecida Vizinho 2.4" "$T/shell.log" && break; sleep 0.3; done

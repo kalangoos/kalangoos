@@ -36,6 +36,7 @@ Secure Boot ligado ([notas](docs/NOTAS-0.1.3.md)).
 
 - Como root, o `kalangod` só executa programas que só o root pode trocar (#92), e não grava por pastas e links que outra
   pessoa controla (#100, #102).
+- A senha do Wi-Fi não passa mais pelos argumentos de um programa, que os outros programas do computador podem ler (#115).
 - Processos iniciados não herdam descritores alheios (#85); isolamento dos conectores (#71).
 
 ### Esteira
