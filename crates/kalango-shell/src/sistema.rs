@@ -262,18 +262,42 @@ fn set_light(kind: &str, name: &str, value: u32) -> Result<(), String> {
         Some(&(kind, name, value).to_variant()), None, gtk::gio::DBusCallFlags::NONE, 2000, gtk::gio::Cancellable::NONE).map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// The screen's light at `v` (0 to 1), never off. What it is then, or None when there is none to change.
-pub fn brilho(v: f64) -> Option<f64> {
-    let l = backlight(Path::new(BACKLIGHTS))?;
-    let v = v.clamp(0.05, 1.0);
-    set_light("backlight", &l.name, ((v * f64::from(l.max)).round() as u32).max(1)).map_err(|e| eprintln!("kalango-shell: brilho: {e}")).ok()?;
-    Some(v)
+/// The level of a light for `v` (0 to 1): never off, nor so low that the screen cannot be read.
+fn light_level(v: f64, max: u32) -> u32 {
+    ((v.clamp(0.05, 1.0) * f64::from(max)).round() as u32).clamp(1, max.max(1))
+}
+
+/// The level so many points (of a hundred) from this one: at least one level away (a light of 7 levels has none 5 points
+/// away), and never off.
+fn light_step(value: u32, max: u32, points: f64) -> u32 {
+    let by = ((points.abs() / 100.0 * f64::from(max)).round() as u32).max(1);
+    if points > 0.0 {
+        value.saturating_add(by).min(max.max(1))
+    } else if points < 0.0 {
+        // (one already below the lowest we give does not go up when it is asked to go down)
+        value.saturating_sub(by).max(light_level(0.0, max).min(value)).max(1)
+    } else {
+        value
+    }
+}
+
+/// Sets the light to what `level` says, and what it is then (0 to 1): None when this screen has no light of the
+/// computer's to change, an error when it has one and it did not change.
+fn change_light(level: impl Fn(&Backlight) -> u32) -> Result<Option<f64>, String> {
+    let Some(l) = backlight(Path::new(BACKLIGHTS)) else { return Ok(None) };
+    let to = level(&l);
+    set_light("backlight", &l.name, to).inspect_err(|e| eprintln!("kalango-shell: brilho: {e}"))?;
+    Ok(Some(f64::from(to) / f64::from(l.max)))
+}
+
+/// The screen's light at `v` (0 to 1).
+pub fn brilho(v: f64) -> Result<Option<f64>, String> {
+    change_light(|l| light_level(v, l.max))
 }
 
 /// The brightness keys: so many points (of a hundred) more or less.
-pub fn brighten(points: f64) -> Option<f64> {
-    let l = backlight(Path::new(BACKLIGHTS))?;
-    brilho(f64::from(l.value) / f64::from(l.max) + points / 100.0)
+pub fn brighten(points: f64) -> Result<Option<f64>, String> {
+    change_light(|l| light_step(l.value, l.max, points))
 }
 
 // ------------------------------------------------------------------ luz noturna
@@ -435,6 +459,39 @@ pub fn gpu() -> Option<(u8, u8, String)> {
 
 #[cfg(test)]
 mod tests {
+    use super::{light_level, light_step};
+
+    #[test]
+    fn a_brightness_key_always_moves_the_light_and_never_puts_it_out() {
+        for max in (2..=24).chain([100, 255, 937, 19200]) {
+            let mut at = max;
+            let mut seen = vec![at];
+            loop {
+                let next = light_step(at, max, -5.0);
+                assert!(next >= 1, "{max}: off");
+                if next == at {
+                    break;
+                }
+                assert!(next < at, "{max}: {at} went to {next}");
+                at = next;
+                seen.push(at);
+            }
+            assert_eq!(at, light_level(0.0, max), "{max}: the lowest");
+            assert!(seen.len() <= 24, "{max}: {} keys to go down", seen.len());
+            while at < max {
+                let next = light_step(at, max, 5.0);
+                assert!(next > at && next <= max, "{max}: {at} went to {next}");
+                at = next;
+            }
+            assert_eq!(light_step(max, max, 5.0), max);
+        }
+        // a light that something else left lower than we do, or off
+        assert_eq!(light_step(3, 100, -5.0), 3);
+        assert_eq!(light_step(0, 100, -5.0), 1);
+        assert_eq!(light_step(0, 7, 5.0), 1);
+        assert_eq!(light_step(50, 100, 0.0), 50);
+        assert_eq!((light_level(0.0, 7), light_level(0.5, 7), light_level(1.0, 7), light_level(0.0, 100)), (1, 4, 7, 5));
+    }
     #[test]
     fn pausing_freezes_only_agent_engines_and_resumes_them() {
         // a stand-in engine: a process whose name and arguments look like `kalango-agente --json`

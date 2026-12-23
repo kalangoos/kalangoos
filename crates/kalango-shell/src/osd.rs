@@ -186,9 +186,11 @@ pub fn comando(args: &[String]) {
             mostrar(if mudo { "microfone-d" } else { "microfone" }, if mudo { "#EFA2A6" } else { "#8ED2C3" }, if mudo { tr("Microphone off") } else { tr("Microphone on") }, None, "");
         }
         ["brilho", passo] => {
-            match passo.parse().ok().and_then(crate::sistema::brighten) {
-                Some(v) => mostrar("sol", "#E5C98C", tr("Brightness"), Some(v), ""),
-                _ => mostrar("sol", "#E5C98C", tr("This screen's brightness is set on the screen itself"), None, ""),
+            let Ok(points) = passo.parse() else { return eprintln!("kalango-shell: osd: brilho +5|-5") };
+            match crate::sistema::brighten(points) {
+                Ok(Some(v)) => mostrar("sol", "#E5C98C", tr("Brightness"), Some(v), ""),
+                Ok(None) => mostrar("sol", "#E5C98C", tr("This screen's brightness is set on the screen itself"), None, ""),
+                Err(_) => mostrar("sol", "#E5C98C", tr("The brightness did not change"), None, ""),
             }
         }
         _ => eprintln!("kalango-shell: osd: volume +5|-5|mudo, brilho +5|-5, microfone"),
