@@ -684,3 +684,38 @@ cada linha: tudo o que ela olha estava certo. A expressão foi corrigida, e a ro
   troca; com os descritores de arquivo do pedido, como o documento de uma impressão), e então fecha sem `ReleaseName` (um `ReleaseName` de um nome que já é do shell deixava um aviso no diário a
   cada login). Se a conexão principal não consegue servir o portal, os pedidos guardados, e os que vierem, recebem um
   erro na hora em vez de esperar para sempre; os `Settings` seguem respondidos.
+
+## 7. Firmware e pacotes que só fazem falta num computador de verdade
+
+A imagem nasce de um Ubuntu mínimo (`mmdebstrap --variant=minbase`), que não instala os pacotes recomendados. Numa
+máquina virtual nada disso aparece: ela não tem Wi-Fi, Bluetooth, placa de vídeo nem som que peçam um arquivo. A ISO 0.1.2 foi
+publicada sem `/usr/lib/firmware`, sem `wpasupplicant` (nenhum Wi-Fi com senha) e sem microcódigo.
+
+**O que entra** (`imagem/pacotes.txt`): o firmware de vídeo (AMD, Intel e o da NVIDIA que o nouveau pede), Wi-Fi e
+Bluetooth (Intel, Realtek, MediaTek, Qualcomm, Broadcom, Marvell), som (SOF), as peças diversas; a lista de canais de
+rádio de cada país (`wireless-regdb`); os microcódigos Intel e AMD, que também vão para o initramfs; `wpasupplicant`,
+`alsa-ucm-conf`, o Bluetooth do PipeWire, `power-profiles-daemon` e uma fonte de emoji.
+
+**O que fica fora, de propósito**
+
+| Pacote | Por quê |
+|---|---|
+| `linux-firmware-qlogic`, `-netronome`, `-mellanox-spectrum`, `-marvell-prestera` | Placas de servidor e de comutadores de rede |
+| `linux-firmware-qualcomm-misc`, `-qualcomm-graphics` | Peças de aparelhos ARM: nenhum módulo do nosso kernel (x86-64) pede um arquivo delas |
+
+**Como se confere.** `imagem/conferir-firmware.py` roda em toda imagem: pergunta a cada módulo do kernel que arquivos ele pede
+(`modinfo -F firmware`) e procura cada um na imagem. Uma falta que não esteja em `imagem/firmware-ausente.txt`, com o
+motivo, reprova a construção; uma linha dessa lista que já não falta, também. O `imagem/construir.sh` confere ainda que os
+dois microcódigos estão no initramfs e reprova uma ISO publicável acima de 1,9 GiB (um arquivo de uma release do GitHub vai até
+2 GiB). O `kernel/build.sh` para antes de compilar se uma opção de `kernel/kalango.config` não pegou.
+
+**O que ainda falta, e se sabe**
+
+- Impressão (CUPS), modem 4G/5G (ModemManager), atualização de firmware do fabricante (fwupd), controle térmico da Intel (thermald),
+  decodificação de vídeo pela placa (drivers VA-API) e compartilhar a conexão por Wi-Fi (`dnsmasq-base`) não estão na imagem.
+- Apps X11 não abrem: o Xwayland precisa do `xwayland-satellite`, que não está no arquivo do Ubuntu (`docs/PLANO.md`).
+- O país do Wi-Fi fica no padrão mundial (`00`) até a rede dizer qual é, e não há um ajuste para ele: alguns canais de
+  5 e 6 GHz podem não aparecer.
+- As fontes de escritas além da latina, cirílica, grega e CJK (`fonts-noto-core`) não estão.
+- Peças mais novas que o `linux-firmware` do Ubuntu 26.04, como os Wi-Fi MediaTek MT7927 e Realtek RTL8922DE e o amplificador de som AW88399 de alguns notebooks Lenovo, esperam o Ubuntu trazer o arquivo.
+- Uma máquina virtual prova que o arquivo está lá e que o kernel o carrega. Que uma placa funcione, só num computador com ela.

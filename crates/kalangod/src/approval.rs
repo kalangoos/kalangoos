@@ -55,6 +55,7 @@ pub struct Pending {
 
 thread_local! {
     static FROM_OUTSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ASKER: std::cell::RefCell<Option<Asker>> = const { std::cell::RefCell::new(None) };
 }
 
 /// While it lives, every request for approval made on this thread is of a conversation that read from outside: a call
@@ -66,6 +67,11 @@ pub struct FromOutside(bool);
 /// (`safe_text`) — a line break in them would write a line of its own in the log.
 fn pending_line(p: &Pending, id: u64) -> String {
     trf("approval #{id} pending: {caller} asks for {tool} ({reason}) — `kalangod aprovar {id}` or `kalangod negar {id}`", &[("id", id.to_string()), ("caller", kalango_i18n::safe_text(&p.caller)), ("tool", kalango_i18n::safe_text(&p.tool)), ("reason", kalango_i18n::safe_text(&p.reason))])
+}
+
+/// The log line of a request dropped because its asker left, on one line as `pending_line`.
+fn gone_line(p: &Pending) -> String {
+    format!("{} ({})", gone_text(), kalango_i18n::safe_text(&format!("{}: {}", p.caller, p.tool)))
 }
 
 impl FromOutside {
@@ -89,10 +95,13 @@ impl Drop for FromOutside {
 struct Inner {
     next: u64,
     pending: HashMap<u64, Pending>,
+    /// who waits for each of them
+    askers: HashMap<u64, Asker>,
     /// muda a cada pedido novo ou decidido (para quem espera mudanças)
     generation: u64,
-    /// uid → instante em que a concessão do nível total expira
-    total_grants: HashMap<u32, Instant>,
+    /// uid → the full-level grants, each with the request whose click opened it and when it ends: one taken back (its
+    /// asker left) leaves the others as they were
+    total_grants: HashMap<u32, Vec<(u64, Instant)>>,
     /// "always" answers: the same agent asking for the same system action with the same arguments is not asked again
     standing: Vec<Standing>,
     /// requests answered "always" whose asker keeps the answer itself (a project folder), not as a standing answer
@@ -142,6 +151,8 @@ pub enum Outcome {
     Approved,
     Denied,
     Timeout,
+    /// who asked left before an answer (`Asker`): the person let nothing expire, and it is recorded as it was
+    Gone,
     /// too large for a person to review (`MAX_REVIEW_BYTES`): nobody was asked
     TooLarge,
 }
@@ -156,9 +167,113 @@ pub fn too_large_to_review(p: &Pending) -> bool {
     serde_json::to_vec(p).map_or(true, |v| v.len() > MAX_REVIEW_BYTES)
 }
 
+/// What the record and the log say of a request whose asker left.
+pub fn gone_text() -> &'static str {
+    tr("whoever asked left before the answer")
+}
+
 /// What the caller is told of a request too large to review.
 pub fn too_large_text() -> String {
     trf("this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions", &[("n", (MAX_REVIEW_BYTES / 1024).to_string())])
+}
+
+/// Whoever asked, for as long as their request waits: an approval is only worth something while they are there. One who
+/// left — she pressed "Parar", the agent crashed — takes the request along, or a card approved later would do what was
+/// already stopped.
+///
+/// The connection says it first: kalangod's answer has nowhere to go once the other side hung up or closed its writing
+/// side (our clients keep theirs open while they wait; `kalangod mcp` closes it when the agent behind it is gone). The
+/// process, its pid with its start time, is the second check, for a connection that another process inherited. The
+/// program is the third: a process that became another program (`exec` keeps pid and start time) is not the one the card
+/// names.
+#[derive(Clone)]
+pub struct Asker(std::sync::Arc<dyn Fn() -> Presence + Send + Sync>);
+
+/// What is known of who asked, at one moment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Presence {
+    There,
+    /// Stopped ("Pausar agentes"): the request stays, but is not approved meanwhile. A stopped `kalangod mcp` cannot see
+    /// that the agent behind it ended, so its open connection says nothing until it runs again.
+    Paused,
+    Gone,
+}
+
+impl Asker {
+    /// The one at the other end of a connection just accepted: the start time is taken now, not when they ask, so a pid
+    /// given to another process meanwhile is not taken for theirs.
+    pub fn connected(stream: &std::os::unix::net::UnixStream, pid: i32) -> std::io::Result<Asker> {
+        let (stream, start, program) = (stream.try_clone()?, crate::peer::start_time(pid), crate::peer::program(pid));
+        Ok(Asker(std::sync::Arc::new(move || {
+            let here = !hung_up(&stream) && !crate::peer::says_nobody_behind(pid) && same_process(pid, start) && crate::peer::program(pid) == program;
+            match here {
+                false => Presence::Gone,
+                true if crate::peer::stopped(pid) => Presence::Paused,
+                true => Presence::There,
+            }
+        })))
+    }
+
+    #[cfg(test)]
+    pub fn new(there: impl Fn() -> bool + Send + Sync + 'static) -> Asker {
+        Asker(std::sync::Arc::new(move || if there() { Presence::There } else { Presence::Gone }))
+    }
+
+    fn presence(&self) -> Presence {
+        (self.0)()
+    }
+
+    fn there(&self) -> bool {
+        self.presence() != Presence::Gone
+    }
+
+    /// While the returned value lives, every request for approval made on this thread is theirs (as `FromOutside`).
+    pub fn during(self) -> Asking {
+        Asking(ASKER.replace(Some(self)))
+    }
+}
+
+/// See `Asker::during`.
+pub struct Asking(Option<Asker>);
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        ASKER.set(self.0.take());
+    }
+}
+
+/// The process of that pid is still the one that started then (one already gone when it was first looked at is gone).
+fn same_process(pid: i32, start: Option<u64>) -> bool {
+    start.is_some() && crate::peer::start_time(pid) == start
+}
+
+/// The other side closed the connection, or its writing side. A question that cannot be asked counts as closed.
+fn hung_up(s: &std::os::unix::net::UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut p = libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 };
+    loop {
+        // SAFETY: one valid pollfd, of a descriptor that `s` keeps open
+        match unsafe { libc::poll(&mut p, 1, 0) } {
+            0 => return false,
+            -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+            _ => return true,
+        }
+    }
+}
+
+impl Inner {
+    /// Takes a request off the list, with what is kept of it. True if it had been answered "always".
+    fn take(&mut self, id: u64) -> bool {
+        self.pending.remove(&id);
+        self.askers.remove(&id);
+        self.generation += 1;
+        self.always.remove(&id)
+    }
+
+    /// Who made the request, now (a request with nobody behind it has nobody).
+    fn asker(&self, id: u64) -> Presence {
+        self.askers.get(&id).map_or(Presence::Gone, Asker::presence)
+    }
 }
 
 impl Approvals {
@@ -236,6 +351,11 @@ impl Approvals {
             eprintln!("kalangod: {}", trf("refused without asking: {caller} asked for {tool} with a request too large to review", &[("caller", kalango_i18n::safe_text(&p.caller)), ("tool", kalango_i18n::safe_text(&p.tool))]));
             return (Outcome::TooLarge, false);
         }
+        // (nobody there, or a request made outside a connection: nothing is shown and nothing can be approved)
+        let Some(asker) = ASKER.with_borrow(Clone::clone).filter(Asker::there) else {
+            eprintln!("kalangod: {}", gone_line(&p));
+            return (Outcome::Gone, false);
+        };
         let id = {
             let mut g = self.inner.lock().unwrap();
             g.next += 1;
@@ -243,6 +363,7 @@ impl Approvals {
             p.criado = crate::timeline::now();
             p.prazo_s = timeout.as_secs();
             g.pending.insert(p.id, p.clone());
+            g.askers.insert(p.id, asker);
             g.generation += 1;
             self.cv.notify_all();
             p.id
@@ -251,21 +372,28 @@ impl Approvals {
         let deadline = Instant::now() + timeout;
         let mut g = self.inner.lock().unwrap();
         loop {
-            if let Some(d) = g.pending.get(&id).and_then(|p| p.decision) {
-                g.pending.remove(&id);
-                let always = g.always.remove(&id);
-                g.generation += 1;
-                self.cv.notify_all();
-                return (if d { Outcome::Approved } else { Outcome::Denied }, d && always);
-            }
+            let decision = g.pending.get(&id).and_then(|p| p.decision);
             let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                g.pending.remove(&id);
-                g.generation += 1;
+            // (checked also after the answer: who left between her click and here gets nothing, not even the full level
+            // that the click opened)
+            let there = g.asker(id) != Presence::Gone;
+            if decision.is_some() || !there || left.is_zero() {
+                let always = g.take(id);
+                if !there && decision == Some(true) && p.level == "total" {
+                    g.total_grants.entry(p.uid).or_default().retain(|(of, _)| *of != id);
+                }
                 self.cv.notify_all();
-                return (Outcome::Timeout, false);
+                return match decision {
+                    Some(true) if there => (Outcome::Approved, always),
+                    Some(false) => (Outcome::Denied, false),
+                    None if there => (Outcome::Timeout, false),
+                    _ => {
+                        eprintln!("kalangod: {}", gone_line(&p));
+                        (Outcome::Gone, false)
+                    }
+                };
             }
-            g = self.cv.wait_timeout(g, left).unwrap().0;
+            g = self.cv.wait_timeout(g, left.min(Duration::from_millis(500))).unwrap().0;
         }
     }
 
@@ -299,7 +427,7 @@ impl Approvals {
         // one decision per request: an answer that is already there is never overwritten (a second one, however it comes,
         // could turn a refusal into an approval, or make "only at the lowest" an approval of the level asked)
         if p.decision.is_some() {
-            return Err(trf("approval #{id} does not exist or was already decided", &[("id", id.to_string())]).into());
+            return Err(trf("approval #{id} does not exist or was already decided", &[("id", id.to_string())]));
         }
         if approver.pid == p.pid {
             return Err(tr("a process cannot approve its own request").into());
@@ -325,9 +453,22 @@ impl Approvals {
         if always && !alt && (!approve || !matches!(p.level.as_str(), "sistema" | "pasta")) {
             return Err(tr("“always” is only for approving system changes; full access is always temporary").into());
         }
+        // under the lock, before anything is granted or kept
+        let asker = g.asker(id);
+        if approve && asker == Presence::Paused {
+            return Err(tr("the agent that asked is paused: resume it and then approve, or deny").into());
+        }
+        if asker == Presence::Gone {
+            g.take(id);
+            self.cv.notify_all();
+            return Err(tr("the program that asked is no longer there: its request was dropped and nothing was done").into());
+        }
         g.pending.get_mut(&id).unwrap().decision = Some(approve);
         if approve && p.level == "total" {
-            g.total_grants.insert(p.uid, Instant::now() + grant_total);
+            let now = Instant::now();
+            let grants = g.total_grants.entry(p.uid).or_default();
+            grants.retain(|(_, end)| *end > now);
+            grants.push((id, now + grant_total));
         }
         let mut saved = None;
         if always && (p.level == "pasta" || alt) {
@@ -350,20 +491,17 @@ impl Approvals {
     }
 
     pub fn has_total_grant(&self, uid: u32) -> bool {
-        let mut g = self.inner.lock().unwrap();
-        match g.total_grants.get(&uid) {
-            Some(t) if *t > Instant::now() => true,
-            Some(_) => {
-                g.total_grants.remove(&uid);
-                false
-            }
-            None => false,
-        }
+        self.total_grant(uid).is_some()
+    }
+
+    /// How long the person's full-level grant still lasts (the one that ends last).
+    fn total_grant(&self, uid: u32) -> Option<Duration> {
+        let end = self.inner.lock().unwrap().total_grants.get(&uid)?.iter().map(|(_, end)| *end).max()?;
+        end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())
     }
 
     pub fn total_grant_left(&self, uid: u32) -> Option<u64> {
-        let g = self.inner.lock().unwrap();
-        g.total_grants.get(&uid).and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs())
+        self.total_grant(uid).map(|d| d.as_secs())
     }
 }
 
@@ -403,7 +541,9 @@ mod decision_tests {
             reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
             decision: None, startup: None, de_fora: false, no_always: true, cartao: Some(serde_json::json!({"alternativa": "Only at the lowest"})),
         };
-        a.inner.lock().unwrap().pending.insert(id, p);
+        let mut g = a.inner.lock().unwrap();
+        g.pending.insert(id, p);
+        g.askers.insert(id, Asker::new(|| true));
     }
 
     fn json_null() -> Value {
@@ -421,7 +561,11 @@ mod decision_tests {
                 id: 7, tool: "pacotes.instalar".into(), level: "sistema".into(), args: args.clone(), caller: "agente".into(), uid: 1000, pid: 4000, reason: "x".into(), descricao: String::new(),
                 efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(), decision: None, startup: None, de_fora: false, no_always: false, cartao: Some(serde_json::json!({"fontes": sources})),
             };
-            a.inner.lock().unwrap().pending.insert(7, p);
+            {
+                let mut g = a.inner.lock().unwrap();
+                g.pending.insert(7, p);
+                g.askers.insert(7, Asker::new(|| true));
+            }
             a.decide(7, true, true, &peer(1, 1000), false, &["/usr/bin/kalango-aprovacao".into()], Duration::from_secs(1)).unwrap();
         };
         assert!(!holds(&[("x", "ubuntu")]));
@@ -465,6 +609,7 @@ mod decision_tests {
                 // (an earlier call of a conversation that read: over, its mark gone)
                 drop(FromOutside::during(true));
                 let _m = read.then(|| FromOutside::during(true));
+                let _a = Asker::new(|| true).during();
                 b.request(p, Duration::from_secs(20))
             });
             let shown = loop {
@@ -489,6 +634,7 @@ mod decision_tests {
     #[test]
     fn a_request_too_large_to_review_is_refused_unasked() {
         let a = Approvals::default();
+        let _a = Asker::new(|| true).during();
         let with = |n: usize| Pending {
             id: 0, tool: "arquivos.escrever".into(), level: "usuario".into(), args: serde_json::json!({"conteudo": "x".repeat(n)}), caller: "agente".into(), uid: 1000, pid: 4000,
             reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
@@ -522,5 +668,226 @@ mod decision_tests {
         assert!(a.decide(2, false, false, &me, false, none, Duration::from_secs(1)).is_ok());
         assert!(a.decide(2, true, false, &me, false, none, Duration::from_secs(1)).is_err());
         assert_eq!(a.inner.lock().unwrap().pending[&2].decision, Some(false));
+    }
+
+    fn asks(level: &str) -> Pending {
+        Pending {
+            id: 0, tool: "firewall.mudar".into(), level: level.into(), args: Value::Null, caller: "agente".into(), uid: 1000, pid: 4000,
+            reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
+            decision: None, startup: None, de_fora: false, no_always: false, cartao: None,
+        }
+    }
+
+    /// Asks in another thread, as the connection of `who` does, and waits until the request is on the list.
+    fn asking(a: &std::sync::Arc<Approvals>, level: &'static str, who: Asker) -> (std::thread::JoinHandle<Outcome>, u64) {
+        let b = a.clone();
+        let t = std::thread::spawn(move || {
+            let _a = who.during();
+            b.request(asks(level), Duration::from_secs(60))
+        });
+        loop {
+            if let Some(p) = a.list().first() {
+                return (t, p.id);
+            }
+            assert!(!t.is_finished(), "nobody was asked");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn who_is_gone_before_asking_is_never_shown() {
+        let a = Approvals::default();
+        let (before, _) = a.wait_change(u64::MAX, Duration::ZERO);
+        {
+            let _a = Asker::new(|| false).during();
+            assert!(matches!(a.request(asks("sistema"), Duration::from_secs(60)), Outcome::Gone));
+        }
+        // nor a request with no connection behind it
+        assert!(matches!(a.request(asks("sistema"), Duration::from_secs(60)), Outcome::Gone));
+        assert_eq!(a.wait_change(u64::MAX, Duration::ZERO).0, before, "nothing was ever on the list");
+    }
+
+    #[test]
+    fn who_leaves_while_waiting_takes_the_request_along() {
+        let a = std::sync::Arc::new(Approvals::default());
+        let there = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let t2 = there.clone();
+        let (t, _) = asking(&a, "sistema", Asker::new(move || t2.load(std::sync::atomic::Ordering::SeqCst)));
+        there.store(false, std::sync::atomic::Ordering::SeqCst);
+        let since = Instant::now();
+        assert!(matches!(t.join().unwrap(), Outcome::Gone));
+        assert!(since.elapsed() < Duration::from_secs(20) && a.list().is_empty());
+    }
+
+    /// Nothing is granted or kept for one who is gone when she answers: not the action, not the full level, not "Sempre".
+    #[test]
+    fn an_answer_to_who_is_gone_grants_and_keeps_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let a = Approvals::open(d.path());
+        for (id, level, always) in [(1, "total", false), (2, "sistema", true), (3, "pasta", true)] {
+            {
+                let mut g = a.inner.lock().unwrap();
+                g.pending.insert(id, Pending { id, ..asks(level) });
+                g.askers.insert(id, Asker::new(|| false));
+            }
+            let e = a.decide(id, true, always, &peer(5000, 1000), false, &[], Duration::from_secs(60)).unwrap_err();
+            assert!(e.contains(tr("the program that asked is no longer there: its request was dropped and nothing was done")), "{e}");
+            assert!(!a.has_total_grant(1000) && a.standing_for(0).is_empty() && a.list().is_empty() && a.inner.lock().unwrap().always.is_empty(), "{level}");
+        }
+        assert!(Approvals::open(d.path()).standing_for(0).is_empty());
+    }
+
+    #[test]
+    fn who_leaves_between_the_click_and_the_return_gets_nothing() {
+        let a = std::sync::Arc::new(Approvals::default());
+        // there when she clicks (this thread looks), gone from then on
+        let (me, clicked) = (std::thread::current().id(), std::sync::atomic::AtomicBool::new(false));
+        let who = Asker::new(move || {
+            if std::thread::current().id() == me {
+                clicked.store(true, std::sync::atomic::Ordering::SeqCst);
+                return true;
+            }
+            !clicked.load(std::sync::atomic::Ordering::SeqCst)
+        });
+        let (t, id) = asking(&a, "total", who);
+        a.decide(id, true, false, &peer(5000, 1000), false, &[], Duration::from_secs(60)).unwrap();
+        assert!(matches!(t.join().unwrap(), Outcome::Gone));
+        assert!(!a.has_total_grant(1000) && a.list().is_empty());
+    }
+
+    /// Two agents of one person: the one that leaves takes back what its own click opened, not what the other had.
+    #[test]
+    fn who_leaves_after_the_click_does_not_take_the_full_level_of_another() {
+        let a = std::sync::Arc::new(Approvals::default());
+        let me = peer(5000, 1000);
+        let full = |id, time| a.decide(id, true, false, &me, false, &[], Duration::from_secs(time)).unwrap();
+        let (t, id) = asking(&a, "total", Asker::new(|| true));
+        full(id, 600);
+        assert!(matches!(t.join().unwrap(), Outcome::Approved));
+        // the second one is there for her click only (this thread looks)
+        let (here, clicked) = (std::thread::current().id(), std::sync::atomic::AtomicBool::new(false));
+        let (t, id) = asking(&a, "total", Asker::new(move || {
+            if std::thread::current().id() == here {
+                clicked.store(true, std::sync::atomic::Ordering::SeqCst);
+                return true;
+            }
+            !clicked.load(std::sync::atomic::Ordering::SeqCst)
+        }));
+        full(id, 6000);
+        assert!(matches!(t.join().unwrap(), Outcome::Gone));
+        let left = a.total_grant_left(1000).expect("the first one keeps its grant");
+        assert!((500..=600).contains(&left), "until when it was: {left}");
+        assert!(a.has_total_grant(1000));
+    }
+
+    #[test]
+    fn a_pid_given_to_another_process_is_not_who_asked() {
+        let me = std::process::id() as i32;
+        let start = crate::peer::start_time(me).unwrap();
+        assert!(same_process(me, Some(start)));
+        assert!(!same_process(me, Some(start - 1)), "the same number, another start");
+        assert!(!same_process(me, None), "gone when first looked at");
+    }
+
+    /// A live connection stays one while a process its owner started ends; it ends with either side of the socket.
+    #[test]
+    fn the_connection_says_who_is_there() {
+        let _spawn = crate::peer::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use std::os::unix::net::UnixStream;
+        let me = std::process::id() as i32;
+        let (mine, theirs) = UnixStream::pair().unwrap();
+        let who = Asker::connected(&mine, me).unwrap();
+        kalango_proc::command("true").status().unwrap();
+        std::io::Write::write_all(&mut &theirs, b"unread").unwrap();
+        assert!(who.there());
+        theirs.shutdown(std::net::Shutdown::Write).unwrap();
+        assert!(!who.there(), "closed its writing side");
+        let (mine, theirs) = UnixStream::pair().unwrap();
+        let who = Asker::connected(&mine, me).unwrap();
+        assert!(who.there());
+        drop(theirs);
+        // (a child that a test beside this one is starting has a copy of it until it runs its program)
+        assert!((0..1000).any(|_| { std::thread::sleep(Duration::from_millis(5)); !who.there() }), "hung up");
+        // the connection is open, held by someone else: the process that made it is gone
+        let (mine, _theirs) = UnixStream::pair().unwrap();
+        let mut c = kalango_proc::command("sleep").arg("60").spawn().unwrap();
+        // (`spawn` may return a moment before the child is the new program)
+        while crate::peer::program(c.id() as i32) == crate::peer::program(me) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let who = Asker::connected(&mine, c.id() as i32).unwrap();
+        assert!(who.there());
+        c.kill().unwrap();
+        c.wait().unwrap();
+        assert!(!who.there());
+    }
+
+    /// The same pid, start time and open connection, and another program: not the one the card names.
+    #[test]
+    fn who_became_another_program_is_not_who_asked() {
+        let _spawn = crate::peer::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mine, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut c = kalango_proc::command("sh").args(["-c", "read x; exec sleep 60"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let (pid, shell) = (c.id() as i32, std::fs::canonicalize("/bin/sh").unwrap());
+        let is = |p: &std::path::Path| std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|e| e == p);
+        while !is(&shell) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (start, who) = (crate::peer::start_time(pid), Asker::connected(&mine, pid).unwrap());
+        assert!(who.there());
+        std::io::Write::write_all(c.stdin.as_mut().unwrap(), b"\n").unwrap();
+        while is(&shell) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(crate::peer::start_time(pid), start, "the start time says nothing of it");
+        assert!(!who.there());
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+
+    /// An update replaces the file of a program that is running: it is still the one that asked.
+    #[test]
+    fn who_was_updated_on_disk_meanwhile_is_still_who_asked() {
+        let _spawn = crate::peer::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let d = tempfile::tempdir().unwrap();
+        let (agent, new) = (d.path().join("agent"), d.path().join("new"));
+        // copied by another process: a child of a test running beside this one would inherit the file open for writing,
+        // and the copy could not be run ("text file busy")
+        for to in [&agent, &new] {
+            assert!(kalango_proc::command("cp").arg("/bin/sleep").arg(to).status().unwrap().success());
+        }
+        let (mine, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut c = kalango_proc::command(&agent).arg("60").spawn().unwrap();
+        let exe = || std::fs::read_link(format!("/proc/{}/exe", c.id())).unwrap().display().to_string();
+        while !exe().ends_with("/agent") {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let who = Asker::connected(&mine, c.id() as i32).unwrap();
+        std::fs::rename(&new, &agent).unwrap();
+        assert!(exe().ends_with(" (deleted)"), "the name changed");
+        assert!(who.there());
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+
+    /// A paused agent keeps its request, which is refused or left, but not approved until the agent runs again.
+    #[test]
+    fn a_paused_asker_keeps_the_request_and_gets_no_approval() {
+        let a = Approvals::default();
+        let now = std::sync::Arc::new(Mutex::new(Presence::Paused));
+        let of = |id: u64| {
+            let n = now.clone();
+            let mut g = a.inner.lock().unwrap();
+            g.pending.insert(id, Pending { id, ..asks("total") });
+            g.askers.insert(id, Asker(std::sync::Arc::new(move || *n.lock().unwrap())));
+        };
+        of(1);
+        of(2);
+        let answer = |id, yes| a.decide(id, yes, false, &peer(5000, 1000), false, &[], Duration::from_secs(60));
+        assert!(answer(1, true).unwrap_err().contains(tr("the agent that asked is paused: resume it and then approve, or deny")));
+        assert!(!a.has_total_grant(1000) && a.list().len() == 2, "kept, and nothing granted");
+        answer(2, false).unwrap();
+        *now.lock().unwrap() = Presence::There;
+        answer(1, true).unwrap();
     }
 }

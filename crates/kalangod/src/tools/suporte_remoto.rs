@@ -602,7 +602,7 @@ mod tests {
         assert!(l.allow("a", t0 + Duration::from_secs(61), 3, w));
     }
 
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    use crate::peer::SPAWN_LOCK as ENV_LOCK;
 
     fn peer() -> Peer {
         Peer {

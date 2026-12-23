@@ -668,6 +668,30 @@ O que esses testes não pegam: o laço do modelo no `ask` (que ele entregue as c
 faz com a resposta) e o que só aparece com o modelo real escolhendo as ferramentas. Isso fica com os testes com o LFM3
 (`tests/mind.rs`) e com a revisão.
 
+## Um pedido só vale enquanto quem pediu está lá
+
+Vale para todo pedido de aprovação do `kalangod` (`approval.rs`, `Asker`).
+
+- Quem diz que o agente está lá é a conexão dele: fechada, ou com o lado de escrita fechado, o pedido sai da tela em até
+  meio segundo. O processo (o pid com a hora em que começou, lida ao aceitar a conexão) é a segunda conferência: um pid
+  reaproveitado por outro programa não é quem pediu. O programa (o arquivo de `/proc/<pid>/exe`, por dispositivo e inode)
+  é a terceira: um processo que vira outro programa com `exec` mantém pid e hora de início, mas não é quem o cartão mostra.
+- O nível total que um clique abriu para quem saiu é desfeito sozinho: o que outro agente da mesma pessoa já tinha continua,
+  com o prazo que tinha.
+- **O que não é coberto:** uma conexão entregue a outro programa (`SCM_RIGHTS`, ou herdada por um filho) leva o nome de
+  quem a abriu enquanto esse processo estiver vivo, e um interpretador que troca de script com `exec` continua sendo o mesmo
+  programa. Nos dois casos é quem pediu que empresta o próprio nome e as próprias permissões.
+- A conferência é feita antes de mostrar, enquanto espera, no clique (antes de aprovar, de abrir o nível total e de
+  guardar um "Sempre") e de novo antes de devolver a aprovação. Quem já tinha ido embora não recebe nada.
+- A ponte `kalangod mcp` lê a entrada o tempo todo e, assim que ela acaba (o agente atrás dela terminou), diz isso no nome do
+  próprio processo, que o `kalangod` confere: o fechamento da conexão só chega depois das chamadas que o agente já tinha
+  mandado. Os pedidos dele saem da tela, os seguintes não são mostrados, e a ponte sai depois das respostas que faltam.
+  Se é o `kalangod` que sai (uma atualização, um reinício), a ponte sai com erro na hora, e o agente sabe que precisa reconectar.
+- Um agente pausado ("Pausar agentes") está lá, mas não vê nada: o pedido dele fica na tela, pode ser negado, e só é
+  aprovado depois que ele voltar a rodar. Uma ponte pausada também não vê que o agente dela terminou.
+- Um pedido feito fora de uma conexão não tem quem o espere: não é mostrado.
+- A linha do tempo e o registro dizem "quem pediu saiu antes da resposta", não que a pessoa deixou o prazo passar.
+
 ## Processo
 
 - Divulgação responsável em `kalangoos.com/seguranca` (a publicar), com resposta em até 5 dias úteis.

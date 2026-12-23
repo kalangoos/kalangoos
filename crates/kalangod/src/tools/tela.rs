@@ -311,6 +311,7 @@ pub fn ensure_session(st: &State, peer: &Peer, rule: &CallerRule, name: &str, ar
     match ask(pedido) {
         Outcome::Approved => {}
         Outcome::Denied => return Err(tr("the person did not allow the agent to control the screen; do not try it another way").into()),
+        Outcome::Gone => return Err(crate::approval::gone_text().into()),
         Outcome::Timeout => return Err(tr("no answer from the person: the screen was not controlled").into()),
         Outcome::TooLarge => return Err(crate::approval::too_large_text()),
     }
