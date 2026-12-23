@@ -638,11 +638,12 @@ impl Terminal {
             if !ctrl {
                 return glib::Propagation::Proceed;
             }
-            // (in a text field of the window, copy and paste are the field's)
-            let field = gtk::prelude::GtkWindowExt::focus(&t.window).filter(|w| w.is::<gtk::Text>());
+            // (in a text field of the window, paste is the field's, and copy when it has something selected. By the signal: the
+            // "clipboard.paste" action does nothing, and says nothing, until the field has looked at the clipboard)
+            let field = gtk::prelude::GtkWindowExt::focus(&t.window).and_downcast::<gtk::Text>();
             match (shift, k.to_lower()) {
-                (true, gdk::Key::c) if field.is_some() => _ = field.map(|f| f.activate_action("clipboard.copy", None)),
-                (true, gdk::Key::v) if field.is_some() => _ = field.map(|f| f.activate_action("clipboard.paste", None)),
+                (true, gdk::Key::c) if field.as_ref().is_some_and(|f| f.selection_bounds().is_some()) => field.unwrap().emit_by_name::<()>("copy-clipboard", &[]),
+                (true, gdk::Key::v) if field.is_some() => field.unwrap().emit_by_name::<()>("paste-clipboard", &[]),
                 (true, gdk::Key::t) => t.new_tab(None),
                 (true, gdk::Key::w) => t.close_tab(t.current.get()),
                 (true, gdk::Key::c) => t.action("copiar"),

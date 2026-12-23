@@ -138,14 +138,15 @@ fn clean(text: &str, one_line: bool) -> String {
         .collect()
 }
 
-/// The panel of the shell that has the keyboard.
+/// The panel of the shell that has the keyboard. (One that was hidden may go on saying that it is active: the drop-down
+/// terminal does, once it was opened.)
 fn shell_panel_in_use() -> Option<gtk::Window> {
     use gtk::prelude::*;
     use gtk4_layer_shell::LayerShell;
     if !gtk::is_initialized() {
         return None;
     }
-    gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).find(|w| w.is_active() && w.is_layer_window())
+    gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).find(|w| w.is_active() && w.is_visible() && w.is_layer_window())
 }
 
 fn shell_field_in_use() -> bool {
