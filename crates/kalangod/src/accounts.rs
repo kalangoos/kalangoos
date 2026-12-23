@@ -179,7 +179,8 @@ pub fn forget(st: &State, uid: u32, asked_by: &Peer) -> Result<(), String> {
     crate::tools::craft::stop_account(uid);
     let ended = if finished(uid, FINISH) { Ok(()) } else { Err(kalango_i18n::tr("the system service is still finishing something the guest asked for").to_string()) };
 
-    // in memory
+    // in memory (what was still running may have left one more question)
+    later.forget_account(uid);
     screen.forget_account(uid, remote_control);
     remote_control.forget_account(uid);
     d1_marks.forget_account(uid);
