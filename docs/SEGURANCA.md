@@ -683,6 +683,7 @@ Vale para todo pedido de aprovação do `kalangod` (`approval.rs`, `Asker`).
 - A ponte `kalangod mcp` lê a entrada o tempo todo e, assim que ela acaba (o agente atrás dela terminou), diz isso no nome do
   próprio processo, que o `kalangod` confere: o fechamento da conexão só chega depois das chamadas que o agente já tinha
   mandado. Os pedidos dele saem da tela, os seguintes não são mostrados, e a ponte sai depois das respostas que faltam.
+  Se é o `kalangod` que sai (uma atualização, um reinício), a ponte sai com erro na hora, e o agente sabe que precisa reconectar.
 - Um agente pausado ("Pausar agentes") está lá, mas não vê nada: o pedido dele fica na tela, pode ser negado, e só é
   aprovado depois que ele voltar a rodar. Uma ponte pausada também não vê que o agente dela terminou.
 - Um pedido feito fora de uma conexão não tem quem o espere: não é mostrado.

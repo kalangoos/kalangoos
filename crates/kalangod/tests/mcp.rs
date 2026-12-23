@@ -2634,6 +2634,38 @@ fn a_request_goes_with_an_agent_that_left_many_calls_behind() {
     assert!(!file.exists() && !later.exists());
 }
 
+/// The service goes away with the agent still there: the bridge ends, so that the agent knows, instead of taking its next
+/// call and saying nothing. A byte that is not text is not the end of the agent.
+#[test]
+fn the_bridge_ends_with_the_service() {
+    let mut d = start_startup();
+    let mut bridge = Command::new(BIN).arg("mcp").env("KALANGOD_SOCKET", &d.sock).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut input = bridge.stdin.take().unwrap();
+    let mut answers = BufReader::new(bridge.stdout.take().unwrap());
+    let ping = |id: u32| format!("{}\n", json!({"jsonrpc": "2.0", "id": id, "method": "ping"}));
+    let mut line = String::new();
+    input.write_all(ping(1).as_bytes()).unwrap();
+    answers.read_line(&mut line).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], 1);
+    input.write_all(b"\xff\xfe\n").unwrap();
+    input.write_all(ping(2).as_bytes()).unwrap();
+    while serde_json::from_str::<Value>(&line).unwrap()["id"] != 2 {
+        line.clear();
+        assert!(answers.read_line(&mut line).unwrap() > 0, "the bridge ended");
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(bridge.try_wait().unwrap().is_none(), "the agent is there, and so is the bridge");
+    d.child.kill().unwrap();
+    d.child.wait().unwrap();
+    let ended = (0..100).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        bridge.try_wait().unwrap()
+    });
+    let _ = bridge.kill();
+    assert!(ended.is_some_and(|s| !s.success()), "{ended:?}");
+    drop(input);
+}
+
 /// The same when it is the bridge that is killed.
 #[test]
 fn a_request_goes_with_a_killed_bridge() {
