@@ -125,6 +125,8 @@ struct State {
     content: (u32, Content),
     asked: Option<Instant>,
     replaced: bool,
+    /// what was there had been put back by the shell, and not copied since
+    ours: bool,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for State {
@@ -245,9 +247,23 @@ pub fn lend(text: &str, keys: impl FnOnce() -> Result<(), Why> + Send + 'static,
         drop(alone);
         done(l);
         if let Some(mut c) = c {
-            c.serve();
+            static END: Mutex<Option<Instant>> = Mutex::new(None);
+            let left = secret_left(&mut END.lock().unwrap_or_else(|e| e.into_inner()), c.s.ours, Instant::now());
+            c.serve(left);
         }
     });
+}
+
+/// How long a password that was on the clipboard stays after it is put back. Who copied it takes it away after a while, and
+/// may not do it for a copy that is ours by then.
+const SECRET_FOR: Duration = Duration::from_secs(30);
+
+/// How long what is put back may stay if it is a secret: the time counts from the first time it was put back, so that one
+/// dictation after another does not keep it there. `end`: of the last one.
+fn secret_left(end: &mut Option<Instant>, ours: bool, now: Instant) -> Duration {
+    let ends = end.filter(|_| ours).unwrap_or(now + SECRET_FOR);
+    *end = Some(ends);
+    ends.saturating_duration_since(now)
 }
 
 struct Clipboard {
@@ -265,7 +281,7 @@ impl Clipboard {
         let qh = queue.handle();
         let _registry = con.display().get_registry(&qh, ());
         let mut s = State {
-            seat: None, manager: None, offers: HashMap::new(), selection: None, content: (0, vec![]), asked: None, replaced: false,
+            seat: None, manager: None, offers: HashMap::new(), selection: None, content: (0, vec![]), asked: None, replaced: false, ours: false,
         };
         queue.roundtrip(&mut s).map_err(|e| e.to_string())?;
         let (Some(seat), Some(manager)) = (s.seat.clone(), s.manager.clone()) else {
@@ -348,6 +364,7 @@ impl Clipboard {
         let Some(offer) = self.s.selection.clone() else { return Ok(None) };
         let mut mimes = self.s.offers.get(&offer.id().protocol_id()).cloned().unwrap_or_default();
         // (our own mark, of a copy put back before: it goes on again)
+        self.s.ours = mimes.iter().any(|m| m == PUT_BACK_MARK);
         mimes.retain(|m| m != PUT_BACK_MARK);
         let until = Instant::now() + READ_WITHIN;
         let left = Arc::new(AtomicUsize::new(room));
@@ -405,9 +422,24 @@ impl Clipboard {
         self.queue.dispatch_pending(&mut self.s).map(drop).map_err(|e| e.to_string())
     }
 
-    /// Gives what this connection put on the clipboard to who asks, until something else is copied.
-    fn serve(&mut self) {
-        while !self.s.replaced && self.dispatch(None).is_ok() {}
+    /// Gives what this connection put on the clipboard to who asks, until something else is copied; a secret, for `secret_for`
+    /// at most.
+    fn serve(&mut self, secret_for: Duration) {
+        let end = self.s.content.1.iter().any(|(m, _)| m == SECRET_MARK).then(|| Instant::now() + secret_for);
+        while !self.s.replaced {
+            let left = end.map(|e| e.saturating_duration_since(Instant::now()));
+            if left.is_some_and(|l| l.is_zero()) {
+                // (what was copied until now stays; the protocol has no "only if it is still mine")
+                if self.queue.roundtrip(&mut self.s).is_ok() && !self.s.replaced {
+                    self.device.set_selection(None);
+                    let _ = self.queue.roundtrip(&mut self.s);
+                }
+                return;
+            }
+            if self.dispatch(left).is_err() {
+                return;
+            }
+        }
     }
 }
 
@@ -430,6 +462,17 @@ mod tests {
         // she copied something meanwhile: it is hers, and nothing is put over it
         assert_eq!(next(t0, Some(at(300)), true, at(400)), Next::Done(Lent::Pasted));
         assert_eq!(next(t0, None, true, at(5000)), Next::Done(Lent::Not(Why::Copied)), "and the window never got the text");
+    }
+
+    #[test]
+    fn one_dictation_after_another_does_not_keep_a_password() {
+        let (t0, mut end) = (Instant::now(), None);
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert_eq!(secret_left(&mut end, false, at(0)), Duration::from_secs(30));
+        assert_eq!(secret_left(&mut end, true, at(20)), Duration::from_secs(10));
+        assert_eq!(secret_left(&mut end, true, at(29)), Duration::from_secs(1), "the first end still counts");
+        assert_eq!(secret_left(&mut end, true, at(40)), Duration::ZERO);
+        assert_eq!(secret_left(&mut end, false, at(50)), Duration::from_secs(30), "another copy of hers");
     }
 
     #[test]
@@ -474,7 +517,7 @@ mod with_a_compositor {
             c.put(content).unwrap();
             tx.send(()).unwrap();
             std::thread::sleep(slow);
-            c.serve();
+            c.serve(SECRET_FOR);
         });
         rx.recv().unwrap();
     }
@@ -571,5 +614,19 @@ mod with_a_compositor {
         assert_eq!(lend_unpressed("cópia antes das teclas"), (Lent::Not(Why::Copied), false));
         copier.join().unwrap();
         assert_eq!(there(), vec![kind("text/plain", b"mais nova".to_vec())]);
+        // a password that was put back does not stay; what is no password does
+        for (content, stays) in [(put_back(lent("senha")), false), (put_back(word("dela")), true)] {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let mut c = Clipboard::open().unwrap();
+                c.put(content).unwrap();
+                tx.send(()).unwrap();
+                c.serve(Duration::from_millis(600));
+            });
+            rx.recv().unwrap();
+            assert!(!there().is_empty());
+            std::thread::sleep(Duration::from_millis(1200));
+            assert_eq!(!there().is_empty(), stays);
+        }
     }
 }

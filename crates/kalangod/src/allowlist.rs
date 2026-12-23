@@ -232,12 +232,6 @@ pub struct TaskGrant {
     pub ate: u64,
 }
 
-fn start_time(pid: i32) -> Option<u64> {
-    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // (the name, in parentheses, may hold spaces: the fields after its closing one)
-    s.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
-}
-
 #[derive(Default)]
 pub struct Store {
     file: Option<PathBuf>,
@@ -299,7 +293,7 @@ impl Store {
     }
 
     pub fn grant_task(&self, peer: &Peer, caminho: PathBuf, id: (u64, u64)) {
-        let Some(start) = start_time(peer.pid) else { return };
+        let Some(start) = crate::peer::start_time(peer.pid) else { return };
         let mut g = self.grants.lock().unwrap();
         g.push(TaskGrant { uid: peer.uid, pid: peer.pid, start, exe: peer.exe.clone(), caminho, dev: id.0, ino: id.1, ate: crate::timeline::now() + TASK_GRANT.as_secs() });
     }
@@ -308,7 +302,7 @@ impl Store {
     pub fn task_grants(&self, uid: u32) -> Vec<TaskGrant> {
         let now = crate::timeline::now();
         let mut g = self.grants.lock().unwrap();
-        g.retain(|t| t.ate > now && start_time(t.pid) == Some(t.start));
+        g.retain(|t| t.ate > now && crate::peer::start_time(t.pid) == Some(t.start));
         g.iter().filter(|t| t.uid == uid).cloned().collect()
     }
 
@@ -339,10 +333,10 @@ impl Store {
         } else {
             drop(g);
         }
-        let start = start_time(peer.pid);
+        let start = crate::peer::start_time(peer.pid);
         let now = crate::timeline::now();
         let mut t = self.grants.lock().unwrap();
-        t.retain(|x| x.ate > now && start_time(x.pid) == Some(x.start));
+        t.retain(|x| x.ate > now && crate::peer::start_time(x.pid) == Some(x.start));
         t.retain(|x| {
             if !(x.uid == peer.uid && x.pid == peer.pid && Some(x.start) == start) {
                 return true;
@@ -493,6 +487,17 @@ pub fn is_person_ui(peer: &Peer, listed: &[PathBuf], allowed_env: &[String]) -> 
     trusted
 }
 
+/// The agents' engine itself: its program, with nothing else loaded into it and no tracer (either would be another
+/// program asking under its name).
+pub fn is_engine_itself(peer: &Peer, engines: &[PathBuf], allowed_env: &[String]) -> bool {
+    crate::d1_marks::is_engine(&peer.exe, engines) && match inspect(peer.pid, allowed_env, false) {
+        Check::Clean => true,
+        Check::Tampered(_) => false,
+        // (root can always look; the service of a development session may not)
+        Check::Unchecked(_) => !nix::unistd::geteuid().is_root(),
+    }
+}
+
 /// Every folder this caller's commands may write in, before narrowing to its allowed folders (all of them as
 /// reached from the real home). An approved folder that is no longer the one approved is dropped here and the
 /// timeline records it.
@@ -552,7 +557,7 @@ pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &s
         id: 0, tool: tool.into(), level: "pasta".into(), args: json!({"pasta": raw}), caller: caller.into(), uid: peer.uid, pid: peer.pid,
         reason: folder_reason(&shown, from_outside),
         descricao: tr("Lets commands create, change and delete files in a folder").into(), efeito: "escreve".into(), reversivel: true,
-        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: from_outside, no_always: from_person || from_outside, cartao: Some(card),
+        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: from_outside, second_action: None, no_always: from_person || from_outside, cartao: Some(card),
     };
     match st.approvals.request_with_always(p, std::time::Duration::from_secs(st.cfg.approval_timeout_s)) {
         (crate::approval::Outcome::Approved, always) => {
@@ -566,6 +571,8 @@ pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &s
             Ok((real, always || from_person))
         }
         (crate::approval::Outcome::Denied, _) => Err(trf("the person did not let commands write in {path}", &[("path", shown)])),
+        (crate::approval::Outcome::Gone, _) => Err(crate::approval::gone_text().into()),
+        (crate::approval::Outcome::Refused, _) => Err(crate::approval::refused_text().into()),
         (crate::approval::Outcome::Timeout, _) => Err(tr("no approval within the time limit").into()),
         (crate::approval::Outcome::TooLarge, _) => Err(crate::approval::too_large_text()),
     }

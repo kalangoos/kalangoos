@@ -6471,6 +6471,9 @@
  "There is more below: scroll to the end to allow": "Il y a plus bas : faites défiler jusqu’à la fin pour autoriser",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "cette action est trop grande pour que la personne la vérifie (plus de {n} Kio) : rien n’a été demandé ni fait ; divisez-la en actions plus petites",
  "refused without asking: {caller} asked for {tool} with a request too large to review": "refusé sans demander : {caller} a demandé {tool} avec une requête trop grande pour être vérifiée",
+ "the program that asked is no longer there: its request was dropped and nothing was done": "le programme qui a fait la demande n'est plus là : sa demande a été abandonnée et rien n'a été fait",
+ "whoever asked left before the answer": "le demandeur est parti avant la réponse",
+ "the agent that asked is paused: resume it and then approve, or deny": "l’agent qui a fait la demande est en pause : reprenez-le puis approuvez, ou refusez",
  "It took too long and was stopped.": "L'opération a pris trop de temps et a été arrêtée.",
  "The network let this computer in but gave it no address. Try again, or restart the access point.": "Le réseau a accepté cet ordinateur, mais ne lui a pas donné d’adresse. Réessayez ou redémarrez le point d’accès.",
  "packages that will be installed: {list}": "paquets qui seront installés : {list}",
@@ -6498,5 +6501,17 @@
  "the package lists took too long to arrive: the ones that were here stay": "les listes de paquets ont mis trop de temps à arriver : celles qui étaient là restent",
  "the search for updates gave way to a change that was waiting: try again in a moment": "la recherche de mises à jour a laissé passer une modification en attente : réessayez dans un instant",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "un élément qui ne vous avait pas été montré a été supprimé : {packages}. Autorisez pour tout remettre comme avant",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "le retour au point {id} s'est arrêté en cours de route, car le service système s'est terminé : une partie de /etc et des paquets a pu changer"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "le retour au point {id} s'est arrêté en cours de route, car le service système s'est terminé : une partie de /etc et des paquets a pu changer",
+ "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "la personne a choisi de refuser les demandes des programmes externes pendant quelques minutes : personne n'a été interrogé et rien n'a été fait ; ne réessayez pas maintenant",
+ "this request does not offer that": "cette demande ne propose pas cela",
+ "this is chosen on the system approval screen": "cela se choisit sur l'écran d'approbation du système",
+ "the agent could not be stopped: {e}": "impossible d'arrêter l'agent : {e}",
+ "only you change this, in the Agents center": "vous seul pouvez le modifier, dans le Centre des agents",
+ "requests from outside programs refused for {n} min": "demandes des programmes externes refusées pendant {n} min",
+ "requests from outside programs ask again": "les demandes des programmes externes sont de nouveau posées",
+ "Deny and refuse outside programs for {n} minutes": "Refuser, et refuser les programmes externes pendant {n} minutes",
+ "What you already allowed keeps working.": "Ce que vous avez déjà autorisé reste valable.",
+ "Deny and stop the agent": "Refuser et arrêter l'agent",
+ "Requests from outside programs refused until {time}.": "Demandes des programmes externes refusées jusqu'à {time}.",
+ "Ask again": "Demander à nouveau"
 }

@@ -6471,6 +6471,9 @@
  "There is more below: scroll to the end to allow": "下方还有内容：滚动到末尾才能允许",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "此操作太大，无法由本人审阅（超过 {n} KiB）：未询问也未执行任何操作；请拆分为更小的操作",
  "refused without asking: {caller} asked for {tool} with a request too large to review": "未询问即拒绝：{caller} 以过大无法审阅的请求调用 {tool}",
+ "the program that asked is no longer there: its request was dropped and nothing was done": "发出请求的程序已不在：其请求已取消，未执行任何操作",
+ "whoever asked left before the answer": "请求方在答复之前已离开",
+ "the agent that asked is paused: resume it and then approve, or deny": "发出请求的智能体已暂停：请先恢复再批准，或拒绝",
  "It took too long and was stopped.": "耗时过长，已停止。",
  "The network let this computer in but gave it no address. Try again, or restart the access point.": "网络已接受此电脑，但未分配地址。请重试，或重启接入点。",
  "packages that will be installed: {list}": "将安装的软件包：{list}",
@@ -6498,5 +6501,17 @@
  "the package lists took too long to arrive: the ones that were here stay": "软件包列表下载时间过长：保留原有的列表",
  "the search for updates gave way to a change that was waiting: try again in a moment": "更新检查已让位于等待中的更改：请稍后再试",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "有未向您显示的内容被移除：{packages}。允许后将全部恢复原状",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "由于系统服务终止，恢复到还原点 {id} 的操作中途停止：部分 /etc 和软件包可能已更改"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "由于系统服务终止，恢复到还原点 {id} 的操作中途停止：部分 /etc 和软件包可能已更改",
+ "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "用户已选择在几分钟内拒绝外部程序的请求：没有询问任何人，也没有执行任何操作；现在请勿重试",
+ "this request does not offer that": "此请求不提供该选项",
+ "this is chosen on the system approval screen": "这需要在系统批准界面上选择",
+ "the agent could not be stopped: {e}": "无法停止智能体：{e}",
+ "only you change this, in the Agents center": "只有你可以在智能体中心更改此项",
+ "requests from outside programs refused for {n} min": "已拒绝外部程序的请求 {n} 分钟",
+ "requests from outside programs ask again": "外部程序的请求恢复询问",
+ "Deny and refuse outside programs for {n} minutes": "拒绝，并在 {n} 分钟内拒绝外部程序",
+ "What you already allowed keeps working.": "你已允许的内容仍然有效。",
+ "Deny and stop the agent": "拒绝并停止智能体",
+ "Requests from outside programs refused until {time}.": "外部程序的请求将被拒绝至 {time}。",
+ "Ask again": "恢复询问"
 }

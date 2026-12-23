@@ -6471,6 +6471,9 @@
  "There is more below: scroll to the end to allow": "Hay más abajo: desplázate hasta el final para permitir",
  "this action is too large for the person to review (over {n} KiB): nothing was asked and nothing was done; split it into smaller actions": "esta acción es demasiado grande para que la persona la revise (más de {n} KiB): no se preguntó ni se hizo nada; divídela en acciones más pequeñas",
  "refused without asking: {caller} asked for {tool} with a request too large to review": "rechazado sin preguntar: {caller} pidió {tool} con una solicitud demasiado grande para revisar",
+ "the program that asked is no longer there: its request was dropped and nothing was done": "el programa que pidió esto ya no está: su solicitud se descartó y no se hizo nada",
+ "whoever asked left before the answer": "quien lo pidió se fue antes de la respuesta",
+ "the agent that asked is paused: resume it and then approve, or deny": "el agente que pidió esto está en pausa: reanúdelo y después apruebe, o deniegue",
  "It took too long and was stopped.": "Tardó demasiado y se detuvo.",
  "The network let this computer in but gave it no address. Try again, or restart the access point.": "La red aceptó este equipo, pero no le dio una dirección. Inténtelo de nuevo o reinicie el punto de acceso.",
  "packages that will be installed: {list}": "paquetes que se instalarán: {list}",
@@ -6498,5 +6501,17 @@
  "the package lists took too long to arrive: the ones that were here stay": "las listas de paquetes tardaron demasiado en llegar: se quedan las que ya estaban aquí",
  "the search for updates gave way to a change that was waiting: try again in a moment": "la búsqueda de actualizaciones cedió el paso a un cambio que esperaba: inténtelo de nuevo en un momento",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "se quitó algo que no se le había mostrado: {packages}. Permita para dejar todo como estaba",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "la vuelta al punto {id} se detuvo a la mitad porque terminó el servicio del sistema: parte de /etc y de los paquetes puede haber cambiado"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "la vuelta al punto {id} se detuvo a la mitad porque terminó el servicio del sistema: parte de /etc y de los paquetes puede haber cambiado",
+ "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "la persona decidió rechazar las peticiones de programas externos durante unos minutos: no se preguntó a nadie y no se hizo nada; no lo intentes de nuevo ahora",
+ "this request does not offer that": "esta petición no ofrece eso",
+ "this is chosen on the system approval screen": "esto se elige en la pantalla de aprobación del sistema",
+ "the agent could not be stopped: {e}": "no se pudo detener el agente: {e}",
+ "only you change this, in the Agents center": "solo tú cambias esto, en el Centro de agentes",
+ "requests from outside programs refused for {n} min": "peticiones de programas externos rechazadas durante {n} min",
+ "requests from outside programs ask again": "las peticiones de programas externos vuelven a preguntar",
+ "Deny and refuse outside programs for {n} minutes": "Denegar y rechazar programas externos durante {n} minutos",
+ "What you already allowed keeps working.": "Lo que ya permitiste sigue vigente.",
+ "Deny and stop the agent": "Denegar y detener el agente",
+ "Requests from outside programs refused until {time}.": "Peticiones de programas externos rechazadas hasta las {time}.",
+ "Ask again": "Volver a preguntar"
 }
