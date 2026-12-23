@@ -4,6 +4,7 @@
 # arquivos restaurados contra esse manifesto e o junta ao que a ISO publica.
 #
 #   imagem/manifesto-pecas.sh gravar <peça> <arquivo ou pasta>...   no run que CONSTRÓI a peça (vai dentro do cache)
+#                                                                   (PECA_VERSAO: o que o programa diz de si, anotado junto)
 #   imagem/manifesto-pecas.sh conferir <peça>                       em quem usa a peça (falha se algo mudou ou sumiu)
 #
 # O que isto garante e o que não: pega arquivo corrompido ou trocado depois de gravado e deixa registrado em que run e
@@ -26,6 +27,7 @@ case "$cmd" in
       echo "# construída em: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
       echo "# run: ${GITHUB_SERVER_URL:-local}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-0}"
       echo "# commit do repositório: ${GITHUB_SHA:-desconhecido}"
+      [ -z "${PECA_VERSAO:-}" ] || echo "# versão: $PECA_VERSAO"
       find "$@" \( -type f -o -type l \) -print0 | sort -z | xargs -0 sha256sum
     } > "$arq"
     echo "manifesto de $peca: $(grep -vc '^#' "$arq") arquivos"
