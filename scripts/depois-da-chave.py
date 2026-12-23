@@ -9,6 +9,8 @@ For every workflow this checks that
      may have a final step, nor by a whole job);
   2. from that step on, no action is used but those in ACTIONS, and every program the steps run, followed through the
      scripts of this repository, is one of the runner's image, of Ubuntu's packages, or a line of SPECIAL with its reason.
+  3. before that step, in the same job, no action comes from outside GitHub, also through an action of ours: it may leave a
+     service or a final step running. (The `run:` steps before the key are not read: nothing of theirs may be left running.)
 
 It reads shell with a small reader of its own, and what it does not recognise fails: the lists below are the only way in.
 It is a reading, made to catch a mistake, not a wall against who writes these files: what a listed program is told to run
@@ -41,6 +43,7 @@ SPECIAL = {
     ("imagem/lista-crates.sh", "cargo"): "`cargo metadata` reads the manifests; nothing of the crates runs",
     ("imagem/compilar-isolado.sh", "cargo"): "`cargo fetch`, as above",
     ("imagem/compilar-isolado.sh", "rustc"): "`rustc --print sysroot`",
+    ("imagem/conferir-firmware.py", "/sbin/modinfo"): "Ubuntu's program of the runner; it only reads the modules of our kernel, out of the image",
     ("imagem/compilar-isolado.sh", "bwrap"): "the box itself: what it runs is in it",
 }
 # a line that runs a binary only when the step does not say KALANGO_SEM_BINARIOS=1 (the script checks it, and its test too)
@@ -53,7 +56,7 @@ RUN_UPLOADED = re.compile(r'python3 -I "\$1(/tmp/[a-z0-9-]+\.py)"(?: [a-z]+)?(?:
 HOOK_COMMANDS = {"copy-in", "copy-out", "sync-in", "sync-out", "tar-in", "tar-out", "upload", "download"}
 # inside the root that mmdebstrap makes (a process namespace of its own): Ubuntu's tools, on Ubuntu's packages and our kernel
 IN_ROOT = set("""chpasswd passwd useradd usermod groupadd getent dpkg locale-gen systemctl glib-compile-schemas update-desktop-database
-    update-initramfs update-grub ldconfig fc-cache gtk-update-icon-cache apt-get apt-mark apt-cache ln rm mkdir chown chmod""".split())
+    update-initramfs lsinitramfs update-grub ldconfig fc-cache gtk-update-icon-cache apt-get apt-mark apt-cache ln rm mkdir chown chmod""".split())
 KEYWORDS = {"if", "then", "else", "elif", "fi", "while", "until", "do", "done", "{", "}", "!", "time", "coproc"}
 
 
