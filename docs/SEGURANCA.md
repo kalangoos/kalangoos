@@ -692,13 +692,17 @@ Vale para todo pedido de aprovação do `kalangod` (`approval.rs`, `Asker`).
 ## Um programa que insiste não prende a pessoa no cartão
 
 O cartão cobre a tela inteira. Um programa que pedisse de novo a cada recusa deixaria o resto fora de alcance, inclusive
-"Parar". Vale para todo pedido que não venha do motor que a interface da própria pessoa abriu (`approval.rs`, `GAP`,
-`Engine` e `SecondAction`): qualquer programa pode abrir o nosso motor de novo e de novo com um pedido dele, então o motor
+"Parar". Vale para todo pedido que não venha da interface da própria pessoa (Configurações, a Linha do tempo) nem do motor
+que ela abriu (`approval.rs`, `GAP`, `Engine` e `SecondAction`): qualquer programa pode abrir o nosso motor de novo e de novo com um pedido dele, então o motor
 aberto por outro programa, ou por uma rotina, conta como programa de fora.
 
 - **Intervalo:** depois de uma recusa, de um pedido que venceu sem resposta, ou de um que quem pediu retirou com o cartão na
   tela (sair e pedir de novo também é insistir, e conta como recusa), o próximo cartão de um programa de fora só
-  aparece 3 s depois. A ordem se mantém, e a espera não conta no prazo do pedido.
+  aparece 3 s depois. A ordem se mantém, e a espera não conta no prazo do pedido. Só o cartão que está na tela conta: um
+  pedido que sai de trás na fila não tira o cartão que a pessoa está lendo.
+- **Quem insiste tem de ficar:** depois de duas recusas em 2 minutos, o cartão de um pedido de fora só aparece quando quem
+  pediu já esperou 3 s. Pedir e sair em laço não chega a piscar nada na tela. Quem espera os 3 s e sai logo depois ainda
+  pisca um cartão, com pelo menos 3 s livres entre um e outro.
 - **"Negar e recusar programas de fora por 10 minutos":** o cartão oferece depois de duas recusas em 2 minutos. Todo pedido
   de fora que precise de aprovação é recusado na hora, com o motivo escrito para quem chamou, qualquer que seja o processo,
   o programa ou a conexão. Ninguém é encerrado. O que a pessoa já permitiu ("Sempre", o nível total aberto) continua valendo.

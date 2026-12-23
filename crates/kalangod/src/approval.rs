@@ -117,7 +117,7 @@ impl Drop for FromOutside {
 pub struct AsEngine(Engine);
 
 /// What the program that asks is, for the pace of its cards. Any program can start our engine again and again with a request
-/// of its own: only the engine that the person's own interface started is free of `GAP` and of `SecondAction::RefuseOutside`.
+/// of its own: only the person's interface and the engine it started are free of `GAP` and of `SecondAction::RefuseOutside`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
     No,
@@ -125,6 +125,20 @@ pub enum Engine {
     Other,
     /// Our engine, started by the person's interface.
     Hers,
+    /// The person's interface itself: what she does in Settings or in the Timeline. Its card offers no way to stop it.
+    Interface,
+}
+
+impl Engine {
+    /// The person is behind the request, not a program from outside.
+    fn hers(self) -> bool {
+        matches!(self, Engine::Hers | Engine::Interface)
+    }
+
+    /// The card may offer to stop who asks.
+    fn stops(self) -> bool {
+        matches!(self, Engine::Hers | Engine::Other)
+    }
 }
 
 impl AsEngine {
@@ -154,11 +168,13 @@ struct Inner {
     standing: Vec<Standing>,
     /// requests answered "always" whose asker keeps the answer itself (a project folder), not as a standing answer
     always: std::collections::HashSet<u64>,
-    /// the requests made by the agents' engine, with the process of each and whether the person's interface started it
-    engines: HashMap<u64, (i32, bool)>,
+    /// the requests made by the agents' engine or by the person's interface
+    engines: HashMap<u64, Engine>,
     /// uid → until when the cards of programs from outside wait (`GAP`)
     quiet: HashMap<u32, Instant>,
-    /// request → how long `quiet` keeps it off the screen: it does not count against the request
+    /// request → until when its card is not shown
+    waits: HashMap<u64, Instant>,
+    /// request → how long `waits` keeps it off the screen: it does not count against the request
     held: HashMap<u64, Duration>,
     /// uid → the latest refusals to programs from outside (`INSISTING`)
     refusals: HashMap<u32, Vec<Instant>>,
@@ -333,6 +349,7 @@ impl Inner {
         self.askers.remove(&id);
         self.engines.remove(&id);
         self.held.remove(&id);
+        self.waits.remove(&id);
         self.generation += 1;
         self.always.remove(&id)
     }
@@ -341,17 +358,38 @@ impl Inner {
     fn hold(&mut self, uid: u32) {
         let now = Instant::now();
         let end = now + GAP;
-        let more = end - self.quiet.insert(uid, end).filter(|e| *e > now).unwrap_or(now);
+        self.quiet.insert(uid, end);
         let waiting: Vec<u64> = self.pending.values().filter(|p| p.uid == uid && p.decision.is_none() && !self.hers(p.id)).map(|p| p.id).collect();
         for id in waiting {
-            self.keep(id, more);
+            self.wait_until(id, end);
         }
         self.generation += 1;
     }
 
+    /// The card of the request is not shown before `end`; the request gets that time back.
+    fn wait_until(&mut self, id: u64, end: Instant) {
+        let now = Instant::now();
+        let from = self.waits.get(&id).copied().unwrap_or(now).max(now);
+        self.keep(id, end.saturating_duration_since(from));
+        self.waits.insert(id, end);
+    }
+
+    /// Whether the card of the request is the one on the screen: the first of those not waiting. One behind it that ends or
+    /// is taken back disturbs nobody, and must not take away the card she is reading.
+    fn on_screen(&self, id: u64) -> bool {
+        let Some(uid) = self.pending.get(&id).map(|p| p.uid) else { return false };
+        let shown = |p: &&Pending| p.uid == uid && p.decision.is_none() && !self.waits.contains_key(&p.id);
+        self.pending.values().filter(shown).map(|p| p.id).min() == Some(id)
+    }
+
+    /// How many cards from outside were lately on the screen for nothing.
+    fn lately(&self, uid: u32) -> usize {
+        self.refusals.get(&uid).map_or(0, |v| v.iter().filter(|t| t.elapsed() < INSISTING).count())
+    }
+
     /// Whether the person's own engine made the request.
     fn hers(&self, id: u64) -> bool {
-        self.engines.get(&id).is_some_and(|(_, hers)| *hers)
+        self.engines.get(&id).is_some_and(|e| e.hers())
     }
 
     /// One more card that a program from outside put on the screen for nothing: refused, or taken back by who asked.
@@ -374,9 +412,10 @@ impl Inner {
 
     /// Lets the cards show whose wait is over. True when there was one: whoever waits for changes has to look again.
     fn release(&mut self) -> bool {
-        let (now, had) = (Instant::now(), self.quiet.len());
+        let (now, had) = (Instant::now(), self.waits.len());
         self.quiet.retain(|_, end| *end > now);
-        let over = self.quiet.len() < had;
+        self.waits.retain(|_, end| *end > now);
+        let over = self.waits.len() < had;
         if over {
             self.generation += 1;
         }
@@ -386,7 +425,7 @@ impl Inner {
     /// How long until `release` has something to do.
     fn next_release(&self) -> Duration {
         let now = Instant::now();
-        self.quiet.values().map(|end| end.saturating_duration_since(now)).min().unwrap_or(Duration::MAX)
+        self.waits.values().map(|end| end.saturating_duration_since(now)).min().unwrap_or(Duration::MAX)
     }
 
     /// Until when (unix time) the person refuses whatever asks from outside. (An end further away than the whole time, the
@@ -398,12 +437,11 @@ impl Inner {
 
     /// The second way to refuse that the card of this request offers.
     fn second_action(&self, p: &Pending) -> Option<SecondAction> {
-        let stop = self.engines.contains_key(&p.id).then_some(SecondAction::StopAgent);
+        let stop = self.engines.get(&p.id).filter(|e| e.stops()).map(|_| SecondAction::StopAgent);
         if self.hers(p.id) {
             return stop;
         }
-        let lately = self.refusals.get(&p.uid).map_or(0, |v| v.iter().filter(|t| t.elapsed() < INSISTING).count());
-        if lately >= 2 { Some(SecondAction::RefuseOutside) } else { stop }
+        if self.lately(p.uid) >= 2 { Some(SecondAction::RefuseOutside) } else { stop }
     }
 
     /// Who made the request, now (a request with nobody behind it has nobody).
@@ -519,7 +557,7 @@ impl Approvals {
             return (Outcome::Gone, false);
         };
         let engine = ENGINE.get();
-        let hers = engine == Engine::Hers;
+        let hers = engine.hers();
         let id = {
             let mut g = self.inner.lock().unwrap();
             if !hers && g.refusing_until(p.uid).is_some() {
@@ -534,10 +572,14 @@ impl Approvals {
             g.pending.insert(p.id, p.clone());
             g.askers.insert(p.id, asker);
             if engine != Engine::No {
-                g.engines.insert(p.id, (p.pid, hers));
+                g.engines.insert(p.id, engine);
             }
-            if let Some(end) = g.quiet.get(&p.uid).copied().filter(|_| !hers) {
-                g.keep(p.id, end.saturating_duration_since(Instant::now()));
+            let now = Instant::now();
+            // (once they insist, who asks has to stay for a moment before its card shows: one that asks and leaves over and
+            // over never gets to flash it)
+            let stay = (g.lately(p.uid) >= 2).then_some(now + GAP);
+            if let Some(end) = g.quiet.get(&p.uid).copied().filter(|e| *e > now).max(stay).filter(|_| !hers) {
+                g.wait_until(p.id, end);
             }
             g.generation += 1;
             self.cv.notify_all();
@@ -557,14 +599,16 @@ impl Approvals {
             // that the click opened)
             let there = g.asker(id) != Presence::Gone;
             if decision.is_some() || !there || refused || left.is_zero() {
-                let always = g.take(id);
                 // (who takes a request back with its card on the screen, to ask again, holds the person as one she refused)
-                let withdrawn = decision.is_none() && !there && !hers && !g.quiet.contains_key(&p.uid);
-                if withdrawn {
-                    g.insisted(p.uid);
-                }
-                if withdrawn || decision.is_none() && there && !refused {
-                    g.hold(p.uid);
+                let ended = decision.is_none() && !refused && g.on_screen(id);
+                let always = g.take(id);
+                if ended {
+                    if !there && !hers {
+                        g.insisted(p.uid);
+                    }
+                    if there || !hers {
+                        g.hold(p.uid);
+                    }
                 }
                 if !there && decision == Some(true) && p.level == "total" {
                     g.total_grants.entry(p.uid).or_default().retain(|(of, _)| *of != id);
@@ -607,7 +651,7 @@ impl Approvals {
             g = self.cv.wait_timeout(g, wait).unwrap().0;
             g.release();
         }
-        let shown = |p: &&Pending| p.decision.is_none() && (g.hers(p.id) || !g.quiet.contains_key(&p.uid));
+        let shown = |p: &&Pending| p.decision.is_none() && !g.waits.contains_key(&p.id);
         let mut v: Vec<Pending> = g.pending.values().filter(shown).map(|p| Pending { second_action: g.second_action(p), ..p.clone() }).collect();
         v.sort_by_key(|p| p.id);
         (g.generation, v)
@@ -643,7 +687,7 @@ impl Approvals {
         if requires_tty && !approver.has_tty && !trusted_approver(&approver.exe, trusted) {
             return Err(tr("the approval has to be made by you: in a terminal or on the system approval screen (in person)").into());
         }
-        let engine = g.engines.get(&id).map(|(pid, _)| *pid);
+        let engine = g.engines.get(&id).filter(|e| e.stops()).map(|_| p.pid);
         let hers = g.hers(id);
         if let Some(s) = second {
             // (what the card may offer, not what it would offer this instant: another refusal may have come since it was shown)
@@ -676,6 +720,10 @@ impl Approvals {
             return Err(tr("the agent that asked is paused: resume it and then approve, or deny").into());
         }
         if asker == Presence::Gone {
+            if !hers && g.on_screen(id) {
+                g.insisted(p.uid);
+                g.hold(p.uid);
+            }
             g.take(id);
             self.cv.notify_all();
             return Err(tr("the program that asked is no longer there: its request was dropped and nothing was done").into());
@@ -992,20 +1040,21 @@ mod decision_tests {
         // (from another program too)
         let (t3, third) = one_more(&a, Engine::No, 3, long);
         let (t4, engines) = one_more(&a, Engine::Hers, 4, long);
-        assert_eq!(cards(&a), [engines]);
+        let (t5, settings) = one_more(&a, Engine::Interface, 5, long);
+        assert_eq!(cards(&a), [engines, settings]);
         // the screen waits for changes, and hears when their turn comes
         let mut since = a.wait_change(u64::MAX, Duration::ZERO).0;
-        while cards(&a).len() == 1 {
+        while cards(&a).len() == 2 {
             since = a.wait_change(since, long).0;
         }
         assert!((GAP..GAP + Duration::from_secs(5)).contains(&refused.elapsed()), "{:?}", refused.elapsed());
-        assert_eq!(cards(&a), [second, third, engines]);
+        assert_eq!(cards(&a), [second, third, engines, settings]);
         let given = |id| a.list().iter().find(|p| p.id == id).unwrap().prazo_s;
         assert_eq!((given(second), given(third), given(engines)), (63, 63, 60), "the wait does not count");
-        for id in [second, third, engines] {
+        for id in [second, third, engines, settings] {
             refuse(&a, id, None).unwrap();
         }
-        for t in [t2, t3, t4] {
+        for t in [t2, t3, t4, t5] {
             assert!(matches!(t.join().unwrap(), Outcome::Denied));
         }
     }
@@ -1042,6 +1091,50 @@ mod decision_tests {
         assert_eq!(offered, Some(SecondAction::RefuseOutside));
         refuse(&a, id, None).unwrap();
         t.join().unwrap();
+        // by now who asks has to stay before its card shows, with the screen free too
+        let end = a.inner.lock().unwrap().quiet[&1000];
+        std::thread::sleep(end.saturating_duration_since(Instant::now()) + Duration::from_millis(50));
+        assert!(!ask_and_leave() && count() == 3);
+    }
+
+    /// What the person does in Settings comes from her interface: its card never offers to stop it, nor to refuse the others.
+    #[test]
+    fn the_interface_is_hers_and_is_never_stopped() {
+        let a = std::sync::Arc::new(Approvals::default());
+        for _ in 0..3 {
+            let (t, id) = one_more(&a, Engine::Interface, 1, Duration::from_secs(60));
+            assert_eq!(cards(&a), [id]);
+            assert_eq!({ let g = a.inner.lock().unwrap(); g.second_action(&g.pending[&id]) }, None);
+            for s in [SecondAction::StopAgent, SecondAction::RefuseOutside] {
+                refuse(&a, id, Some(s)).unwrap_err();
+            }
+            refuse(&a, id, None).unwrap();
+            t.join().unwrap();
+        }
+    }
+
+    /// The card she is reading stays, whatever other programs do behind it: ask and leave over and over, or let theirs expire.
+    #[test]
+    fn who_leaves_the_queue_does_not_take_the_card_she_reads() {
+        let a = std::sync::Arc::new(Approvals::default());
+        let (t, honest) = one_more(&a, Engine::No, 1, Duration::from_secs(60));
+        for n in 0..8 {
+            let b = a.clone();
+            let leaves = std::thread::spawn(move || {
+                let asked = Instant::now();
+                let _a = Asker::new(move || n % 2 == 0 || asked.elapsed() < Duration::from_millis(100)).during();
+                b.request(asks("sistema"), Duration::from_millis(200))
+            });
+            while !leaves.is_finished() {
+                assert_eq!(cards(&a).first(), Some(&honest));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            leaves.join().unwrap();
+        }
+        assert_eq!((cards(&a), a.list()[0].prazo_s), (vec![honest], 60));
+        assert_eq!(a.inner.lock().unwrap().lately(1000), 0, "nobody was held");
+        refuse(&a, honest, None).unwrap();
+        t.join().unwrap();
     }
 
     /// Our engine started by another program is that program asking: it waits, it counts, and it is refused with the rest.
@@ -1067,7 +1160,9 @@ mod decision_tests {
             a.request(asks("sistema"), Duration::from_millis(50))
         };
         assert!(matches!(ask(Engine::Other), Outcome::Refused));
-        assert!(matches!(ask(Engine::Hers), Outcome::Timeout), "the person's own is still asked");
+        for hers in [Engine::Hers, Engine::Interface] {
+            assert!(matches!(ask(hers), Outcome::Timeout), "the person's own is still asked");
+        }
     }
 
     /// A request nobody answered frees the screen too, and a short one asked meanwhile still has its whole time on it.

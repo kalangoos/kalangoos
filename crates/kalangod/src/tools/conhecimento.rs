@@ -468,9 +468,15 @@ pub fn persons_engine(c: &Ctx) -> bool {
     started_by_her(c.peer, c.cfg)
 }
 
-/// Whether who asks is the agents' engine, and whether it is the one she runs (`persons_engine`).
+/// Whether who asks is the person's interface, or the agents' engine and then whether it is the one she runs
+/// (`persons_engine`).
 pub fn which_engine(p: &Peer, cfg: &crate::policy::Config) -> crate::approval::Engine {
     use crate::approval::Engine;
+    // (the program first: `is_person_ui` writes down each one it turns away, and here that would be every program)
+    let listed = cfg.interface_da_pessoa.iter().any(|l| std::fs::canonicalize(l).is_ok_and(|c| c == std::path::Path::new(&p.exe)));
+    if listed && crate::allowlist::is_person_ui(p, &cfg.interface_da_pessoa, &cfg.interface_ambiente_permitido) {
+        return Engine::Interface;
+    }
     if !crate::allowlist::is_engine_itself(p, &cfg.motor_do_agente, &cfg.interface_ambiente_permitido) {
         Engine::No
     } else if started_by_her(p, cfg) {
