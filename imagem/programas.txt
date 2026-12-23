@@ -1,0 +1,189 @@
+# KalangoOS · os programas que o nosso código inicia. A imagem nasce de um Ubuntu mínimo, e um programa que todo
+# desenvolvedor tem pode não estar nela: o botão que precisa dele não faz nada. Duas conferências usam esta lista:
+#   crates/kalango-proc/tests/programs.rs  lê o código: todo programa iniciado está aqui, e nada aqui sobra
+#   imagem/conferir-programas.py           lê a imagem: o que está aqui existe nela
+#
+#   nome                 está na imagem (o pacote fica em imagem/pacotes.txt)
+#   nome - motivo        não está, e o que a pessoa vê sem ele
+#   nome ~ motivo        uma peça nossa que esta imagem pode ter ou não
+#   nome @ onde          quem o inicia não é lido pelo teste
+#   ? arquivo trecho = o quê   um lugar em que o nome não está escrito no código
+
+appstreamcli - a sugestão de apps da grade; sem ele só aparecem os da Central de Apps, que tem o próprio catálogo
+apt
+apt-cache
+apt-get
+apt-mark
+bash
+blkid
+bluetoothctl
+btrfs - o instalador cria ext4, e os pontos de restauração usam a cópia do /etc e a lista de pacotes
+busctl
+cancel - impressão (CUPS): fora desta versão, e as telas dizem isso
+cat
+chown
+chpasswd
+chroot
+cp
+cryptsetup
+cupsdisable - impressão
+cupsenable - impressão
+cut
+date
+df
+diff
+dmsetup
+dpkg
+dpkg-deb
+dpkg-query
+du
+e2fsck
+env
+false
+fc-match
+findmnt
+flatpak
+fprintd-enroll - impressão digital: a linha que o abre só aparece onde o fprintd-list existe e responde
+fprintd-list - impressão digital: a linha só aparece onde ele existe; cadastrar o dedo e entrar com ele ainda não têm tela nossa
+getent
+git - o painel de alterações da conversa, para quem programa: sem ele o painel não aparece; o git traz o Perl inteiro (78 MB)
+gnome-control-center - pôr uma impressora: o botão fica desligado sem ele e sem o system-config-printer
+gnome-software - a linha do "Abrir com" só aparece onde ele existe; a loja é a Central de Apps
+gparted - particionar à mão no instalador: o link só aparece onde ele existe
+gpasswd
+gpgv
+grub-editenv
+grub-install
+gsettings
+gst-launch-1.0
+hostnamectl
+ip
+ipptool - impressão
+journalctl
+kalango-agente
+kalango-aprovacao
+kalango-entrada
+kalango-entrada-sessao
+kalango-fluxosd ~ os Fluxos: entram quando o repositório deles está disponível
+kalango-instalador
+kalango-mind ~ o Kalango Mind: idem
+kalango-remote ~ o Kalango Remote: idem
+kalango-sessao
+kalango-shell
+kalango-virtualdesk ~ o VirtualDesk: idem
+kalangod
+kill
+less
+llama-server
+locale
+localectl
+loginctl
+lp - impressão
+lpoptions - impressão
+lpstat - impressão
+lsblk
+lscpu
+lspci
+mkdir
+mkfs.ext4
+mkfs.vfat
+modprobe
+mosh
+mount
+niri
+niri-session
+nm-connection-editor - só quando o instalador roda fora do KalangoOS; aqui ele abre Configurações › Rede
+nmcli
+ntfsresize
+nvidia-smi - vem com o driver da NVIDIA; sem ele a placa é lida do /sys
+orca
+pactl
+partprobe
+passwd
+pipewire
+pkexec
+pkill
+polkit-agent-helper-1
+powerprofilesctl
+prime-select - vem com o driver da NVIDIA; sem ele a escolha da placa não aparece
+pw-cli
+pw-dump
+pw-record
+resize2fs
+rm
+rsync
+secret-tool - sem um chaveiro o cofre fica num arquivo que só a pessoa lê; com ele e sem um chaveiro aberto, guardar um segredo falharia
+sftp
+sgdisk
+sh
+sleep
+smartctl
+snapper - como o btrfs: só entra em uso onde a pessoa já o tem
+spd-say
+sqlite3 - conta os favoritos do Firefox de outro sistema, ao importar: sem ele a contagem não aparece
+squeekboard - o teclado na tela do instalador: o botão só aparece onde há um
+ss
+ssh
+ssh-keygen
+sudo
+swaybg
+sync
+system-config-printer - pôr uma impressora: o botão fica desligado sem nenhum dos dois
+systemctl
+systemd-inhibit
+systemd-run
+tar
+timedatectl
+timeout
+udisksctl
+ufw - o firewall, pedido a um agente: sem ele a ferramenta diz que não conseguiu
+umount
+unsquashfs
+unzip
+update-grub
+update-initramfs
+upower
+useradd
+userdel
+usermod
+wlsunset
+wpctl
+wvkbd-mobintl - o teclado na tela do instalador: o botão só aparece onde há um
+xdg-email
+xdg-open
+zip
+
+# os lugares em que o teste não lê o nome: quais são os programas, dito por quem escreveu
+? crates/kalango-agente/src/atalho.rs command = o comando de um atalho: o KALANGO_TERMINAL da pessoa, o programa que ela pediu, ou kalango-shell e xdg-open
+? crates/kalango-instalador/src/main.rs "/usr/bin/pkexec" = pkexec, env e ele mesmo
+? crates/kalango-instalador/src/main.rs exe = ele mesmo, em outro idioma
+? crates/kalango-shell/src/ajustes_sandbox.rs bin = kalango-virtualdesk, se estiver instalado
+? crates/kalango-shell/src/app_store.rs data::flatpak() = flatpak
+? crates/kalango-shell/src/apps.rs line = o Exec do app que a pessoa abre
+? crates/kalango-shell/src/area.rs e = ele mesmo
+? crates/kalango-shell/src/arquivos.rs args[0] = zip, unzip, tar ou cp, de quem chama
+? crates/kalango-shell/src/arquivos_dialogos.rs t = o terminal de $KALANGO_TERMINAL; sem ele, o Terminal do KalangoOS
+? crates/kalango-shell/src/central_conector_novo.rs self.comando.text().trim() = o comando que a pessoa escreveu para o conector
+? crates/kalango-shell/src/central_conversas.rs cmd = git e gh, para abrir um pull request: o botão só aparece num repositório do GitHub, e o erro é dito
+? crates/kalango-shell/src/central_conversas.rs exe = ele mesmo
+? crates/kalango-shell/src/code_block.rs exe = ele mesmo
+? crates/kalango-shell/src/configuracoes_privacidade.rs bin = kalango-agente
+? crates/kalango-shell/src/conversa.rs me = ele mesmo
+? crates/kalango-shell/src/fluxos_estados.rs me = ele mesmo
+? crates/kalango-shell/src/latex_pdf.rs helper = ele mesmo, que sobe as paredes e vira o motor do LaTeX
+? crates/kalango-shell/src/latex_pdf.rs s.engine = tectonic, pdflatex, xelatex ou lualatex, se houver: sem nenhum, a tela diz
+? crates/kalango-shell/src/latex_pdf.rs sr = systemd-run
+? crates/kalango-shell/src/legendas.rs p = só nos testes ($KALANGO_GRAVADOR); fora deles, pw-record
+? crates/kalango-shell/src/modelos_fonte.rs e = ele mesmo
+? crates/kalango-shell/src/terminal.rs argv_refs = o shell da pessoa ($SHELL ou o que ela escolheu); sem ele, bash; dentro de systemd-run
+? crates/kalango-shell/src/terminal_ssh.rs absolute(crate::ssh_hosts::with_control(argv, &control)) = ssh ou mosh, com os argumentos que o Kalango Remote deu
+? crates/kalango-shell/src/terminal_tools.rs argv_refs = como em terminal.rs; numa conexão, ssh ou mosh
+? crates/kalango-shell/src/voz.rs p = só nos testes ($KALANGO_GRAVADOR); fora deles, pw-record
+? crates/kalangod/src/limits.rs "systemd-run" = systemd-run e ele mesmo
+? crates/kalangod/src/limits.rs crate::sandbox::self_exe()? = ele mesmo
+? crates/kalangod/src/limits.rs prog = o programa que a pessoa aprovou para o agente
+? crates/kalangod/src/sandbox.rs exe = ele mesmo
+? crates/kalangod/src/screen_control.rs cfg.tela_auxiliar = kalango-shell, da configuração do kalangod
+? crates/kalangod/src/startup.rs shell = o shell da pessoa, do passwd
+? crates/kalangod/src/tools/conhecimento.rs exe = kalango-mind, se estiver instalado
+? crates/kalangod/src/tools/suporte_remoto.rs program()? = kalango-remote, se estiver instalado

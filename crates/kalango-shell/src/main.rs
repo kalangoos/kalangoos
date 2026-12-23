@@ -536,13 +536,19 @@ impl Shell {
             // a folder (path or file:// URI, as a .desktop's %U passes it) or where it was
             Some("calculadora") => calculadora::open(self),
             // an app by its desktop id, as the launcher opens it (scripts and the ISO test: `kalango-shell abrir-app os.kalango.Mind`)
-            Some("abrir-app") => match args.get(1).and_then(|id| apps::by_id(id)) {
+            Some("abrir-app") => match args.get(1).and_then(|id| apps::to_open(id)) {
                 Some(a) => {
                     if let Err(e) = apps::abrir(&a) {
                         eprintln!("kalango-shell: abrir-app: {e}");
+                        self.notificar(&a.nome, kalango_i18n::tr("This app did not open"), &e);
                     }
                 }
-                None => eprintln!("kalango-shell: abrir-app: nenhum app com o id {}", args.get(1).map(String::as_str).unwrap_or("")),
+                None => {
+                    // (the app of a shortcut may have been removed since: the keys do not just do nothing)
+                    let id = args.get(1).map(String::as_str).unwrap_or("");
+                    eprintln!("kalango-shell: abrir-app: nenhum app com o id {id}");
+                    self.notificar("KalangoOS", kalango_i18n::tr("This app did not open"), &kalango_i18n::trf("{app} is not installed.", &[("app", id.to_string())]));
+                }
             },
             // the side bar's agent stops what it is doing (scripts, tests)
             Some("agente") if args.get(1).map(String::as_str) == Some("parar") => self.right_bar().conversa.stop(true),
@@ -975,6 +981,7 @@ fn iniciar(app: &gtk::Application) -> Rc<Shell> {
     // the edges and corners that act (Settings › Appearance › Dock and multitasking) and niri's window rules
     edges::apply();
     window_prefs::write_kdl();
+    shortcuts::renew();
     window_prefs::apply_edge_snap();
     // wide screens: the side bars pinned, if so chosen
     if configuracoes::ajustes()["barras_fixas_largas"].as_bool().unwrap_or(false) && superficies::tamanho_da_saida().is_some_and(|(w, _)| w >= 2560) {

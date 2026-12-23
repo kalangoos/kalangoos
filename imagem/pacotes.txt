@@ -44,3 +44,7 @@ linux-firmware-amd-graphics linux-firmware-amd-misc linux-firmware-intel-graphic
 linux-firmware-intel-wireless linux-firmware-realtek linux-firmware-mediatek linux-firmware-qualcomm-wireless
 linux-firmware-broadcom-wireless linux-firmware-marvell-wireless linux-firmware-misc firmware-sof-signed firmware-ath9k-htc
 wireless-regdb intel-microcode amd64-microcode
+# Programas que o nosso código inicia e que um Ubuntu mínimo não tem (imagem/programas.txt): os arquivos .zip, abrir um endereço ou um e-mail, o som mono e o microfone, gravar a tela, a saúde do disco, a posição dos botões
+# das janelas, a leitura em voz alta, o leitor de tela e o `less`
+zip unzip xdg-utils pulseaudio-utils gstreamer1.0-tools smartmontools libglib2.0-bin
+speech-dispatcher speech-dispatcher-espeak-ng orca less

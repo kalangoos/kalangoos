@@ -497,6 +497,7 @@ impl Instalador {
             sp.set_spinning(true);
             marca.add_named(&sp, Some("fazendo"));
             marca.add_named(&icone("object-select-symbolic", 14), Some("feito"));
+            marca.add_named(&rotulo("—", "inst-etapa-espera"), Some("pulado"));
             r.append(&marca);
             let n = rotulo(nome_e, "inst-texto");
             n.set_hexpand(true);
@@ -1226,7 +1227,9 @@ impl Instalador {
             if falta >= 1.0 { trf("about {n} min left", &[("n", format!("{falta:.0}"))]) } else { tr("almost there").to_string() }));
         for (j, (r, marca, n, val)) in self.etapas.iter().enumerate() {
             if j < k || (j == k && (estado == "feito" || estado == "pulado")) {
-                marca.set_visible_child_name("feito");
+                // (a step that was left out never gets the mark of one that was done)
+                let skipped = if j == k { estado == "pulado" } else { marca.visible_child_name().as_deref() == Some("pulado") };
+                marca.set_visible_child_name(if skipped { "pulado" } else { "feito" });
                 r.remove_css_class("atual");
                 n.remove_css_class("atual");
             } else if j == k {

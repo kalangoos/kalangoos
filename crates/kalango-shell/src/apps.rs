@@ -3,6 +3,7 @@
 
 use gtk::gio;
 use gtk::prelude::*;
+use kalango_i18n::tr;
 use std::path::PathBuf;
 
 /// (ícone do KalangoOS, entradas .desktop equivalentes, em ordem de preferência)
@@ -502,6 +503,15 @@ pub fn launch_info(info: &gio::DesktopAppInfo, files: &[gio::File]) -> Result<()
     scoped(ctx.as_ref().map(|c| c.upcast_ref()), |c| info.launch(files, c)).map_err(|e| e.to_string())
 }
 
+/// The app that a desktop id opens (a shortcut of the person's, a script): as the launcher lists it; KalangoOS's own when
+/// it takes that one's place; else any entry with that id, also one the launcher does not show.
+pub fn to_open(id: &str) -> Option<App> {
+    let id = id.trim_end_matches(".desktop");
+    by_id(id)
+        .or_else(|| EQUIVALENTES.iter().find(|(_, ids)| ids[1..].contains(&id)).and_then(|(_, ids)| ids.first()).filter(|own| own.starts_with("os.kalango.")).and_then(|own| by_id(own)))
+        .or_else(|| gio::DesktopAppInfo::new(&format!("{id}.desktop")).map(from_info))
+}
+
 /// The app with this desktop id (with or without ".desktop"), as the launcher lists it.
 pub fn by_id(id: &str) -> Option<App> {
     let id = id.trim_end_matches(".desktop");
@@ -670,6 +680,36 @@ pub fn app_command(app_id: &str, program: impl AsRef<std::ffi::OsStr>) -> std::p
 /// the person's terminal): in a scope that names no app ([`in_unnamed_scope`]).
 pub fn program_command(what: &str, program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     command_of(in_unnamed_scope(what, vec![program.as_ref().to_string_lossy().into_owned()]))
+}
+
+/// Whether an app of this computer writes e-mails. `xdg-email` alone is not enough: it is in the image, which has no mail
+/// app, and then it only fails.
+pub fn can_email() -> bool {
+    gio::AppInfo::default_for_uri_scheme("mailto").is_some()
+}
+
+/// A new e-mail with these files, in the person's mail app; when it does not open, a notice says so. (One that ends badly
+/// long after is the mail app itself being closed: the e-mail had opened.)
+pub fn send_by_email(files: &[PathBuf]) {
+    let mut c = program_command("email", "xdg-email");
+    for p in files {
+        c.arg("--attach").arg(p);
+    }
+    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let error = match c.status() {
+            Ok(s) if s.success() || start.elapsed() > std::time::Duration::from_secs(30) => return,
+            Ok(s) => format!("xdg-email: {s}"),
+            Err(e) => format!("xdg-email: {e}"),
+        };
+        eprintln!("kalango-shell: {error}");
+        gtk::glib::MainContext::default().invoke(|| {
+            if let Some(s) = crate::shell_atual() {
+                s.notificar(tr("Files"), tr("The e-mail did not open"), tr("Nothing was sent. Check the e-mail app in Settings › System › Default apps."));
+            }
+        });
+    });
 }
 
 fn command_of(argv: Vec<String>) -> std::process::Command {
