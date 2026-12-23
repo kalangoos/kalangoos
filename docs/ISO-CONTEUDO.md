@@ -717,5 +717,5 @@ dois microcódigos estão no initramfs e reprova uma ISO publicável acima de 1,
 - O país do Wi-Fi fica no padrão mundial (`00`) até a rede dizer qual é, e não há um ajuste para ele: alguns canais de
   5 e 6 GHz podem não aparecer.
 - As fontes de escritas além da latina, cirílica, grega e CJK (`fonts-noto-core`) não estão.
-- Peças mais novas que o `linux-firmware` do Ubuntu 26.04, como o Wi-Fi MediaTek MT7927, esperam o Ubuntu trazer o arquivo.
+- Peças mais novas que o `linux-firmware` do Ubuntu 26.04, como os Wi-Fi MediaTek MT7927 e Realtek RTL8922DE e o amplificador de som AW88399 de alguns notebooks Lenovo, esperam o Ubuntu trazer o arquivo.
 - Uma máquina virtual prova que o arquivo está lá e que o kernel o carrega. Que uma placa funcione, só num computador com ela.

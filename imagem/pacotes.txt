@@ -42,5 +42,5 @@ coreutils-from-uutils sudo-rs ntpd-rs
 # O imagem/conferir-firmware.py compara estes pacotes com o que os módulos do kernel pedem.
 linux-firmware-amd-graphics linux-firmware-amd-misc linux-firmware-intel-graphics linux-firmware-intel-misc linux-firmware-nvidia-graphics
 linux-firmware-intel-wireless linux-firmware-realtek linux-firmware-mediatek linux-firmware-qualcomm-wireless
-linux-firmware-broadcom-wireless linux-firmware-marvell-wireless linux-firmware-misc firmware-sof-signed
+linux-firmware-broadcom-wireless linux-firmware-marvell-wireless linux-firmware-misc firmware-sof-signed firmware-ath9k-htc
 wireless-regdb intel-microcode amd64-microcode

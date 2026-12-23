@@ -57,6 +57,9 @@ amdgpu amdgpu/vpe_2_0_0.bin
 amdgpu amdgpu/vpe_2_2_0.bin
 xe xe/nvl_guc_70.bin
 tn40xx tehuti/aqr105-tn40xx.cld
+rtw89_8922d rtw89/rtw8922d_fw.bin
+rtw89_8922d rtw89/rtw8922ds_fw.bin
+snd-hda-scodec-aw88399 aw88399_acf.bin
 realtek *
 r8152 rtl_nic/rtl8157-1.fw
 r8152 rtl_nic/rtl8159-1.fw

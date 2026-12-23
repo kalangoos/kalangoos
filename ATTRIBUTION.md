@@ -72,7 +72,7 @@ as licenças junto.
 | [Moli](https://github.com/lexmount/moli) | Navegador sem tela dos agentes, isolado pelo `kalangod` | Apache-2.0 |
 | Programa eBPF `crates/kalangod/ebpf/guarda.bpf.c` | Regras no kernel | Declara `GPL` ao kernel (exigência dos ganchos LSM) |
 | Ubuntu LTS e o kernel Linux | Base do sistema | As de cada pacote; kernel GPL-2.0 |
-| Firmware e microcódigo (pacotes `linux-firmware-*`, `firmware-sof-signed`, `wireless-regdb`, `intel-microcode` e `amd64-microcode` do Ubuntu, na ISO) | Placas de vídeo, Wi-Fi, Bluetooth, rede e som; correções dos processadores | As de cada fabricante, quase todas de redistribuição sem código-fonte; os textos vão na imagem, em `/usr/share/doc/<pacote>/copyright` |
+| Firmware e microcódigo (pacotes `linux-firmware-*`, `firmware-sof-signed`, `firmware-ath9k-htc`, `wireless-regdb`, `intel-microcode` e `amd64-microcode` do Ubuntu, na ISO) | Placas de vídeo, Wi-Fi, Bluetooth, rede e som; correções dos processadores | As de cada fabricante, quase todas de redistribuição sem código-fonte; os textos vão na imagem, em `/usr/share/doc/<pacote>/copyright` |
 
 ## Fontes
 

@@ -725,6 +725,9 @@ HOOKS=(
   --customize-hook='chroot "$1" systemctl mask NetworkManager-wait-online.service'
   --customize-hook='[ ! -x "$1/usr/bin/glib-compile-schemas" ] || chroot "$1" glib-compile-schemas /usr/share/glib-2.0/schemas'
   --customize-hook='[ ! -x "$1/usr/bin/update-desktop-database" ] || chroot "$1" update-desktop-database -q /usr/share/applications'
+  # (Wi-Fi RTL8192EE: o linux-firmware tem este nome como um link para o arquivo do RTL8192EU, "same firmware"; o pacote do
+  # Ubuntu 26.04 traz o arquivo e não traz o link)
+  --customize-hook='f="$1/usr/lib/firmware/rtlwifi"; [ -e "$f/rtl8192eefw.bin.zst" ] || { [ -f "$f/rtl8192eu_nic.bin.zst" ] && ln -s rtl8192eu_nic.bin.zst "$f/rtl8192eefw.bin.zst"; }'
   --customize-hook='chroot "$1" update-initramfs -u -k all'
   # (o microcódigo entra no começo do initramfs, antes do kernel: o das duas marcas, porque a mesma imagem liga nas duas)
   --customize-hook='for i in "$1"/boot/initrd.img-*; do for m in GenuineIntel AuthenticAMD; do chroot "$1" lsinitramfs "/boot/${i##*/}" | grep -q "microcode/$m.bin" || { echo "falta o microcódigo $m em ${i##*/}" >&2; exit 1; }; done; done'
