@@ -178,6 +178,8 @@ struct Inner {
     held: HashMap<u64, Duration>,
     /// uid → the latest refusals to programs from outside (`INSISTING`)
     refusals: HashMap<u32, Vec<Instant>>,
+    /// the same, of the person's interface
+    own_refusals: HashMap<u32, Vec<Instant>>,
     /// uid → until when (unix time) whatever asks from outside is refused (`REFUSE_OUTSIDE`)
     refusing: BTreeMap<u32, u64>,
 }
@@ -342,6 +344,10 @@ fn hung_up(s: &std::os::unix::net::UnixStream) -> bool {
     }
 }
 
+fn recent(refusals: &HashMap<u32, Vec<Instant>>, uid: u32) -> usize {
+    refusals.get(&uid).map_or(0, |v| v.iter().filter(|t| t.elapsed() < INSISTING).count())
+}
+
 impl Inner {
     /// Takes a request off the list, with what is kept of it. True if it had been answered "always".
     fn take(&mut self, id: u64) -> bool {
@@ -384,7 +390,7 @@ impl Inner {
 
     /// How many cards from outside were lately on the screen for nothing.
     fn lately(&self, uid: u32) -> usize {
-        self.refusals.get(&uid).map_or(0, |v| v.iter().filter(|t| t.elapsed() < INSISTING).count())
+        recent(&self.refusals, uid)
     }
 
     /// Whether the person's own engine made the request.
@@ -392,9 +398,14 @@ impl Inner {
         self.engines.get(&id).is_some_and(|e| e.hers())
     }
 
-    /// One more card that a program from outside put on the screen for nothing: refused, or taken back by who asked.
-    fn insisted(&mut self, uid: u32) {
-        let lately = self.refusals.entry(uid).or_default();
+    /// One more card on the screen for nothing: refused, or taken back by who asked. Our engine, started by her, does not count.
+    fn insisted(&mut self, id: u64, uid: u32) {
+        let of = match self.engines.get(&id) {
+            Some(Engine::Hers) => return,
+            Some(Engine::Interface) => &mut self.own_refusals,
+            _ => &mut self.refusals,
+        };
+        let lately = of.entry(uid).or_default();
         lately.retain(|t| t.elapsed() < INSISTING);
         lately.push(Instant::now());
     }
@@ -556,10 +567,14 @@ impl Approvals {
             eprintln!("kalangod: {}", gone_line(&p));
             return (Outcome::Gone, false);
         };
-        let engine = ENGINE.get();
-        let hers = engine.hers();
+        let mut engine = ENGINE.get();
         let id = {
             let mut g = self.inner.lock().unwrap();
+            // (whoever manages to pass for her interface does not keep her at the card either: after two refusals it is as any)
+            if engine == Engine::Interface && recent(&g.own_refusals, p.uid) >= 2 {
+                engine = Engine::No;
+            }
+            let hers = engine.hers();
             if !hers && g.refusing_until(p.uid).is_some() {
                 drop(g);
                 eprintln!("kalangod: {} ({})", refused_text(), kalango_i18n::safe_text(&format!("{}: {}", p.caller, p.tool)));
@@ -585,6 +600,7 @@ impl Approvals {
             self.cv.notify_all();
             p.id
         };
+        let hers = engine.hers();
         eprintln!("kalangod: {}", pending_line(&p, id));
         let deadline = Instant::now() + timeout;
         let mut g = self.inner.lock().unwrap();
@@ -601,11 +617,11 @@ impl Approvals {
             if decision.is_some() || !there || refused || left.is_zero() {
                 // (who takes a request back with its card on the screen, to ask again, holds the person as one she refused)
                 let ended = decision.is_none() && !refused && g.on_screen(id);
+                if ended && !there {
+                    g.insisted(id, p.uid);
+                }
                 let always = g.take(id);
                 if ended {
-                    if !there && !hers {
-                        g.insisted(p.uid);
-                    }
                     if there || !hers {
                         g.hold(p.uid);
                     }
@@ -720,9 +736,11 @@ impl Approvals {
             return Err(tr("the agent that asked is paused: resume it and then approve, or deny").into());
         }
         if asker == Presence::Gone {
-            if !hers && g.on_screen(id) {
-                g.insisted(p.uid);
-                g.hold(p.uid);
+            if g.on_screen(id) {
+                g.insisted(id, p.uid);
+                if !hers {
+                    g.hold(p.uid);
+                }
             }
             g.take(id);
             self.cv.notify_all();
@@ -735,9 +753,7 @@ impl Approvals {
         }
         g.pending.get_mut(&id).unwrap().decision = Some(approve);
         if !approve {
-            if !hers {
-                g.insisted(p.uid);
-            }
+            g.insisted(id, p.uid);
             if second == Some(SecondAction::RefuseOutside) {
                 g.refusing.insert(p.uid, crate::timeline::now() + REFUSE_OUTSIDE.as_secs());
                 self.save_refusing(&g.refusing);
@@ -1101,7 +1117,7 @@ mod decision_tests {
     #[test]
     fn the_interface_is_hers_and_is_never_stopped() {
         let a = std::sync::Arc::new(Approvals::default());
-        for _ in 0..3 {
+        for _ in 0..2 {
             let (t, id) = one_more(&a, Engine::Interface, 1, Duration::from_secs(60));
             assert_eq!(cards(&a), [id]);
             assert_eq!({ let g = a.inner.lock().unwrap(); g.second_action(&g.pending[&id]) }, None);
@@ -1111,6 +1127,14 @@ mod decision_tests {
             refuse(&a, id, None).unwrap();
             t.join().unwrap();
         }
+        assert_eq!(a.inner.lock().unwrap().lately(1000), 0, "nothing against the programs from outside");
+        // what goes on asking after two refusals is not taken for her any more
+        let (t, id) = one_more(&a, Engine::Interface, 1, Duration::from_secs(60));
+        assert!(cards(&a).is_empty(), "it waits as the others");
+        refuse(&a, id, Some(SecondAction::RefuseOutside)).unwrap();
+        t.join().unwrap();
+        let _e = (Asker::new(|| true).during(), AsEngine::during(Engine::Interface));
+        assert!(matches!(a.request(asks("sistema"), Duration::from_millis(50)), Outcome::Refused));
     }
 
     /// The card she is reading stays, whatever other programs do behind it: ask and leave over and over, or let theirs expire.

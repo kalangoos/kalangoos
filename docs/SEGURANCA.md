@@ -703,6 +703,11 @@ aberto por outro programa, ou por uma rotina, conta como programa de fora.
 - **Quem insiste tem de ficar:** depois de duas recusas em 2 minutos, o cartão de um pedido de fora só aparece quando quem
   pediu já esperou 3 s. Pedir e sair em laço não chega a piscar nada na tela. Quem espera os 3 s e sai logo depois ainda
   pisca um cartão, com pelo menos 3 s livres entre um e outro.
+- **Limite conhecido:** quem enfileira muitos pedidos antes do pedido de outro programa e os retira um a um adia esse outro
+  em até 3 s por pedido retirado, e os cartões dele saem antes de dar tempo de clicar. A tela fica livre enquanto isso, e a
+  pessoa pode encerrar o programa.
+- **A interface também tem limite:** depois de duas recusas a pedidos dela em 2 minutos, os seguintes contam como de fora.
+  Assim, um programa que conseguisse se passar por ela não escaparia destas regras.
 - **"Negar e recusar programas de fora por 10 minutos":** o cartão oferece depois de duas recusas em 2 minutos. Todo pedido
   de fora que precise de aprovação é recusado na hora, com o motivo escrito para quem chamou, qualquer que seja o processo,
   o programa ou a conexão. Ninguém é encerrado. O que a pessoa já permitiu ("Sempre", o nível total aberto) continua valendo.
