@@ -2606,6 +2606,34 @@ fn a_request_goes_with_the_agent_behind_the_bridge() {
     assert!(record.contains("quem pediu saiu antes da resposta") && !record.contains("sem resposta do usuário"), "{record}");
 }
 
+/// The same when the agent had already sent more calls than the connection holds: kalangod takes none of them while it asks
+/// the person, and the end of the agent is seen all the same. None of those calls is asked either, and the ones that need
+/// nobody are still answered.
+#[test]
+fn a_request_goes_with_an_agent_that_left_many_calls_behind() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    let mut input = bridge.stdin.take().unwrap();
+    let later = d.area.join(".profile");
+    let big = "x".repeat(20_000);
+    for n in 0..30 {
+        let call = json!({"jsonrpc": "2.0", "id": 100 + n, "method": "tools/call", "params": {"name": "arquivos.escrever", "arguments": {"caminho": later, "conteudo": big}}});
+        writeln!(input, "{call}").unwrap();
+    }
+    writeln!(input, "{}", json!({"jsonrpc": "2.0", "id": 999, "method": "ping"})).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(wait_pending(&d, true), Some(id), "the agent is there: its request stays");
+    drop(input);
+    wait_pending(&d, false);
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let answers: Vec<Value> = BufReader::new(bridge.stdout.take().unwrap()).lines().map(|l| serde_json::from_str(&l.unwrap()).unwrap()).collect();
+    bridge.wait().unwrap();
+    assert_eq!(answers.len(), 32, "every call has its answer");
+    assert_eq!(answers[31]["id"], 999);
+    assert!(!file.exists() && !later.exists());
+}
+
 /// The same when it is the bridge that is killed.
 #[test]
 fn a_request_goes_with_a_killed_bridge() {
