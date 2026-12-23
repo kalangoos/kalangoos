@@ -17,6 +17,9 @@ apt-mark
 bash
 blkid
 bluetoothctl
+busctl
+dmsetup
+loginctl
 btrfs - o instalador cria ext4, e os pontos de restauração usam a cópia do /etc e a lista de pacotes
 cancel - impressão (CUPS): fora desta versão, e as telas dizem isso
 cat
