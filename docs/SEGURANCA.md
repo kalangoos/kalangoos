@@ -687,6 +687,22 @@ Vale para todo pedido de aprovação do `kalangod` (`approval.rs`, `Asker`).
 - Um pedido feito fora de uma conexão não tem quem o espere: não é mostrado.
 - A linha do tempo e o registro dizem "quem pediu saiu antes da resposta", não que a pessoa deixou o prazo passar.
 
+## Um programa que insiste não prende a pessoa no cartão
+
+O cartão cobre a tela inteira. Um programa que pedisse de novo a cada recusa deixaria o resto fora de alcance, inclusive
+"Parar". Vale para todo pedido de fora do motor de agentes (`approval.rs`, `GAP` e `SecondAction`).
+
+- **Intervalo:** depois de uma recusa, ou de um pedido que venceu sem resposta, o próximo cartão de um programa de fora só
+  aparece 3 s depois. A ordem se mantém, e a espera não conta no prazo do pedido.
+- **"Negar e recusar programas de fora por 10 minutos":** o cartão oferece depois de duas recusas em 2 minutos. Todo pedido
+  de fora que precise de aprovação é recusado na hora, com o motivo escrito para quem chamou, qualquer que seja o processo,
+  o programa ou a conexão. Ninguém é encerrado. O que a pessoa já permitiu ("Sempre", o nível total aberto) continua valendo.
+- A recusa vale até o fim do prazo também se o `kalangod` reiniciar. A Central de Agentes mostra até quando, com "Voltar a
+  perguntar". Só um clique da pessoa, no cartão ou na Central, liga ou desliga: nenhum pedido de programa faz isso.
+- **"Negar e parar o agente":** no cartão do nosso motor. O `kalangod` encerra o processo que pediu, se ainda for ele.
+- Quem é o motor vem do kernel (`motor_do_agente`, sem outra biblioteca carregada nem depurador). Um programa que abra o
+  nosso motor com um pedido dele aparece como o motor: o cartão dele oferece parar esse processo.
+
 ## Processo
 
 - Divulgação responsável em `kalangoos.com/seguranca` (a publicar), com resposta em até 5 dias úteis.

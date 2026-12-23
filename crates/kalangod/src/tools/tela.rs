@@ -306,12 +306,13 @@ pub fn ensure_session(st: &State, peer: &Peer, rule: &CallerRule, name: &str, ar
         caller: format!("{} ({})", agent, peer.exe), uid, pid: peer.pid,
         reason: control_reason(&title, minutes),
         descricao: tr("Use the mouse and the keyboard on the screen, as you would").into(), efeito: "escreve".into(), reversivel: false,
-        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: false, cartao: None
+        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, second_action: None, no_always: false, cartao: None
     };
     match ask(pedido) {
         Outcome::Approved => {}
         Outcome::Denied => return Err(tr("the person did not allow the agent to control the screen; do not try it another way").into()),
         Outcome::Gone => return Err(crate::approval::gone_text().into()),
+        Outcome::Refused => return Err(crate::approval::refused_text().into()),
         Outcome::Timeout => return Err(tr("no answer from the person: the screen was not controlled").into()),
         Outcome::TooLarge => return Err(crate::approval::too_large_text()),
     }

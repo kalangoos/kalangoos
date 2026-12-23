@@ -51,9 +51,35 @@ pub struct Pending {
     /// (level "instalar": where it writes and why).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cartao: Option<Value>,
+    /// The second way to refuse that the card offers, as `wait_change` gives it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_action: Option<SecondAction>,
 }
 
+/// What the person may do along with a refusal: the card covers the whole screen, so a program that asks again at each
+/// refusal would keep everything else, "Parar" included, out of reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecondAction {
+    /// Refuse whatever asks from outside the agents' engine, for `REFUSE_OUTSIDE`.
+    RefuseOutside,
+    /// End the run of the engine that asked, as "Parar" does.
+    StopAgent,
+}
+
+/// After a refusal, or a request nobody answered, the next card of a program outside the agents' engine waits this long:
+/// the screen is free meanwhile, "Parar" included.
+const GAP: Duration = Duration::from_secs(3);
+/// The second refusal to programs from outside within this time makes the next card offer `SecondAction::RefuseOutside`.
+const INSISTING: Duration = Duration::from_secs(120);
+/// How long `SecondAction::RefuseOutside` lasts.
+pub const REFUSE_OUTSIDE: Duration = Duration::from_secs(600);
+/// Where the end of it is kept, beside the "always" answers: the service starting again does not cut it short.
+const REFUSING_FILE: &str = "aprovacoes-recusar-fora.json";
+
 thread_local! {
+    /// Whether whoever asks on this thread is the agents' engine (`AsEngine`); unsaid, it is a program from outside.
+    static ENGINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FROM_OUTSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ASKER: std::cell::RefCell<Option<Asker>> = const { std::cell::RefCell::new(None) };
 }
@@ -86,6 +112,22 @@ impl Drop for FromOutside {
     }
 }
 
+/// While it lives, whether every request made on this thread is of the agents' engine (as `FromOutside`). The server says
+/// it from what the kernel reports of the program, never from what the program says.
+pub struct AsEngine(bool);
+
+impl AsEngine {
+    pub fn during(engine: bool) -> AsEngine {
+        AsEngine(ENGINE.replace(engine))
+    }
+}
+
+impl Drop for AsEngine {
+    fn drop(&mut self) {
+        ENGINE.set(self.0);
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     next: u64,
@@ -101,6 +143,16 @@ struct Inner {
     standing: Vec<Standing>,
     /// requests answered "always" whose asker keeps the answer itself (a project folder), not as a standing answer
     always: std::collections::HashSet<u64>,
+    /// the requests made by the agents' engine, with the process of each
+    engines: HashMap<u64, i32>,
+    /// uid → until when the cards of programs from outside wait (`GAP`)
+    quiet: HashMap<u32, Instant>,
+    /// request → how long `quiet` keeps it off the screen: it does not count against the request
+    held: HashMap<u64, Duration>,
+    /// uid → the latest refusals to programs from outside (`INSISTING`)
+    refusals: HashMap<u32, Vec<Instant>>,
+    /// uid → until when (unix time) whatever asks from outside is refused (`REFUSE_OUTSIDE`)
+    refusing: BTreeMap<u32, u64>,
 }
 
 /// An "always" answer from the person (system level only; the total level is always temporary). It covers one
@@ -148,6 +200,8 @@ pub enum Outcome {
     Timeout,
     /// who asked left before an answer (`Asker`): the person let nothing expire, and it is recorded as it was
     Gone,
+    /// the person chose to refuse whatever asks from outside the agents' engine for a while (`REFUSE_OUTSIDE`)
+    Refused,
     /// too large for a person to review (`MAX_REVIEW_BYTES`): nobody was asked
     TooLarge,
 }
@@ -165,6 +219,11 @@ pub fn too_large_to_review(p: &Pending) -> bool {
 /// What the record and the log say of a request whose asker left.
 pub fn gone_text() -> &'static str {
     tr("whoever asked left before the answer")
+}
+
+/// What a program from outside is told while the person refuses them all.
+pub fn refused_text() -> &'static str {
+    tr("the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now")
 }
 
 /// What the caller is told of a request too large to review.
@@ -258,8 +317,66 @@ impl Inner {
     fn take(&mut self, id: u64) -> bool {
         self.pending.remove(&id);
         self.askers.remove(&id);
+        self.engines.remove(&id);
+        self.held.remove(&id);
         self.generation += 1;
         self.always.remove(&id)
+    }
+
+    /// The cards of programs from outside wait `GAP` from now; what is already asked gets that time back.
+    fn hold(&mut self, uid: u32) {
+        let now = Instant::now();
+        let end = now + GAP;
+        let more = end - self.quiet.insert(uid, end).filter(|e| *e > now).unwrap_or(now);
+        let waiting: Vec<u64> = self.pending.values().filter(|p| p.uid == uid && p.decision.is_none() && !self.engines.contains_key(&p.id)).map(|p| p.id).collect();
+        for id in waiting {
+            self.keep(id, more);
+        }
+        self.generation += 1;
+    }
+
+    /// The request stays off the screen for that much longer.
+    fn keep(&mut self, id: u64, more: Duration) {
+        let held = self.held.entry(id).or_default();
+        let before = held.as_secs_f64().ceil() as u64;
+        *held += more;
+        let after = held.as_secs_f64().ceil() as u64;
+        if let Some(p) = self.pending.get_mut(&id) {
+            p.prazo_s += after - before;
+        }
+    }
+
+    /// Lets the cards show whose wait is over. True when there was one: whoever waits for changes has to look again.
+    fn release(&mut self) -> bool {
+        let (now, had) = (Instant::now(), self.quiet.len());
+        self.quiet.retain(|_, end| *end > now);
+        let over = self.quiet.len() < had;
+        if over {
+            self.generation += 1;
+        }
+        over
+    }
+
+    /// How long until `release` has something to do.
+    fn next_release(&self) -> Duration {
+        let now = Instant::now();
+        self.quiet.values().map(|end| end.saturating_duration_since(now)).min().unwrap_or(Duration::MAX)
+    }
+
+    /// Until when (unix time) the person refuses whatever asks from outside. (An end further away than the whole time, the
+    /// clock having been set back, is not one she chose.)
+    fn refusing_until(&self, uid: u32) -> Option<u64> {
+        let now = crate::timeline::now();
+        self.refusing.get(&uid).copied().filter(|end| *end > now && *end - now <= REFUSE_OUTSIDE.as_secs())
+    }
+
+    /// The second way to refuse that the card of this request offers.
+    fn second_action(&self, p: &Pending) -> Option<SecondAction> {
+        if self.engines.contains_key(&p.id) {
+            return Some(SecondAction::StopAgent);
+        }
+        let lately = self.refusals.get(&p.uid).map_or(0, |v| v.iter().filter(|t| t.elapsed() < INSISTING).count());
+        (lately >= 2).then_some(SecondAction::RefuseOutside)
     }
 
     /// Who made the request, now (a request with nobody behind it has nobody).
@@ -273,7 +390,33 @@ impl Approvals {
     pub fn open(state_dir: &std::path::Path) -> Approvals {
         let store = state_dir.join("aprovacoes-sempre.json");
         let standing: Vec<Standing> = std::fs::read_to_string(&store).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Approvals { inner: Mutex::new(Inner { standing, ..Default::default() }), cv: Condvar::new(), store: Some(store) }
+        let refusing = std::fs::read_to_string(store.with_file_name(REFUSING_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Approvals { inner: Mutex::new(Inner { standing, refusing, ..Default::default() }), cv: Condvar::new(), store: Some(store) }
+    }
+
+    /// Until when (unix time) the person refuses whatever asks from outside the agents' engine.
+    pub fn refusing_until(&self, uid: u32) -> Option<u64> {
+        self.inner.lock().unwrap().refusing_until(uid)
+    }
+
+    /// "Voltar a perguntar": programs from outside ask again. True if they were being refused.
+    pub fn ask_again(&self, uid: u32) -> bool {
+        let mut g = self.inner.lock().unwrap();
+        let was = g.refusing_until(uid).is_some();
+        g.refusing.remove(&uid);
+        g.refusals.remove(&uid);
+        self.save_refusing(&g.refusing);
+        was
+    }
+
+    fn save_refusing(&self, refusing: &BTreeMap<u32, u64>) {
+        if let Some(p) = self.store.as_ref().map(|p| p.with_file_name(REFUSING_FILE)) {
+            let tmp = p.with_extension("json.tmp");
+            let text = serde_json::to_string(refusing).unwrap_or_default();
+            if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &p)) {
+                eprintln!("kalangod: {}: {e}", p.display());
+            }
+        }
     }
 
     fn save(&self, standing: &[Standing]) {
@@ -348,14 +491,25 @@ impl Approvals {
             eprintln!("kalangod: {}", gone_line(&p));
             return (Outcome::Gone, false);
         };
+        let engine = ENGINE.get();
         let id = {
             let mut g = self.inner.lock().unwrap();
+            if !engine && g.refusing_until(p.uid).is_some() {
+                drop(g);
+                eprintln!("kalangod: {} ({})", refused_text(), kalango_i18n::safe_text(&format!("{}: {}", p.caller, p.tool)));
+                return (Outcome::Refused, false);
+            }
             g.next += 1;
             p.id = g.next;
             p.criado = crate::timeline::now();
             p.prazo_s = timeout.as_secs();
             g.pending.insert(p.id, p.clone());
             g.askers.insert(p.id, asker);
+            if engine {
+                g.engines.insert(p.id, p.pid);
+            } else if let Some(end) = g.quiet.get(&p.uid).copied() {
+                g.keep(p.id, end.saturating_duration_since(Instant::now()));
+            }
             g.generation += 1;
             self.cv.notify_all();
             p.id
@@ -365,12 +519,19 @@ impl Approvals {
         let mut g = self.inner.lock().unwrap();
         loop {
             let decision = g.pending.get(&id).and_then(|p| p.decision);
-            let left = deadline.saturating_duration_since(Instant::now());
+            if g.release() {
+                self.cv.notify_all();
+            }
+            let left = (deadline + g.held.get(&id).copied().unwrap_or_default()).saturating_duration_since(Instant::now());
+            let refused = !engine && decision.is_none() && g.refusing_until(p.uid).is_some();
             // (checked also after the answer: who left between her click and here gets nothing, not even the full level
             // that the click opened)
             let there = g.asker(id) != Presence::Gone;
-            if decision.is_some() || !there || left.is_zero() {
+            if decision.is_some() || !there || refused || left.is_zero() {
                 let always = g.take(id);
+                if decision.is_none() && there && !refused {
+                    g.hold(p.uid);
+                }
                 if !there && decision == Some(true) && p.level == "total" {
                     g.total_grants.entry(p.uid).or_default().retain(|(of, _)| *of != id);
                 }
@@ -378,6 +539,7 @@ impl Approvals {
                 return match decision {
                     Some(true) if there => (Outcome::Approved, always),
                     Some(false) => (Outcome::Denied, false),
+                    None if there && refused => (Outcome::Refused, false),
                     None if there => (Outcome::Timeout, false),
                     _ => {
                         eprintln!("kalangod: {}", gone_line(&p));
@@ -385,7 +547,8 @@ impl Approvals {
                     }
                 };
             }
-            g = self.cv.wait_timeout(g, left.min(Duration::from_millis(500))).unwrap().0;
+            let wait = left.min(Duration::from_millis(500)).min(g.next_release());
+            g = self.cv.wait_timeout(g, wait).unwrap().0;
         }
     }
 
@@ -395,25 +558,38 @@ impl Approvals {
         v
     }
 
-    /// Espera a lista mudar (ou `max` passar). Devolve a geração atual e os pedidos que ainda esperam decisão.
+    /// Espera a lista mudar (ou `max` passar). Devolve a geração atual e os pedidos que ainda esperam decisão. What waits
+    /// for its turn after a refusal (`GAP`) is not there yet.
     pub fn wait_change(&self, since: u64, max: Duration) -> (u64, Vec<Pending>) {
         let deadline = Instant::now() + max;
         let mut g = self.inner.lock().unwrap();
+        g.release();
         while g.generation == since {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
             }
-            g = self.cv.wait_timeout(g, left).unwrap().0;
+            let wait = left.min(g.next_release());
+            g = self.cv.wait_timeout(g, wait).unwrap().0;
+            g.release();
         }
-        let mut v: Vec<Pending> = g.pending.values().filter(|p| p.decision.is_none()).cloned().collect();
+        let shown = |p: &&Pending| p.decision.is_none() && (g.engines.contains_key(&p.id) || !g.quiet.contains_key(&p.uid));
+        let mut v: Vec<Pending> = g.pending.values().filter(shown).map(|p| Pending { second_action: g.second_action(p), ..p.clone() }).collect();
         v.sort_by_key(|p| p.id);
         (g.generation, v)
     }
 
-    /// Decide um pedido. Devolve erro se o aprovador não puder decidir.
+    /// As `decide_with`, with nothing more than the answer.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn decide(&self, id: u64, approve: bool, always: bool, approver: &Peer, requires_tty: bool, trusted: &[std::path::PathBuf], grant_total: Duration) -> Result<String, String> {
+        self.decide_with(id, approve, always, None, approver, requires_tty, trusted, grant_total)
+    }
+
+    /// Decide um pedido, with what she chose along with a refusal (only our own approval screen offers it). Devolve erro se
+    /// o aprovador não puder decidir.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decide_with(&self, id: u64, approve: bool, always: bool, second: Option<SecondAction>, approver: &Peer, requires_tty: bool, trusted: &[std::path::PathBuf], grant_total: Duration) -> Result<String, String> {
         let mut g = self.inner.lock().unwrap();
         let p = g.pending.get(&id).cloned().ok_or(trf("approval #{id} does not exist or was already decided", &[("id", id.to_string())]))?;
         // one decision per request: an answer that is already there is never overwritten (a second one, however it comes,
@@ -432,6 +608,15 @@ impl Approvals {
         }
         if requires_tty && !approver.has_tty && !trusted_approver(&approver.exe, trusted) {
             return Err(tr("the approval has to be made by you: in a terminal or on the system approval screen (in person)").into());
+        }
+        let engine = g.engines.get(&id).copied();
+        if let Some(s) = second {
+            if approve || always || (s == SecondAction::StopAgent) != engine.is_some() {
+                return Err(tr("this request does not offer that").into());
+            }
+            if requires_tty && !trusted_approver(&approver.exe, trusted) {
+                return Err(tr("this is chosen on the system approval screen").into());
+            }
         }
         // a card that offers an alternative way to approve (the internet trigger's “only at the lowest level”): that button
         // answers "always" in the protocol, but it is not the standing answer: it is kept for this request only
@@ -455,7 +640,24 @@ impl Approvals {
             self.cv.notify_all();
             return Err(tr("the program that asked is no longer there: its request was dropped and nothing was done").into());
         }
+        // (the engine ends before its request is answered: an answer would let it go on, or ask again)
+        if let (Some(SecondAction::StopAgent), Some(pid)) = (second, engine) {
+            let who = g.askers.get(&id).cloned();
+            crate::peer::end_process(pid, || who.as_ref().is_some_and(Asker::there)).map_err(|e| trf("the agent could not be stopped: {e}", &[("e", e.to_string())]))?;
+        }
         g.pending.get_mut(&id).unwrap().decision = Some(approve);
+        if !approve {
+            if engine.is_none() {
+                let lately = g.refusals.entry(p.uid).or_default();
+                lately.retain(|t| t.elapsed() < INSISTING);
+                lately.push(Instant::now());
+            }
+            if second == Some(SecondAction::RefuseOutside) {
+                g.refusing.insert(p.uid, crate::timeline::now() + REFUSE_OUTSIDE.as_secs());
+                self.save_refusing(&g.refusing);
+            }
+            g.hold(p.uid);
+        }
         if approve && p.level == "total" {
             let now = Instant::now();
             let grants = g.total_grants.entry(p.uid).or_default();
@@ -531,7 +733,7 @@ mod decision_tests {
         let p = Pending {
             id, tool: "gatilho_internet.criar".into(), level: "sistema".into(), args: json_null(), caller: "agente".into(), uid: 1000, pid: 4000,
             reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
-            decision: None, startup: None, de_fora: false, no_always: true, cartao: Some(serde_json::json!({"alternativa": "Only at the lowest"})),
+            decision: None, startup: None, de_fora: false, second_action: None, no_always: true, cartao: Some(serde_json::json!({"alternativa": "Only at the lowest"})),
         };
         let mut g = a.inner.lock().unwrap();
         g.pending.insert(id, p);
@@ -551,7 +753,7 @@ mod decision_tests {
         let always = |sources: Value| {
             let p = Pending {
                 id: 7, tool: "pacotes.instalar".into(), level: "sistema".into(), args: args.clone(), caller: "agente".into(), uid: 1000, pid: 4000, reason: "x".into(), descricao: String::new(),
-                efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(), decision: None, startup: None, de_fora: false, no_always: false, cartao: Some(serde_json::json!({"fontes": sources})),
+                efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(), decision: None, startup: None, de_fora: false, second_action: None, no_always: false, cartao: Some(serde_json::json!({"fontes": sources})),
             };
             {
                 let mut g = a.inner.lock().unwrap();
@@ -581,7 +783,7 @@ mod decision_tests {
         let p = Pending {
             id: 0, tool: "t".into(), level: "sistema".into(), args: Value::Null, caller: "c".into(), uid: 1000, pid: 1,
             reason: "a\u{202e}b\nok\u{2009}".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
-            decision: None, startup: None, de_fora: false, no_always: false, cartao: None,
+            decision: None, startup: None, de_fora: false, second_action: None, no_always: false, cartao: None,
         };
         let l = super::pending_line(&p, 7);
         assert!(!l.chars().any(kalango_i18n::is_hidden) && l.contains("\\u{202e}") && l.contains("\\u{a}") && l.contains("\\u{2009}"), "{l:?}");
@@ -594,7 +796,7 @@ mod decision_tests {
             let p = Pending {
                 id: 0, tool: "firewall.mudar".into(), level: "sistema".into(), args: json_null(), caller: "agente".into(), uid: 1000, pid: 4000,
                 reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
-                decision: None, startup: None, de_fora: false, no_always: false, cartao: None,
+                decision: None, startup: None, de_fora: false, second_action: None, no_always: false, cartao: None,
             };
             let b = a.clone();
             let asker = std::thread::spawn(move || {
@@ -630,7 +832,7 @@ mod decision_tests {
         let with = |n: usize| Pending {
             id: 0, tool: "arquivos.escrever".into(), level: "usuario".into(), args: serde_json::json!({"conteudo": "x".repeat(n)}), caller: "agente".into(), uid: 1000, pid: 4000,
             reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
-            decision: None, startup: None, de_fora: false, no_always: false, cartao: None,
+            decision: None, startup: None, de_fora: false, second_action: None, no_always: false, cartao: None,
         };
         let edge = MAX_REVIEW_BYTES - serde_json::to_vec(&with(0)).unwrap().len();
         assert!(!too_large_to_review(&with(edge)) && too_large_to_review(&with(edge + 1)));
@@ -666,7 +868,7 @@ mod decision_tests {
         Pending {
             id: 0, tool: "firewall.mudar".into(), level: level.into(), args: Value::Null, caller: "agente".into(), uid: 1000, pid: 4000,
             reason: "x".into(), descricao: String::new(), efeito: String::new(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(),
-            decision: None, startup: None, de_fora: false, no_always: false, cartao: None,
+            decision: None, startup: None, de_fora: false, second_action: None, no_always: false, cartao: None,
         }
     }
 
@@ -709,6 +911,169 @@ mod decision_tests {
         let since = Instant::now();
         assert!(matches!(t.join().unwrap(), Outcome::Gone));
         assert!(since.elapsed() < Duration::from_secs(20) && a.list().is_empty());
+    }
+
+    /// A request of its own thread, made by a program from outside or by the engine; returns once it is on the list.
+    fn one_more(a: &std::sync::Arc<Approvals>, engine: bool, pid: i32, timeout: Duration) -> (std::thread::JoinHandle<Outcome>, u64) {
+        let (b, last) = (a.clone(), a.list().last().map_or(0, |p| p.id));
+        let t = std::thread::spawn(move || {
+            let (_a, _e) = (Asker::new(|| true).during(), AsEngine::during(engine));
+            b.request(Pending { pid, ..asks("sistema") }, timeout)
+        });
+        loop {
+            if let Some(p) = a.list().last().filter(|p| p.id > last) {
+                return (t, p.id);
+            }
+            assert!(!t.is_finished(), "nobody was asked");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The ids of the cards the screen would show now.
+    fn cards(a: &Approvals) -> Vec<u64> {
+        a.wait_change(u64::MAX, Duration::ZERO).1.iter().map(|p| p.id).collect()
+    }
+
+    fn refuse(a: &Approvals, id: u64, second: Option<SecondAction>) -> Result<String, String> {
+        a.decide_with(id, false, false, second, &peer(5000, 1000), false, &[], Duration::from_secs(60))
+    }
+
+    /// The screen is free for a moment after a refusal: what programs from outside ask waits, in order, and the wait does
+    /// not count against it. The engine's own requests show at once.
+    #[test]
+    fn after_a_refusal_the_cards_from_outside_wait_a_moment() {
+        let a = std::sync::Arc::new(Approvals::default());
+        let long = Duration::from_secs(60);
+        let (t1, first) = one_more(&a, false, 1, long);
+        let (t2, second) = one_more(&a, false, 2, long);
+        assert_eq!(cards(&a), [first, second]);
+        let refused = Instant::now();
+        refuse(&a, first, None).unwrap();
+        assert!(matches!(t1.join().unwrap(), Outcome::Denied));
+        assert!(cards(&a).is_empty(), "one that was already waiting");
+        // (from another program too)
+        let (t3, third) = one_more(&a, false, 3, long);
+        let (t4, engines) = one_more(&a, true, 4, long);
+        assert_eq!(cards(&a), [engines]);
+        // the screen waits for changes, and hears when their turn comes
+        let mut since = a.wait_change(u64::MAX, Duration::ZERO).0;
+        while cards(&a).len() == 1 {
+            since = a.wait_change(since, long).0;
+        }
+        assert!((GAP..GAP + Duration::from_secs(5)).contains(&refused.elapsed()), "{:?}", refused.elapsed());
+        assert_eq!(cards(&a), [second, third, engines]);
+        let given = |id| a.list().iter().find(|p| p.id == id).unwrap().prazo_s;
+        assert_eq!((given(second), given(third), given(engines)), (63, 63, 60), "the wait does not count");
+        for id in [second, third, engines] {
+            refuse(&a, id, None).unwrap();
+        }
+        for t in [t2, t3, t4] {
+            assert!(matches!(t.join().unwrap(), Outcome::Denied));
+        }
+    }
+
+    /// A request nobody answered frees the screen too, and a short one asked meanwhile still has its whole time on it.
+    #[test]
+    fn a_card_that_expired_frees_the_screen_and_the_wait_is_given_back() {
+        let a = std::sync::Arc::new(Approvals::default());
+        let (t, _) = one_more(&a, false, 1, Duration::from_millis(300));
+        assert!(matches!(t.join().unwrap(), Outcome::Timeout));
+        let (t, id) = one_more(&a, false, 1, Duration::from_secs(1));
+        assert!(cards(&a).is_empty());
+        let asked = Instant::now();
+        while cards(&a).is_empty() {
+            assert!(!t.is_finished() && a.list()[0].id == id, "it ended before it was shown");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(matches!(t.join().unwrap(), Outcome::Timeout));
+        assert!(asked.elapsed() > Duration::from_millis(3500), "{:?}", asked.elapsed());
+    }
+
+    /// From the second refusal on the card offers to refuse programs from outside, all of them, for a while: whatever
+    /// process and connection they ask with, and after the service starts again. What was allowed stays allowed, the
+    /// engine still asks, and "Voltar a perguntar" ends it.
+    #[test]
+    fn programs_from_outside_are_refused_until_the_end_or_until_she_says() {
+        let d = tempfile::tempdir().unwrap();
+        let a = std::sync::Arc::new(Approvals::open(d.path()));
+        let long = Duration::from_secs(60);
+        {
+            let mut g = a.inner.lock().unwrap();
+            g.total_grants.entry(1000).or_default().push((0, Instant::now() + long));
+            g.standing.push(Standing { uid: 1000, exe: "/x".into(), tool: "t".into(), args: "null".into(), criado: 0, sources: BTreeMap::new() });
+        }
+        let offered = |id| { let g = a.inner.lock().unwrap(); g.second_action(&g.pending[&id]) };
+        for n in 0..2 {
+            let (t, id) = one_more(&a, false, n, long);
+            assert_eq!(offered(id), None, "refusal {n}");
+            refuse(&a, id, None).unwrap();
+            t.join().unwrap();
+        }
+        let (other, _) = one_more(&a, false, 7, long);
+        let (engine, of_engine) = one_more(&a, true, 8, long);
+        let (t, id) = one_more(&a, false, 9, long);
+        assert_eq!((offered(id), offered(of_engine)), (Some(SecondAction::RefuseOutside), Some(SecondAction::StopAgent)));
+        assert!(refuse(&a, of_engine, Some(SecondAction::RefuseOutside)).is_err(), "not what its card offers");
+        refuse(&a, id, Some(SecondAction::RefuseOutside)).unwrap();
+        assert!(matches!(t.join().unwrap(), Outcome::Denied));
+        assert!(matches!(other.join().unwrap(), Outcome::Refused), "one that was waiting");
+        assert!(a.list().iter().any(|p| p.id == of_engine), "the engine's stays");
+        let ask = |a: &Approvals, pid| {
+            let _a = Asker::new(|| true).during();
+            a.request(Pending { pid, exe: format!("/bin/{pid}"), ..asks("sistema") }, Duration::from_millis(50))
+        };
+        for pid in 10..13 {
+            assert!(matches!(ask(&a, pid), Outcome::Refused), "{pid}");
+        }
+        assert!(a.has_total_grant(1000) && a.is_standing(1000, "/x", "t", &Value::Null));
+        let again = Approvals::open(d.path());
+        let left = again.refusing_until(1000).unwrap() - crate::timeline::now();
+        assert!((REFUSE_OUTSIDE.as_secs() - 30..=REFUSE_OUTSIDE.as_secs()).contains(&left), "{left}");
+        assert!(matches!(ask(&again, 13), Outcome::Refused));
+        assert_eq!(again.refusing_until(1001), None, "another person's are asked");
+        // an end already past, or one that a clock set back made longer than she chose
+        for end in [crate::timeline::now(), crate::timeline::now() + 2 * REFUSE_OUTSIDE.as_secs()] {
+            again.inner.lock().unwrap().refusing.insert(1000, end);
+            assert_eq!(again.refusing_until(1000), None);
+        }
+        assert!(a.ask_again(1000) && !a.ask_again(1000));
+        assert!(matches!(ask(&a, 14), Outcome::Timeout), "asked again");
+        assert_eq!(Approvals::open(d.path()).refusing_until(1000), None);
+        refuse(&a, of_engine, None).unwrap();
+        engine.join().unwrap();
+    }
+
+    /// "Negar e parar o agente" ends the engine that asked, and only with a refusal, from our own screen, of its own request.
+    #[test]
+    fn refusing_the_engine_may_end_its_run() {
+        use std::os::unix::process::ExitStatusExt;
+        let _spawn = crate::peer::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let a = std::sync::Arc::new(Approvals::default());
+        let mut c = kalango_proc::command("sleep").arg("60").spawn().unwrap();
+        let pid = c.id() as i32;
+        while crate::peer::program(pid) == crate::peer::program(std::process::id() as i32) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (t, id) = one_more(&a, true, pid, Duration::from_secs(60));
+        let stop = Some(SecondAction::StopAgent);
+        let me = peer(5000, 1000);
+        assert!(a.decide_with(id, true, false, stop, &me, false, &[], Duration::from_secs(60)).is_err(), "with an approval");
+        assert!(a.decide_with(id, false, false, stop, &me, true, &[], Duration::from_secs(60)).is_err(), "from a terminal");
+        assert!(c.try_wait().unwrap().is_none() && a.list()[0].decision.is_none());
+        refuse(&a, id, stop).unwrap();
+        assert!(matches!(t.join().unwrap(), Outcome::Denied));
+        assert_eq!(c.wait().unwrap().signal(), Some(libc::SIGTERM));
+        // a pid that is not who asked any more is left alone
+        let mut c = kalango_proc::command("sleep").arg("60").spawn().unwrap();
+        assert!(crate::peer::end_process(c.id() as i32, || false).is_err());
+        assert!(c.try_wait().unwrap().is_none());
+        c.kill().unwrap();
+        c.wait().unwrap();
+        // and a program from outside is never ended
+        let (t, id) = one_more(&a, false, std::process::id() as i32, Duration::from_secs(60));
+        assert!(refuse(&a, id, stop).is_err());
+        refuse(&a, id, None).unwrap();
+        t.join().unwrap();
     }
 
     /// Nothing is granted or kept for one who is gone when she answers: not the action, not the full level, not "Sempre".

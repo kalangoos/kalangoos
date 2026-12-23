@@ -153,6 +153,19 @@ fn may_allow(waited: bool, unseen: bool) -> bool {
     waited && !unseen
 }
 
+/// The card's width and the space between its parts (design "Aprovação", page 06).
+const CARD_WIDTH: i32 = 460;
+const CARD_GAP: i32 = 10;
+
+/// The text of the second way to refuse that the request offers, and the note under it (design page 38).
+fn second_text(p: &Value) -> Option<(String, Option<&'static str>)> {
+    match p["second_action"].as_str()? {
+        "refuse_outside" => Some((trf("Deny and refuse outside programs for {n} minutes", &[("n", "10".into())]), Some(tr("What you already allowed keeps working.")))),
+        "stop_agent" => Some((tr("Deny and stop the agent").into(), None)),
+        _ => None,
+    }
+}
+
 struct Ui {
     win: ApplicationWindow,
     risco: Label,
@@ -195,6 +208,11 @@ struct Ui {
     waiting: Cell<usize>,
     /// a request was already showing when this one came (the card changes without leaving)
     havia: Cell<bool>,
+    /// a second way to refuse, under the buttons (`second_action` of the request): the line, the button and its note
+    second: GBox,
+    second_button: Button,
+    second_text: Label,
+    second_note: Label,
 }
 
 /// The request as the screen shows it: every text in it written safe (`kalango_i18n::safe_text`), once, before any card
@@ -808,12 +826,31 @@ impl Ui {
         }
     }
 
+    /// The second way to refuse, when the request offers one. The card grows downwards only: its top, and the buttons, stay
+    /// where they would be without it, or a click meant for "Negar" could land on something else.
+    fn show_second(&self, p: &Value) {
+        let text = second_text(p);
+        self.second.set_visible(text.is_some());
+        let mut below = 0;
+        if let Some((t, note)) = &text {
+            self.second_text.set_text(t);
+            self.second_note.set_text(note.unwrap_or(""));
+            self.second_note.set_visible(note.is_some());
+            below = self.second.measure(Orientation::Vertical, CARD_WIDTH - 30).1 + CARD_GAP;
+        }
+        // (centred with a margin of the same height above; less where the screen has no room for it)
+        self.cartao.set_margin_top(0);
+        let (room, card) = (self.win.height(), self.cartao.measure(Orientation::Vertical, CARD_WIDTH).1);
+        self.cartao.set_margin_top(if room > 0 { below.min((room - card).max(0)) } else { below });
+    }
+
     /// What every request shares: the error line, the deadline, the buttons held for a moment, the card's motion.
     fn mostrar_comum(self: &Rc<Self>, p: &Value) {
         let havia = self.havia.get();
         self.erro.set_text("");
         self.erro.set_visible(false);
         self.atualizar_prazo();
+        self.show_second(p);
         // (the d1 reads the request as it came, not as shown)
         let raw = self.atual.borrow().clone();
         self.recommend(raw.as_ref().unwrap_or(p));
@@ -864,6 +901,11 @@ impl Ui {
                 if let Some(r) = me.sempre.compute_bounds(&me.win).filter(|_| me.sempre.is_mapped()) {
                     eprintln!("debug aprovação: sempre em {} {}", (r.x() + r.width() / 2.) as i32, (r.y() + r.height() / 2.) as i32);
                 }
+                for (name, b) in [("negar", &me.negar), ("segunda", &me.second_button)] {
+                    if let Some(r) = b.compute_bounds(&me.win).filter(|_| b.is_mapped()) {
+                        eprintln!("debug aprovação: {name} em {} {} {}x{}", (r.x() + r.width() / 2.) as i32, (r.y() + r.height() / 2.) as i32, r.width() as i32, r.height() as i32);
+                    }
+                }
             });
         }
         self.negar.grab_focus();
@@ -897,6 +939,7 @@ impl Ui {
     fn update_buttons(&self) {
         let unseen = self.unseen();
         self.negar.set_sensitive(self.esperou.get());
+        self.second_button.set_sensitive(self.esperou.get());
         for b in [&self.aprovar, &self.sempre] {
             b.set_sensitive(may_allow(self.esperou.get(), unseen));
         }
@@ -919,6 +962,11 @@ impl Ui {
     }
 
     fn decidir(&self, aprovar: bool, sempre: bool) {
+        self.answer(aprovar, sempre, None);
+    }
+
+    /// The answer, and what goes along with a refusal (`second_action`).
+    fn answer(&self, aprovar: bool, sempre: bool, second: Option<Value>) {
         if self.desde.get().elapsed() < ESPERA_BOTOES {
             eprintln!("kalango-aprovacao: ignorado: o pedido acabou de aparecer");
             return;
@@ -942,7 +990,7 @@ impl Ui {
             });
             return;
         }
-        match rpc("kalango/decidir", json!({"id": id, "aprovar": aprovar, "sempre": sempre})) {
+        match rpc("kalango/decidir", json!({"id": id, "aprovar": aprovar, "sempre": sempre, "second_action": second})) {
             Ok(_) => {
                 self.set_buttons(false);
                 decision_sound(aprovar);
@@ -1115,9 +1163,9 @@ fn build(app: &Application) {
     let fundo = GBox::new(Orientation::Vertical, 0);
     fundo.add_css_class("fundo");
     // design "Aprovação" (page 06): 460 px card, gold border, the exact command in mono
-    let cartao = GBox::new(Orientation::Vertical, 10);
+    let cartao = GBox::new(Orientation::Vertical, CARD_GAP);
     cartao.add_css_class("cartao");
-    cartao.set_size_request(460, -1);
+    cartao.set_size_request(CARD_WIDTH, -1);
 
     let topo = GBox::new(Orientation::Horizontal, 8);
     let escudo = gtk::Image::from_paintable(Some(&gdk::Texture::from_bytes(&glib::Bytes::from_owned(
@@ -1226,9 +1274,28 @@ fn build(app: &Application) {
     acoes.append(&negar);
     acoes.append(&aprovar);
     acoes.append(&sempre);
+    // last in the card, and so in the order of Tab: never focused by itself, and with no shortcut
+    let second = GBox::new(Orientation::Vertical, CARD_GAP);
+    second.add_css_class("second");
+    let second_line = GBox::new(Orientation::Horizontal, 0);
+    second_line.add_css_class("second-line");
+    let centred = |class: &str| {
+        let l = label("", class);
+        l.set_xalign(0.5);
+        l.set_justify(gtk::Justification::Center);
+        l.set_max_width_chars(1);
+        l.set_hexpand(true);
+        l
+    };
+    let (second_text, second_note) = (centred("second-text"), centred("escopo"));
+    let second_button = Button::builder().child(&second_text).build();
+    second.append(&second_line);
+    second.append(&second_button);
+    second.append(&second_note);
+    second.set_visible(false);
     let rodape = label("", "prazo");
 
-    for w in [topo.upcast_ref::<gtk::Widget>(), frase.upcast_ref(), aviso.upcast_ref(), caixa.upcast_ref(), diff.upcast_ref(), mais_abaixo.upcast_ref(), d1.upcast_ref(), escopo.upcast_ref(), erro.upcast_ref(), acoes.upcast_ref(), rodape.upcast_ref()] {
+    for w in [topo.upcast_ref::<gtk::Widget>(), frase.upcast_ref(), aviso.upcast_ref(), caixa.upcast_ref(), diff.upcast_ref(), mais_abaixo.upcast_ref(), d1.upcast_ref(), escopo.upcast_ref(), erro.upcast_ref(), acoes.upcast_ref(), second.upcast_ref(), rodape.upcast_ref()] {
         cartao.append(w);
     }
     fundo.set_hexpand(true);
@@ -1253,6 +1320,7 @@ fn build(app: &Application) {
     comando.connect_visible_notify(move |_| m());
     campos.connect_visible_notify(move |_| mostrar_caixa());
     let ui = Rc::new(Ui { win: win.clone(), risco, frase, comando, detalhe, campos, escopo, rodape, erro, aprovar: aprovar.clone(), negar: negar.clone(), sempre: sempre.clone(),
+        second, second_button: second_button.clone(), second_text, second_note,
         rolagens: vec![Rolagem::new(&comando_rol), Rolagem::new(&diff)], mais_abaixo, esperou: Cell::new(false),
         aviso, aviso_texto, diff, diff_linhas, d1, d1_faisca: spark.clone(), d1_veredito, d1_confianca, d1_motivo, d1_pedido: Cell::new(0), atual: RefCell::new(None), camada: !janela, fundo: fundo_a, cartao: cartao_a, desde: Cell::new(Instant::now()), waiting: Cell::new(0), havia: Cell::new(false) });
     // what scrolls into sight, and a text laid out anew (a longer request), change what "Allow" may do
@@ -1276,6 +1344,13 @@ fn build(app: &Application) {
     aprovar.connect_clicked({ let ui = ui.clone(); move |_| ui.decidir(true, false) });
     negar.connect_clicked({ let ui = ui.clone(); move |_| ui.decidir(false, false) });
     sempre.connect_clicked({ let ui = ui.clone(); move |_| ui.decidir(true, true) });
+    second_button.connect_clicked({
+        let ui = ui.clone();
+        move |_| {
+            let second = ui.atual.borrow().as_ref().map(|p| p["second_action"].clone());
+            ui.answer(false, false, second);
+        }
+    });
     let keys = gtk::EventControllerKey::new();
     // fase de captura: o atalho vale mesmo com o foco num botão (que senão consumiria o Enter)
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1305,7 +1380,12 @@ fn build(app: &Application) {
     if std::env::var_os("KALANGO_APROVACAO_DEMO").is_some() {
         // demonstração (capturas de design e testes de teclado), sem kalangod
         DEMO.with(|d| *d.borrow_mut() = Some(ui.clone()));
-        let _ = tx.send(Ok(vec![demo_pedido(), json!({"id": 8})]));
+        // (KALANGO_APROVACAO_DEMO_SECOND=refuse_outside / stop_agent: with the second way to refuse, design page 38)
+        let mut first = demo_pedido();
+        if let Ok(second) = std::env::var("KALANGO_APROVACAO_DEMO_SECOND") {
+            first["second_action"] = json!(second);
+        }
+        let _ = tx.send(Ok(vec![first, json!({"id": 8})]));
         std::mem::forget(tx);
     } else {
         watcher(tx);
