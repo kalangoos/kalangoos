@@ -51,7 +51,7 @@ roda. Buscar as listas de pacotes espera a mesma vez, tem prazo e cede a vez a u
 o `kalangod` não chegou a terminar fica na Linha do tempo quando ele volta a subir. Voltar a um ponto é simulado com o `/etc` do ponto, e o que não
 pode voltar é dito na aprovação, que vale só para o resto: os pacotes cuja versão antiga não está nas listas de pacotes deste
 computador ficam como estão (buscar as listas de novo pode trazê-la). Isso só quando o apt aceita o resto e nenhum pacote que não
-existia no ponto fica instalado; senão a volta é recusada antes de perguntar, dizendo quais pacotes impedem, e nada muda: o `/etc`
+existia no ponto fica instalado, e quando nenhum usuário ou grupo criado depois do ponto sairia; senão a volta é recusada antes de perguntar, dizendo quais pacotes impedem, e nada muda: o `/etc`
 do ponto não tem os usuários, os grupos e as configurações que a instalação de um pacote novo criou, e sem eles o pacote quebra.
 Pelo mesmo motivo, antes de trocar o `/etc` saem do `statoverride` do dpkg as linhas cujo usuário ou grupo o ponto não tem (com
 uma delas o dpkg para, para qualquer pacote); elas voltam quando a volta é desfeita ou falha. Isso não aparece na aprovação. Se um passo falha no meio, o `/etc` volta a ser o de antes e o registro desfaz o resto. Um interpretador aprovado pela pessoa em `sistema.executar`

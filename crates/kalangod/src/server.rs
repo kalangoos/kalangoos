@@ -50,6 +50,11 @@ impl Later {
         self.1.notify_one();
     }
 
+    /// What was still to be asked about what the account did is asked to nobody.
+    pub fn forget_account(&self, uid: u32) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).retain(|one| one.peer.uid != uid);
+    }
+
     fn next(&self) -> UndoLater {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         loop {
