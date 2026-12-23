@@ -214,6 +214,12 @@ impl Asker {
         })))
     }
 
+    /// kalangod itself, for the one thing it asks on its own: whether to undo what went beyond what was approved. That is
+    /// for the person to say whether or not the agent that did it is still there, and approving it gives the agent nothing.
+    pub fn kalangod() -> Asker {
+        Asker(std::sync::Arc::new(|| Presence::There))
+    }
+
     #[cfg(test)]
     pub fn new(there: impl Fn() -> bool + Send + Sync + 'static) -> Asker {
         Asker(std::sync::Arc::new(move || if there() { Presence::There } else { Presence::Gone }))

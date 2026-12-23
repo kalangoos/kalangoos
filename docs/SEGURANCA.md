@@ -689,7 +689,8 @@ Vale para todo pedido de aprovação do `kalangod` (`approval.rs`, `Asker`).
   Se é o `kalangod` que sai (uma atualização, um reinício), a ponte sai com erro na hora, e o agente sabe que precisa reconectar.
 - Um agente pausado ("Pausar agentes") está lá, mas não vê nada: o pedido dele fica na tela, pode ser negado, e só é
   aprovado depois que ele voltar a rodar. Uma ponte pausada também não vê que o agente dela terminou.
-- Um pedido feito fora de uma conexão não tem quem o espere: não é mostrado.
+- Um pedido feito fora de uma conexão não tem quem o espere: não é mostrado. A exceção é a pergunta que o próprio `kalangod`
+  faz, a de desfazer o que passou do aprovado: ela espera a pessoa mesmo que o agente já tenha saído.
 - A linha do tempo e o registro dizem "quem pediu saiu antes da resposta", não que a pessoa deixou o prazo passar.
 
 ## Processo
