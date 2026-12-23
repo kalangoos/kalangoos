@@ -25,8 +25,42 @@ pub fn nmcli() -> String {
     std::env::var("KALANGO_NMCLI").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "nmcli".into())
 }
 
+/// What nmcli says went wrong. Before it come warnings and the questions it could not ask: one that names the password stays
+/// there also when the person then typed the right one and something else failed.
+fn error_line(e: &str) -> &str {
+    e.lines().rev().find_map(|l| l.trim().strip_prefix("Error: ")).unwrap_or(e).trim()
+}
+
+/// Whether the network did not take the password.
+fn refused(e: &str) -> bool {
+    let e = error_line(e);
+    e.contains("Secrets were required") || e.contains("password") || e.contains("wireless-security.psk")
+}
+
+/// The failure in words for the person.
+fn failure(e: &str) -> String {
+    let e = error_line(e);
+    if e.contains("IP configuration could not be reserved") {
+        return tr("The network let this computer in but gave it no address. Try again, or restart the access point.").into();
+    }
+    e.to_string()
+}
+
+/// Whether nmcli answers these only when the network does.
+fn waits_for_the_network(args: &[&str]) -> bool {
+    matches!(args, ["connection", "up" | "down", ..] | ["device", "connect" | "disconnect", ..] | ["device", "wifi", "connect", ..])
+}
+
+/// How long nmcli may follow one connection, in seconds. It answers as soon as NetworkManager is done; its own 90 s are not
+/// enough, because the time the person takes to type the password again, when the network asks (nm_agent), counts too.
+const FOLLOW: u64 = 300;
+
 fn nm(args: &[&str]) -> Result<String, String> {
-    let o = crate::sistema::output_timeout(kalango_proc::command(nmcli()).args(args).env("LC_ALL", "C"), crate::sistema::STATUS_LIMIT)
+    let (wait, limit) = match waits_for_the_network(args) {
+        true => (vec!["--wait".to_string(), FOLLOW.to_string()], std::time::Duration::from_secs(FOLLOW + 10)),
+        false => (vec![], crate::sistema::STATUS_LIMIT),
+    };
+    let o = crate::sistema::output_timeout(kalango_proc::command(nmcli()).args(wait).args(args).env("LC_ALL", "C"), limit)
         .map_err(|e| e.to_string())?;
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
@@ -99,6 +133,8 @@ struct Leitura {
     conexoes: Vec<Conexao>,
     cabos: Vec<Cabo>,
     wifi_dispositivo: String,
+    /// for each connection that is up, which time it came up: NetworkManager numbers them, from the start of the computer
+    activation: HashMap<String, String>,
     ip: HashMap<String, String>,
     limitada: HashMap<String, bool>,
     sem_agentes: Vec<String>,
@@ -139,6 +175,10 @@ fn ler() -> Leitura {
         if f.len() >= 5 {
             l.conexoes.push(Conexao { nome: f[0].clone(), tipo: f[1].clone(), autoconnect: f[2] == "yes", ativa: f[3] == "yes" });
         }
+    }
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+    for f in nm(&["-t", "-f", "NAME,ACTIVE-PATH", "connection", "show", "--active"]).unwrap_or_default().lines().map(campos).filter(|f| f.len() >= 2) {
+        l.activation.insert(f[0].clone(), format!("{} {}", boot.trim(), f[1]));
     }
     // a saved Wi-Fi connection's network (its name may differ from it)
     let mut salvas = HashMap::new();
@@ -214,24 +254,36 @@ fn banda(freq: u32) -> &'static str {
     }
 }
 
-/// When the shell first saw each connection active (NetworkManager does not keep it): "Conectado há 3 h".
+/// When the shell first saw each connection up (NetworkManager does not keep it): "Conectado há 3 h".
 fn desde_path() -> std::path::PathBuf {
     std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute())
         .unwrap_or_else(|| glib::home_dir().join(".local/state")).join("kalango/rede-desde.json")
 }
 
-fn conectada_desde(nome: &str) -> i64 {
-    let agora = glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0);
-    let mut v: Value = std::fs::read(desde_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
-    if let Some(t) = v[nome].as_i64() {
+/// The start of this activation of `name`: kept while it is the same one, anew after a disconnection or another network.
+fn since(kept: &mut Value, name: &str, activation: &str, now: i64) -> i64 {
+    if let Some(t) = kept[name]["desde"].as_i64().filter(|_| kept[name]["ativacao"] == activation) {
         return t;
     }
-    v[nome] = json!(agora);
-    if let Some(d) = desde_path().parent() {
-        let _ = std::fs::create_dir_all(d);
+    if !kept.is_object() {
+        *kept = json!({});
     }
-    let _ = kalango_files::replace_state(desde_path(), v.to_string());
-    agora
+    kept[name] = json!({"ativacao": activation, "desde": now});
+    now
+}
+
+fn conectada_desde(nome: &str, activation: &str) -> i64 {
+    let agora = glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0);
+    let mut v: Value = std::fs::read(desde_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
+    let before = v.clone();
+    let start = since(&mut v, nome, activation, agora);
+    if v != before {
+        if let Some(d) = desde_path().parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = kalango_files::replace_state(desde_path(), v.to_string());
+    }
+    start
 }
 
 fn esquecer_desde(nome: &str) {
@@ -290,6 +342,8 @@ pub struct Rede {
     p_conectar: gtk::Button,
     p_esquecer: gtk::Button,
     p_erro: gtk::Label,
+    /// what `p_erro` says is that the connection failed: no longer true once the network is in use
+    connection_failed: Cell<bool>,
     escolhida: RefCell<Option<String>>,
     /// the cable chosen in the Ethernet tab (its device), and whether the virtual interfaces show
     cabo_escolhido: RefCell<Option<String>>,
@@ -385,6 +439,8 @@ impl Rede {
         pw.append(&p_agentes_linha);
         let p_erro = rotulo_esq("", "cfg-erro");
         p_erro.set_wrap(true);
+        // (without it a long message widens the panel, and the list of networks shrinks)
+        p_erro.set_max_width_chars(30);
         p_erro.set_visible(false);
         pw.append(&p_erro);
         let p_conectar = gtk::Button::with_label(tr("Connect"));
@@ -491,7 +547,7 @@ impl Rede {
         pf.append(&fa);
         painel.add_named(&pf, Some("firewall"));
         let r = Rc::new(Rede { moldura: m, corpo, painel, grade, desligado, p_nome, p_estado, p_ip, p_ip_linha, p_vel, p_seg, p_auto, p_auto_linha, p_limitada,
-            p_limitada_linha, p_agentes, p_agentes_linha, p_conectar, p_esquecer, p_erro, escolhida: RefCell::default(), cabo_escolhido: RefCell::default(), virtuais: Cell::new(false), cabos, vpns, e_info,
+            p_limitada_linha, p_agentes, p_agentes_linha, p_conectar, p_esquecer, p_erro, connection_failed: Cell::new(false), escolhida: RefCell::default(), cabo_escolhido: RefCell::default(), virtuais: Cell::new(false), cabos, vpns, e_info,
             v_info, proxy_modos, proxy_host, proxy_porta, proxy_url, proxy_manual, proxy_auto, fw_sw, fw_estado, fw_regras, fw_porta, leitura: RefCell::default(),
             lendo: Cell::new(false), ocupado: Rc::default(), timer: RefCell::default() });
         r.ligar(c, &ligar, &importar, &salvar_proxy, &permitir);
@@ -801,10 +857,14 @@ impl Rede {
             self.lendo.set(false);
             return;
         };
+        // (NetworkManager tries a saved network again by itself)
+        if r.em_uso && self.connection_failed.get() {
+            self.erro("");
+        }
         self.p_nome.set_text(&r.ssid);
         self.p_estado.set_text(&if r.em_uso {
-            let desde = r.salva.as_deref().map(conectada_desde).unwrap_or(0);
             let agora = glib::DateTime::now_local().map(|d| d.to_unix()).unwrap_or(0);
+            let desde = r.salva.as_deref().and_then(|n| Some(conectada_desde(n, l.activation.get(n)?))).unwrap_or(agora);
             trf("Connected {ago}", &[("ago", ha(agora - desde))])
         } else if r.salva.is_some() {
             tr("Saved").to_string()
@@ -852,6 +912,7 @@ impl Rede {
     }
 
     fn erro(&self, e: &str) {
+        self.connection_failed.set(false);
         self.p_erro.set_text(e);
         self.p_erro.set_visible(!e.is_empty());
     }
@@ -918,6 +979,7 @@ impl Rede {
     /// nmcli in the background; `escolhas`: what the password dialog asked (connect automatically, agents allowed),
     /// applied to the new connection once it is up.
     fn conectar_com(self: &Rc<Self>, ssid: String, args: Vec<String>, escolhas: Option<(bool, bool)>) {
+        crate::nm_agent::forget_canceled();
         self.p_conectar.set_sensitive(false);
         self.p_conectar.set_label(tr("Connecting…"));
         self.erro("");
@@ -948,11 +1010,18 @@ impl Rede {
                     if depurando() {
                         eprintln!("debug rede: não conectou {ssid}: {e}");
                     }
-                    let recusada = e.contains("Secrets were required") || e.contains("password");
-                    match r.rede_escolhida().filter(|x| recusada && x.ssid == ssid) {
+                    // (the person already said no when the network asked again: neither another dialog nor an error)
+                    if crate::nm_agent::was_canceled(&ssid) {
+                        r.atualizar();
+                        return;
+                    }
+                    match r.rede_escolhida().filter(|x| refused(&e) && x.ssid == ssid) {
                         // the password was wrong: the dialog asks again, in coral
                         Some(rede) => r.pedir_senha(&rede, true),
-                        None => r.erro(&e),
+                        None => {
+                            r.erro(&failure(&e));
+                            r.connection_failed.set(true);
+                        }
                     }
                 }
             }
@@ -1267,6 +1336,38 @@ fn proxy_settings(esquema: &str) -> Option<gio::Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_connected_starts_again_with_each_connection() {
+        let mut kept = json!({"Casa": 5});
+        assert_eq!(since(&mut kept, "Casa", "boot /1", 100), 100, "a file of before, with the time alone");
+        assert_eq!(since(&mut kept, "Casa", "boot /1", 200), 100);
+        assert_eq!(since(&mut kept, "Trabalho", "boot /2", 300), 300);
+        assert_eq!(since(&mut kept, "Casa", "boot /3", 400), 400, "back to a network of before");
+        assert_eq!(since(&mut kept, "Casa", "other boot /3", 500), 500);
+        assert_eq!(since(&mut json!([]), "Casa", "boot /1", 1), 1);
+    }
+
+    #[test]
+    fn a_password_taken_late_is_not_a_wrong_password() {
+        let warning = "Warning: password for '802-11-wireless-security.psk' not given in 'passwd-file' and nmcli cannot ask without '--ask' option.\n";
+        assert!(refused(&format!("{warning}Error: Connection activation failed: Secrets were required, but not provided.")));
+        assert!(refused("Error: 802-11-wireless-security.psk: property is invalid."));
+        let no_address = format!("{warning}Error: Connection activation failed: IP configuration could not be reserved (no available address, timeout, etc.).");
+        assert!(!refused(&no_address) && !failure(&no_address).contains("Error") && !failure(&no_address).contains("password"));
+        assert_eq!(failure("Error: No network with SSID 'x' found."), "No network with SSID 'x' found.");
+        assert_eq!(failure("took too long"), "took too long");
+    }
+
+    #[test]
+    fn only_what_waits_for_the_network_may_take_long() {
+        for a in [&["device", "wifi", "connect", "Casa", "password", "x"][..], &["connection", "up", "Casa"], &["connection", "down", "vpn"], &["device", "connect", "eth0"]] {
+            assert!(waits_for_the_network(a), "{a:?}");
+        }
+        for a in [&["-t", "-f", "WIFI", "radio"][..], &["connection", "modify", "up", "x", "y"], &["device", "wifi", "list"], &["connection", "delete", "up"]] {
+            assert!(!waits_for_the_network(a), "{a:?}");
+        }
+    }
 
     #[test]
     fn nmcli_fields_keep_escaped_colons() {
