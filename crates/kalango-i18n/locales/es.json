@@ -6528,5 +6528,6 @@
  "{file} has a network of the guest among others, and NetworkManager is off": "{file} tiene una red del invitado entre otras, y NetworkManager está apagado",
  "a disk image of the guest is still attached ({device})": "una imagen de disco del invitado sigue conectada ({device})",
  "{uid} is not the guest's account": "{uid} no es la cuenta del invitado",
- "keys of the guest are still in the kernel": "claves del invitado siguen en el kernel"
+ "keys of the guest are still in the kernel": "claves del invitado siguen en el kernel",
+ "Keep Secure Boot off in the computer’s settings: this version does not start with it on.": "Deje Secure Boot desactivado en la configuración del equipo: esta versión no arranca con él activado."
 }

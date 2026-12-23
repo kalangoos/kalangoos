@@ -6528,5 +6528,6 @@
  "{file} has a network of the guest among others, and NetworkManager is off": "в {file} среди прочих есть сеть гостя, а NetworkManager выключен",
  "a disk image of the guest is still attached ({device})": "образ диска гостя всё ещё подключён ({device})",
  "{uid} is not the guest's account": "{uid} — это не учётная запись гостя",
- "keys of the guest are still in the kernel": "ключи гостя всё ещё в ядре"
+ "keys of the guest are still in the kernel": "ключи гостя всё ещё в ядре",
+ "Keep Secure Boot off in the computer’s settings: this version does not start with it on.": "Не включайте Secure Boot в настройках компьютера: с ним эта версия не запускается."
 }

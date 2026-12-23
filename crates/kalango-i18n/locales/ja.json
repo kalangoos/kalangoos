@@ -6528,5 +6528,6 @@
  "{file} has a network of the guest among others, and NetworkManager is off": "{file} にはほかのものと一緒にゲストのネットワークがあり、NetworkManager は停止しています",
  "a disk image of the guest is still attached ({device})": "ゲストのディスクイメージがまだ接続されています ({device})",
  "{uid} is not the guest's account": "{uid} はゲストのアカウントではありません",
- "keys of the guest are still in the kernel": "ゲストの鍵がまだカーネルに残っています"
+ "keys of the guest are still in the kernel": "ゲストの鍵がまだカーネルに残っています",
+ "Keep Secure Boot off in the computer’s settings: this version does not start with it on.": "コンピューターの設定でセキュア ブートを無効のままにしてください。このバージョンは有効だと起動しません。"
 }

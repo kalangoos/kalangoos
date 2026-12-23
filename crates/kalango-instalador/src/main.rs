@@ -212,6 +212,7 @@ impl Instalador {
         dir.append(&titulo);
         let sub = rotulo("", "inst-sub");
         sub.set_margin_top(4);
+        sub.set_wrap(true);
         dir.append(&sub);
         let palco = caixa(Orientation::Vertical, 0, "");
         palco.set_vexpand(true);
@@ -1204,7 +1205,8 @@ impl Instalador {
             self.barra_valor.set((self.barra_valor.get().0, 1.0));
             self.progresso_pct.set_text("100%");
             self.titulo.set_text(tr("KalangoOS is installed"));
-            self.sub.set_text(tr("Restart the computer and take the USB stick out when it goes dark."));
+            // (the boot loader is not signed: with Secure Boot on, neither the stick nor the disk starts)
+            self.sub.set_text(&format!("{}\n{}", tr("Restart the computer and take the USB stick out when it goes dark."), tr("Keep Secure Boot off in the computer’s settings: this version does not start with it on.")));
             self.progresso_txt.set_text(tr("done"));
             self.rodape();
             return;
