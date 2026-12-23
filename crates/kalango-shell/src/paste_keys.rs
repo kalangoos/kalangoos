@@ -152,9 +152,16 @@ fn shell_field_in_use() -> bool {
     shell_panel_in_use().is_some()
 }
 
-/// The panel of the shell that has the keyboard is a terminal (the drop-down one): a line break runs the line there too.
+/// She is in a terminal of the shell's own panel (the drop-down one): a line break runs the line there too. The panel has
+/// text fields as well, and those are fields as any other.
 fn shell_terminal_in_use() -> bool {
-    shell_panel_in_use().is_some_and(|w| has_a_terminal(gtk::prelude::Cast::upcast_ref(&w)))
+    shell_panel_in_use().is_some_and(|w| in_a_terminal(&w))
+}
+
+/// (With nothing in focus, a panel that has a terminal counts as one.)
+fn in_a_terminal(w: &gtk::Window) -> bool {
+    use gtk::prelude::*;
+    GtkWindowExt::focus(w).map_or_else(|| has_a_terminal(w.upcast_ref()), |f| f.is::<vte4::Terminal>())
 }
 
 fn has_a_terminal(w: &gtk::Widget) -> bool {
@@ -313,11 +320,16 @@ mod tests {
         if !crate::gtk_test::started() {
             return;
         }
-        let (outer, inner) = (gtk::Box::default(), gtk::Overlay::new());
-        outer.append(&gtk::Entry::new());
+        let (outer, inner, field, terminal) = (gtk::Box::default(), gtk::Overlay::new(), gtk::Entry::new(), vte4::Terminal::new());
+        outer.append(&field);
         outer.append(&inner);
-        assert!(!has_a_terminal(outer.upcast_ref()));
-        inner.set_child(Some(&vte4::Terminal::new()));
-        assert!(has_a_terminal(outer.upcast_ref()));
+        let w = gtk::Window::builder().child(&outer).build();
+        assert!(!in_a_terminal(&w));
+        inner.set_child(Some(&terminal));
+        assert!(in_a_terminal(&w), "nothing in focus");
+        GtkWindowExt::set_focus(&w, Some(&terminal));
+        assert!(in_a_terminal(&w));
+        field.grab_focus();
+        assert!(!in_a_terminal(&w), "the field to ask for a command, in the same panel");
     }
 }
