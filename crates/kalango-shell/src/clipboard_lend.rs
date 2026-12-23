@@ -245,10 +245,14 @@ pub fn lend(text: &str, keys: impl FnOnce() -> Result<(), Why> + Send + 'static,
         drop(alone);
         done(l);
         if let Some(mut c) = c {
-            c.serve();
+            c.serve(SECRET_FOR);
         }
     });
 }
+
+/// How long a password that was on the clipboard stays after it is put back. Who copied it takes it away after a while, and
+/// may not do it for a copy that is ours by then.
+const SECRET_FOR: Duration = Duration::from_secs(30);
 
 struct Clipboard {
     con: Connection,
@@ -405,9 +409,24 @@ impl Clipboard {
         self.queue.dispatch_pending(&mut self.s).map(drop).map_err(|e| e.to_string())
     }
 
-    /// Gives what this connection put on the clipboard to who asks, until something else is copied.
-    fn serve(&mut self) {
-        while !self.s.replaced && self.dispatch(None).is_ok() {}
+    /// Gives what this connection put on the clipboard to who asks, until something else is copied; a secret, for `secret_for`
+    /// at most.
+    fn serve(&mut self, secret_for: Duration) {
+        let end = self.s.content.1.iter().any(|(m, _)| m == SECRET_MARK).then(|| Instant::now() + secret_for);
+        while !self.s.replaced {
+            let left = end.map(|e| e.saturating_duration_since(Instant::now()));
+            if left.is_some_and(|l| l.is_zero()) {
+                // (something copied at this very moment stays)
+                if self.queue.roundtrip(&mut self.s).is_ok() && !self.s.replaced {
+                    self.device.set_selection(None);
+                    let _ = self.queue.roundtrip(&mut self.s);
+                }
+                return;
+            }
+            if self.dispatch(left).is_err() {
+                return;
+            }
+        }
     }
 }
 
@@ -474,7 +493,7 @@ mod with_a_compositor {
             c.put(content).unwrap();
             tx.send(()).unwrap();
             std::thread::sleep(slow);
-            c.serve();
+            c.serve(SECRET_FOR);
         });
         rx.recv().unwrap();
     }
@@ -571,5 +590,19 @@ mod with_a_compositor {
         assert_eq!(lend_unpressed("cópia antes das teclas"), (Lent::Not(Why::Copied), false));
         copier.join().unwrap();
         assert_eq!(there(), vec![kind("text/plain", b"mais nova".to_vec())]);
+        // a password that was put back does not stay; what is no password does
+        for (content, stays) in [(put_back(lent("senha")), false), (put_back(word("dela")), true)] {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let mut c = Clipboard::open().unwrap();
+                c.put(content).unwrap();
+                tx.send(()).unwrap();
+                c.serve(Duration::from_millis(600));
+            });
+            rx.recv().unwrap();
+            assert!(!there().is_empty());
+            std::thread::sleep(Duration::from_millis(1200));
+            assert_eq!(!there().is_empty(), stays);
+        }
     }
 }

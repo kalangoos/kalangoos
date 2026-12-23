@@ -90,13 +90,14 @@ pub fn paste_text(text: &str, target: Target) {
         return;
     }
     let words = text.clone();
+    let shell_terminal = target.over && shell_terminal_in_use();
     let keys = move || {
         // (again: the clipboard took a moment to be read)
         let (window, app) = window_in_use();
         if window != target.window {
             return Err(Why::Elsewhere);
         }
-        paste(!target.over && crate::clipboard::is_terminal(&app)).map_err(Why::Failed)
+        paste(shell_terminal || !target.over && crate::clipboard::is_terminal(&app)).map_err(Why::Failed)
     };
     crate::clipboard_lend::lend(&text, keys, move |l| {
         if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
@@ -114,7 +115,7 @@ pub fn writable(text: &str, target: Target) -> Option<String> {
         keep(text, Why::Elsewhere);
         return None;
     }
-    Some(clean(text, !target.over && runs_lines(&window_in_use().1)))
+    Some(clean(text, if target.over { shell_terminal_in_use() } else { runs_lines(&window_in_use().1) }))
 }
 
 /// A window where a line break may run what came before it: a terminal, by its usual names, or one that is not known.
@@ -137,14 +138,28 @@ fn clean(text: &str, one_line: bool) -> String {
         .collect()
 }
 
-/// A panel of the shell has the keyboard.
-fn shell_field_in_use() -> bool {
+/// The panel of the shell that has the keyboard.
+fn shell_panel_in_use() -> Option<gtk::Window> {
     use gtk::prelude::*;
     use gtk4_layer_shell::LayerShell;
     if !gtk::is_initialized() {
-        return false;
+        return None;
     }
-    gtk::Window::list_toplevels().iter().filter_map(|w| w.downcast_ref::<gtk::Window>()).any(|w| w.is_active() && w.is_layer_window())
+    gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).find(|w| w.is_active() && w.is_layer_window())
+}
+
+fn shell_field_in_use() -> bool {
+    shell_panel_in_use().is_some()
+}
+
+/// The panel of the shell that has the keyboard is a terminal (the drop-down one): a line break runs the line there too.
+fn shell_terminal_in_use() -> bool {
+    shell_panel_in_use().is_some_and(|w| has_a_terminal(gtk::prelude::Cast::upcast_ref(&w)))
+}
+
+fn has_a_terminal(w: &gtk::Widget) -> bool {
+    use gtk::prelude::*;
+    w.is::<vte4::Terminal>() || std::iter::successors(w.first_child(), |c| c.next_sibling()).any(|c| has_a_terminal(&c))
 }
 
 /// The window in use and its app id (none and empty: there is none, or it is not known).
@@ -289,5 +304,20 @@ mod tests {
             assert!(runs_lines(a), "{a}");
         }
         assert!(!runs_lines("os.kalango.Editor") && !runs_lines("firefox"));
+    }
+
+    /// The drop-down terminal is a panel of the shell too: a line break in it runs the line.
+    #[test]
+    fn a_panel_gtk_with_a_terminal_is_told_from_a_field() {
+        use gtk::prelude::*;
+        if !crate::gtk_test::started() {
+            return;
+        }
+        let (outer, inner) = (gtk::Box::default(), gtk::Overlay::new());
+        outer.append(&gtk::Entry::new());
+        outer.append(&inner);
+        assert!(!has_a_terminal(outer.upcast_ref()));
+        inner.set_child(Some(&vte4::Terminal::new()));
+        assert!(has_a_terminal(outer.upcast_ref()));
     }
 }
