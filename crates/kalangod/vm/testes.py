@@ -52,16 +52,22 @@ def parte_agente():
     r = v(c.call("tarefas.executar", {"programa": "sh", "argumentos": ["-c", "id -u; cat /proc/self/cgroup"]}))
     check("tarefa roda com o uid de quem pediu", r.get("saida", "").startswith("1000\n"), r)
     check("tarefa roda no cgroup dos agentes (cgroupfs)", "/kalango.slice/kalango-agentes.slice/kalango-tarefa-" in r.get("saida", "") and r.get("modo") == "cgroupfs", r)
-    # um processo dentro do cgroup dos agentes é reconhecido como agente pelo kalangod (regra por cgroup)
+    # nenhum soquete local de fora das pastas dela (Landlock ABI 9; antes, seccomp): nem o do kalangod. Que o cgroup dos
+    # agentes identifica quem chama fica em `parte_sistema`, com um processo posto nele pelo root
     r = v(c.call("tarefas.executar", {"programa": K, "argumentos": ["quem"]}))
-    check("tarefa é identificada pelo cgroup como agente nativo", '"regra": "agentes-nativos"' in r.get("saida", ""), r)
+    check("uma tarefa não alcança o soquete do kalangod", r.get("codigo") not in (0, None) and "regra" not in r.get("saida", ""), r)
     # regra do kernel: ~/.ssh fica fora do alcance mesmo estando dentro da casa (onde o Landlock deixaria)
     r = v(c.call("tarefas.executar", {"programa": "ls", "argumentos": ["/home/home/.ssh"]}))
     check("kernel bloqueia agente em ~/.ssh", r.get("codigo") != 0 and "Operation not permitted" in r.get("erros", ""), r)
     r = v(c.call("tarefas.executar", {"programa": "cat", "argumentos": ["/home/home/.local/share/kalango/cofre.json"]}))
-    check("kernel bloqueia agente no cofre de segredos", r.get("codigo") != 0 and "Operation not permitted" in r.get("erros", ""), r)
-    r = v(c.call("tarefas.executar", {"programa": "sh", "argumentos": ["-c", "echo x > /home/home/kalango-vm-teste.txt && cat /home/home/kalango-vm-teste.txt"]}))
-    check("agente escreve na própria casa", r.get("saida") == "x\n", r)
+    # (o Landlock nega primeiro, "Permission denied"; a guarda do kernel sozinha é vista abaixo, com o root, que não o tem)
+    check("kernel bloqueia agente no cofre de segredos", r.get("codigo") not in (0, None) and "segredo" not in r.get("saida", "") and any(x in r.get("erros", "") for x in ("Permission denied", "Operation not permitted")), r)
+    # a lista branca: um agente escreve nas pastas de trabalho, e não no resto da casa
+    os.makedirs("/home/home/Documentos", exist_ok=True)
+    r = v(c.call("tarefas.executar", {"programa": "sh", "argumentos": ["-c", "echo x > /home/home/Documentos/kalango-vm-teste.txt && cat /home/home/Documentos/kalango-vm-teste.txt"]}))
+    check("agente escreve nas pastas de trabalho", r.get("saida") == "x\n", r)
+    r = v(c.call("tarefas.executar", {"programa": "sh", "argumentos": ["-c", "echo x > /home/home/kalango-vm-fora.txt"]}))
+    check("e não no resto da casa", r.get("codigo") not in (0, None) and not os.path.exists("/home/home/kalango-vm-fora.txt"), r)
     # limites
     r = v(c.call("tarefas.executar", {"programa": "python3", "argumentos": ["-c", "x=bytearray(800*1024*1024)"], "memoria_mb": 128}))
     check("tarefa morre ao passar do limite de memória", r.get("estourou_memoria") is True and r.get("sinal") == 9, r)
@@ -72,13 +78,15 @@ def parte_agente():
     left = os.listdir("/sys/fs/cgroup/kalango.slice/kalango-agentes.slice")
     check("cgroups das tarefas removidos ao fim", not [d for d in left if d.startswith("kalango-tarefa-")], left)
     # operações de arquivo (auxiliar com uid 1000 + Landlock + seccomp, lançado por um kalangod root)
-    r = c.call("arquivos.escrever", {"caminho": "~/kalango-vm-arq.txt", "conteudo": "ok"})
-    st = os.stat("/home/home/kalango-vm-arq.txt") if os.path.exists("/home/home/kalango-vm-arq.txt") else None
+    r = c.call("arquivos.escrever", {"caminho": "~/Documentos/kalango-vm-arq.txt", "conteudo": "ok"})
+    st = os.stat("/home/home/Documentos/kalango-vm-arq.txt") if os.path.exists("/home/home/Documentos/kalango-vm-arq.txt") else None
     check("arquivos.escrever cria com o dono certo (auxiliar com seccomp)", not r["isError"] and st and st.st_uid == 1000, r)
     # nível total: root, sem Landlock, mas ainda agente → /etc/shadow bloqueado pelo kernel
     r = v(c.call("sistema.executar", {"programa": "sh", "argumentos": ["-c", "id -u; head -c 4 /etc/shadow"]}, aprovar=True))
     check("nível total roda como root", r.get("saida", "").startswith("0\n"), r)
     check("kernel bloqueia até root-agente em /etc/shadow", "Operation not permitted" in r.get("erros", ""), r)
+    r = v(c.call("sistema.executar", {"programa": "cat", "argumentos": ["/home/home/.local/share/kalango/cofre.json"]}, aprovar=True))
+    check("kernel bloqueia até root-agente no cofre de segredos", "Operation not permitted" in r.get("erros", "") and "segredo" not in r.get("saida", ""), r)
     time.sleep(2)
     tl = linha_do_tempo(c)
     bloq = [e for e in tl if e["tool"] == "auditoria.bloqueio"]
@@ -87,6 +95,125 @@ def parte_agente():
     check("auditoria de execução", any(e["tool"] == "auditoria.execucao" and "python3" in e["args"]["nome"] for e in tl), [e for e in tl if e["tool"] == "auditoria.execucao"][-3:])
     check("auditoria de escrita", any(e["tool"] == "auditoria.escrita" and e["args"]["nome"] == "kalango-vm-teste.txt" for e in tl))
     return c
+
+def parte_pastas():
+    """Como uid 1000: o que a pessoa deixou no caminho (pasta, link, FIFO, outro nome de um arquivo) não leva o kalangod a gravar, criar ou dar nada como root."""
+    import http.server, shutil, struct
+    casa, estado = "/home/home", "/home/home/.local/state/kalango"
+    def troca_por_link(nome, alvo):
+        os.makedirs(estado, exist_ok=True)
+        if os.path.lexists(f"{estado}/{nome}"): shutil.rmtree(f"{estado}/{nome}")
+        os.symlink(alvo, f"{estado}/{nome}")
+    c = Cliente(); c.s.settimeout(90)
+    # (o que uma versão antiga, ou um desligamento no meio, deixou: do root, em pastas dela; o dentro.sh os criou)
+    sobras = [(p, os.lstat(p)) for p in (f"{estado}/{n}/123-1" for n in ("importar", "vm-copias"))]
+    # o navegador dos agentes: as pastas com os nomes que ele usava já existem, com um link no lugar do registro de erros
+    pid = struct.unpack("3i", c.s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+    for n in range(1, 6):
+        os.makedirs(f"/tmp/kalango-navegador-vivo-{pid}-{n}"); os.symlink("/etc/vm-prova-navegador", f"/tmp/kalango-navegador-vivo-{pid}-{n}/moli.err")
+    r = c.rpc("kalango/navegador", {"acao": "html", "conteudo": "<h1>ola</h1>"}); (r.get("result") or {}).pop("foto", None)
+    check("o navegador não grava como root por uma pasta da pessoa em /tmp", not os.path.exists("/etc/vm-prova-navegador"), r)
+    if os.environ.get("VM_MOLI"):
+        check("o navegador abre a página", bool(r.get("result")), r)
+        ds = [d for d in os.listdir("/tmp") if d.startswith("kalango-navegador-vivo-") and not d.startswith(f"kalango-navegador-vivo-{pid}-")] or [f"kalango-navegador-vivo-{pid}-1"]
+        st = os.stat(f"/tmp/{ds[0]}")
+        check("a pasta do navegador é da pessoa, 0700, com um nome imprevisível", len(ds) == 1 and st.st_uid == 1000 and st.st_mode & 0o777 == 0o700 and not ds[0].startswith(f"kalango-navegador-vivo-{pid}-"), ds)
+        c.rpc("kalango/navegador", {"acao": "fechar"})
+        check("a pasta do navegador some ao fechar", not os.path.exists(f"/tmp/{ds[0]}"), ds)
+        # o navegador dos agentes (web.ler), numa página desta máquina
+        class Pagina(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(b"<h1>pagina de prova</h1>")
+            def log_message(self, *a): pass
+        s = http.server.HTTPServer(("127.0.0.1", 0), Pagina); threading.Thread(target=s.serve_forever, daemon=True).start()
+        for n in range(1, 6): os.makedirs(f"/tmp/kalango-navegador-{pid}-{n}", exist_ok=True)
+        r = c.call("web.ler", {"url": f"http://127.0.0.1:{s.server_port}/"}); s.shutdown()
+        check("o navegador dos agentes lê a página", not r["isError"] and "pagina de prova" in str(r), r)
+        sobrou = [d for d in os.listdir("/tmp") if d.startswith("kalango-navegador-") and not d.startswith(("kalango-navegador-vivo-", f"kalango-navegador-{pid}-"))]
+        check("nada sobra do navegador dos agentes", sobrou == [], sobrou)
+    # um arquivo que sai de uma máquina virtual
+    copiar = lambda nome: c.call("vm.copiar_arquivo", {"id": "x", "de": "/x", "para": f"{casa}/Documentos/{nome}", "sentido": "da_maquina"}, aprovar=True)
+    os.makedirs(f"{casa}/Documentos", exist_ok=True)
+    r = copiar("vm-copia-1.txt"); p = f"{casa}/Documentos/vm-copia-1.txt"
+    check("um arquivo que sai da máquina chega, com o dono certo", os.path.exists(p) and open(p).read() == "copiado" and os.stat(p).st_uid == 1000, r)
+    check("nada sobra da cópia", os.listdir(f"{estado}/vm-copias") == ["123-1"], os.listdir(f"{estado}/vm-copias"))
+    open(f"{casa}/Documentos/vm-outro.txt", "w").write("fica"); os.link(f"{casa}/Documentos/vm-outro.txt", f"{casa}/Documentos/vm-copia-3.txt")
+    r = copiar("vm-copia-3.txt"); check("a cópia não grava por outro nome do mesmo arquivo", open(f"{casa}/Documentos/vm-outro.txt").read() == "fica", r)
+    os.mkfifo(f"{casa}/Documentos/vm-copia-4.txt"); t0 = time.time(); r = copiar("vm-copia-4.txt")
+    check("a cópia não espera por um FIFO no destino", time.time() - t0 < 30, (time.time() - t0, r))
+    # a pasta da cópia trocada por um link enquanto o VirtualDesk grava (o de mentira demora com este nome)
+    trocas = []
+    def troca():
+        for _ in range(600):
+            for d in [d for d in os.listdir(f"{estado}/vm-copias") if d != "123-1"]:
+                os.rename(f"{estado}/vm-copias/{d}", f"{estado}/vm-copias-longe"); os.symlink("/etc/vm-prova-copias", f"{estado}/vm-copias/{d}"); trocas.append(d); return
+            time.sleep(0.01)
+    th = threading.Thread(target=troca); th.start(); r = copiar("vm-lenta.txt"); th.join()
+    check("a pasta da cópia trocada durante o uso não leva a gravar como root", trocas and os.listdir("/etc/vm-prova-copias") == [] and os.stat("/etc/vm-prova-copias").st_uid == 0, (trocas, r))
+    for d in trocas:
+        if os.path.islink(f"{estado}/vm-copias/{d}"): os.remove(f"{estado}/vm-copias/{d}")
+    # uma pasta fora das de trabalho, que a pessoa concedeu
+    g = f"{casa}/vm-concedida"; os.makedirs(g)
+    r = c.call("tarefas.pedir_pasta", {"pasta": g}, aprovar=True); check("a pessoa concede uma pasta", not r["isError"], r)
+    r = c.call("vm.copiar_arquivo", {"id": "x", "de": "/x", "para": f"{g}/a.txt", "sentido": "da_maquina"}, aprovar=True)
+    check("a cópia de uma máquina chega a uma pasta concedida, com o dono certo", os.path.exists(f"{g}/a.txt") and open(f"{g}/a.txt").read() == "copiado" and os.stat(f"{g}/a.txt").st_uid == 1000, r)
+    antes = os.stat("/etc/vm-prova-copias").st_mtime_ns
+    os.rename(f"{estado}/vm-copias", f"{estado}/vm-copias-antes"); troca_por_link("vm-copias", "/etc/vm-prova-copias")
+    r = copiar("vm-copia-2.txt")
+    check("a cópia de uma máquina não cria pastas do root por um link", os.stat("/etc/vm-prova-copias").st_mtime_ns == antes, r)
+    # o que vem de outro sistema
+    def importa(quem="ana", durante=lambda: None):
+        r = c.call("importar.copiar", {"dispositivo": os.environ["VM_DISCO"], "usuario": quem}, aprovar=True)
+        durante()
+        for _ in range(600):
+            e = v(c.call("importar.estado"))
+            if e.get("fase") == "terminou": break
+            time.sleep(0.1)
+        return r, e
+    r = importa(); d = f"{casa}/Documentos"
+    ok = os.path.exists(f"{d}/sub/carta.txt")
+    check("os arquivos de outro sistema chegam, da pessoa", ok and all(os.stat(x).st_uid == 1000 for x in (f"{d}/sub", f"{d}/sub/carta.txt")), r)
+    check("um dispositivo do outro disco não é criado na casa", ok and not os.path.lexists(f"{d}/disco"), r)
+    check("um link do outro disco para fora dele não traz arquivos deste computador", not os.path.exists(f"{casa}/Imagens/segredo.txt"), r)
+    check("nada sobra da importação", os.listdir(f"{estado}/importar") == ["123-1"], os.listdir(f"{estado}/importar"))
+    # a pasta Documentos dela é outra, concedida; e já há lá um FIFO com o nome de um arquivo que vem
+    os.makedirs(f"{casa}/.config", exist_ok=True); open(f"{casa}/.config/user-dirs.dirs", "w").write('XDG_DOCUMENTS_DIR="$HOME/vm-concedida"\n')
+    os.mkfifo(f"{g}/fila.txt"); r = importa()
+    ok = os.path.exists(f"{g}/sub/carta.txt") and os.stat(f"{g}/sub/carta.txt").st_uid == 1000
+    check("a importação chega a uma pasta concedida, com o dono certo, e não espera por um FIFO", ok and r[1].get("fase") == "terminou", r)
+    os.remove(f"{casa}/.config/user-dirs.dirs"); os.mkfifo(f"{casa}/.config/user-dirs.dirs")
+    t0 = time.time(); r = importa(); check("um FIFO no lugar das preferências dela não prende a importação", time.time() - t0 < 30 and r[1].get("fase") == "terminou", r)
+    os.remove(f"{casa}/.config/user-dirs.dirs")
+    # a pasta do root, durante o uso, levada para o lugar em que os comandos dela têm os caches
+    cache = f"{casa}/.cache"; do_root = []
+    if os.path.lexists(cache): os.rename(cache, f"{casa}/vm-cache-antes")
+    def leva():
+        for _ in range(3000):
+            novas = [d for d in os.listdir(f"{estado}/importar") if d != "123-1"]
+            if novas and os.path.isdir(f"{estado}/importar/{novas[0]}"):
+                os.rename(f"{estado}/importar", cache); os.rename(f"{cache}/{novas[0]}", f"{cache}/kalango-agentes")
+                do_root.append(os.stat(f"{cache}/kalango-agentes").st_uid); r = c.call("tarefas.executar", {"programa": "true"})
+                st = os.stat(f"{cache}/kalango-agentes") if os.path.exists(f"{cache}/kalango-agentes") else None
+                do_root.append((st.st_uid, st.st_mode & 0o777) if st else None); do_root.append(r); return
+            time.sleep(0.002)
+    r = importa("bia", leva)
+    check("uma pasta do root nunca passa a ser da pessoa", do_root[:2] == [0, (0, 0o700)], (do_root, r))
+    check("sem uma pasta de cache dela, o comando ainda roda", len(do_root) == 3 and not do_root[2]["isError"], do_root)
+    os.rename(cache, f"{casa}/vm-cache-levado"); os.makedirs(f"{estado}/importar")
+    # FIFO e outro nome de um arquivo no lugar dos que o kalangod grava na pasta de cache
+    c.call("tarefas.executar", {"programa": "true"}); cargos = [f"{cache}/kalango-agentes/{d}/cargo/config.toml" for d in os.listdir(f"{cache}/kalango-agentes")]
+    check("a pasta de cache é feita de novo, dela", len(cargos) == 1 and os.stat(cargos[0]).st_uid == 1000, cargos)
+    for f in cargos: os.remove(f); os.link(f"{casa}/Documentos/vm-outro.txt", f)
+    r = c.call("tarefas.executar", {"programa": "true"}); check("os ajustes do cache não são gravados por outro nome de um arquivo", open(f"{casa}/Documentos/vm-outro.txt").read() == "fica" and not r["isError"], r)
+    for f in cargos: os.remove(f); os.mkfifo(f)
+    t0 = time.time(); r = c.call("tarefas.executar", {"programa": "true"}); check("um FIFO no cache não prende o kalangod", time.time() - t0 < 30 and not r["isError"], r)
+    for f in cargos: os.remove(f)
+    agora = [f"{casa}/vm-cache-levado/123-1", f"{estado}/vm-copias-antes/123-1"]
+    check("o que uma versão antiga deixou continua do root, como estava", all((a.st_uid, a.st_mode, a.st_ino) == (b.st_uid, b.st_mode, b.st_ino) == (0, a.st_mode, a.st_ino) for (_, a), b in zip(sobras, map(os.lstat, agora))), agora)
+    r = importa()
+    troca_por_link("importar", "/etc/vm-prova-importar")
+    r = importa(); st = os.stat("/etc/vm-prova-importar")
+    check("a importação não dá à pessoa uma pasta do root por um link", st.st_uid == 0 and os.listdir("/etc/vm-prova-importar") == [], (st, r))
 
 def parte_programas():
     """Como uid 1000: o que a pessoa (e portanto um agente) consegue gravar não roda como root nem responde pelo sistema."""
@@ -143,39 +270,180 @@ def parte_programas():
 
 def prepara_pacotes():
     """Como root, antes de tudo: um repositório local, para o apt de verdade sem rede."""
-    r = "/srv/vm-repo"; os.makedirs(r, exist_ok=True)
-    def faz(nome, versao, extra=""):
+    r = "/srv/vm-repo"; r2 = "/srv/vm-repo2"; os.makedirs(r, exist_ok=True); os.makedirs(r2, exist_ok=True)
+    def faz(nome, versao, extra="", arquivos=None, depois=None, r=r):
         d = f"/srv/vm-{nome}_{versao}"; os.makedirs(f"{d}/DEBIAN")
+        for f, texto in (arquivos or {}).items():
+            os.makedirs(os.path.dirname(d + f), exist_ok=True); open(d + f, "w").write(texto)
+        if any(f.startswith("/etc/") for f in arquivos or {}): open(f"{d}/DEBIAN/conffiles", "w").write("".join(f"{f}\n" for f in arquivos))
+        if depois: open(f"{d}/DEBIAN/postinst", "w").write(f"#!/bin/sh\n{depois}\n"); os.chmod(f"{d}/DEBIAN/postinst", 0o755)
         open(f"{d}/DEBIAN/control", "w").write(f"Package: {nome}\nVersion: {versao}\nArchitecture: all\nMaintainer: t <t@example.invalid>\n{extra}Description: t\n")
         subprocess.run(["dpkg-deb", "--root-owner-group", "-b", d, f"{r}/{nome}_{versao}.deb"], capture_output=True, check=True)
-    faz("vm-um", "1.0"); faz("vm-um", "2.0"); faz("vm-briga", "1.0", "Conflicts: vm-um\n")
+    faz("vm-um", "1.0"); faz("vm-um", "2.0"); faz("vm-briga", "1.0", "Conflicts: vm-um\n"); faz("vm-usa", "1.0", "Depends: vm-um\n")
     faz("vm-oferecea", "1.0", "Provides: vm-virtual\n"); faz("vm-ofereceb", "1.0", "Provides: vm-virtual\n"); faz("vm-mais++", "1.0")
-    pk = subprocess.run(["dpkg-scanpackages", "-m", "."], cwd=r, capture_output=True, text=True, check=True).stdout
-    open(f"{r}/Packages", "w").write(pk)
+    # um que ocupa o lugar de outro, um com arquivo de configuração, um que demora, um que falha enquanto /run/vm-falha existe
+    faz("vm-velho", "1.0", arquivos={"/usr/share/vm-velho/a": "a"}); faz("vm-novo", "1.0", "Replaces: vm-velho\n", {"/usr/share/vm-velho/a": "b"})
+    # um que diz numa linha de continuação que ocupa o lugar, e um de que o índice do repositório não diz nada (lido mais abaixo)
+    faz("vm-dobra", "1.0", "Replaces: vm-nada,\n vm-velho\n", {"/usr/share/vm-velho/a": "c"}); faz("vm-mente", "1.0", "Replaces: vm-velho\n", {"/usr/share/vm-velho/a": "d"})
+    faz("vm-conf", "1.0", arquivos={"/etc/vm-conf.conf": "um\n"}); faz("vm-conf", "2.0", arquivos={"/etc/vm-conf.conf": "dois\n"})
+    faz("vm-lento", "1.0", depois="sleep 4; date +%s%N > /run/vm-lento"); faz("vm-meio", "1.0", depois="test ! -e /run/vm-falha")
+    faz("vm-fora", "1.0", r=r2)
+    for x in (r, r2):
+        open(f"{x}/Packages", "w").write(subprocess.run(["dpkg-scanpackages", "-m", "."], cwd=x, capture_output=True, text=True, check=True).stdout)
+    blocos = open(f"{r}/Packages").read().split("\n\n")
+    open(f"{r}/Packages", "w").write("\n\n".join("\n".join(l for l in b.split("\n") if not l.startswith("Replaces:")) if b.strip().startswith("Package: vm-mente\n") else b for b in blocos))
+    # (uma versão que o repositório passa a ter durante um teste, escrita por quem testa)
+    os.makedirs("/srv/vm-depois"); faz("vm-um", "3.0", r="/srv/vm-depois")
+    open("/srv/vm-depois/Packages", "w").write(subprocess.run(["dpkg-scanpackages", "-m", "vm-depois"], cwd="/srv", capture_output=True, text=True, check=True).stdout.replace("vm-depois/", "../vm-depois/"))
     f = "/etc/apt/sources.list.d/vm.list"; open(f, "w").write(f"deb [trusted=yes] file:{r} ./\n")
     o = subprocess.run(["apt-get", "update", "-o", f"Dir::Etc::sourcelist={f}", "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=0"], capture_output=True, text=True)
     check("o repositório local existe para o apt", "vm-um" in subprocess.run(["apt-cache", "policy", "vm-um"], capture_output=True, text=True).stdout, o.stdout + o.stderr)
 
 def parte_pacotes():
-    """Como uid 1000, com o apt de verdade: só nomes e versões exatos, e instalar não remove."""
+    """Como uid 1000, com o apt de verdade: só nomes e versões exatos, e roda só o que a pessoa viu e aprovou."""
     c = Cliente()
     def versao(n):
         o = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}${Version}", n], capture_output=True, text=True).stdout
         return o[3:] if o.startswith("ii") else None
-    def recusa(nome, args, motivo="invalid"):
-        r = c.call(nome, args, aprovar=True); return r["isError"] and motivo in str(r), r
+    def olha_e_aprova(nome, enquanto=None, sempre=False, visto=None):
+        for _ in range(2400):
+            p = [p for p in Cliente().rpc("kalango/pendentes")["result"] if p["tool"] == nome]
+            if p:
+                if enquanto: enquanto()
+                if visto is not None: visto.update(p[0])
+                subprocess.run([K, "aprovar", str(p[0]["id"])] + ["--sempre"] * sempre, capture_output=True); return p[0]
+            time.sleep(0.05)
+        return {}
+    def pede(nome, args, enquanto=None, sempre=False):
+        """Pede, guarda o que a pessoa veria, faz `enquanto` com o pedido na tela e aprova."""
+        visto = {}
+        threading.Thread(target=olha_e_aprova, args=(nome, enquanto, sempre, visto), daemon=True).start()
+        return Cliente().call(nome, args), visto
+    def cartao(visto, o): return sorted((visto.get("cartao") or {}).get(o, []))
+    def recusa(nome, args): # (antes de perguntar: ninguém aprova aqui)
+        t0 = time.time(); r = c.call(nome, args); return r["isError"] and time.time() - t0 < 30, r
+    linhas = str(v(c.call("linha_do_tempo.listar", {"limite": 50})))
+    check("uma volta a um ponto que o kalangod não terminou fica na Linha do tempo, e a cópia do /etc some", "p-vm" in linhas and "p-antes" in linhas and not os.path.exists("/var/lib/kalango/restaurando/p-vm"), linhas[:600])
     for n in ("vm+um", "vm-u.", "vm-um-", "vm-um+", "vm-virtual", "vm-nada"):
-        ok, r = recusa("pacotes.instalar", {"nomes": [n]}, "invalid name"); check(f"pacotes.instalar recusa {n}", ok and versao("vm-um") is None, r)
-    r = c.call("pacotes.instalar", {"nomes": ["vm-um:all", "vm-mais++"]}, aprovar=True)
+        ok, r = recusa("pacotes.instalar", {"nomes": [n]}); check(f"pacotes.instalar recusa {n}", ok and "invalid name" in str(r) and versao("vm-um") is None, r)
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-um:all", "vm-mais++"]})
     check("instala pelo nome exato (nome:arquitetura e nome com +)", not r["isError"] and versao("vm-um") == "2.0" and versao("vm-mais++") == "1.0", r)
+    check("o cartão diz o que o apt vai instalar", cartao(card, "instala") == ["vm-mais++ 1.0", "vm-um 2.0"] and card.get("no_always") is False, card)
     for x in ("vm-um=1.0-", "vm-um=1.0+", "vm-um=3.0", "vm-u.=1.0"):
-        ok, r = recusa("pacotes.versoes", {"versoes": [x]}); check(f"pacotes.versoes recusa {x}", ok and versao("vm-um") == "2.0", r)
-    r = c.call("pacotes.versoes", {"versoes": ["vm-um=1.0"]}, aprovar=True)
-    check("pacotes.versoes troca pela versão exata", not r["isError"] and versao("vm-um") == "1.0", r)
-    ok, r = recusa("pacotes.instalar", {"nomes": ["vm-briga"]}, "remove")
-    check("instalar nunca remove outro pacote", ok and versao("vm-um") == "1.0" and versao("vm-briga") is None, r)
+        ok, r = recusa("pacotes.versoes", {"versoes": [x]}); check(f"pacotes.versoes recusa {x}", ok and "invalid" in str(r) and versao("vm-um") == "2.0", r)
+    r, card = pede("pacotes.versoes", {"versoes": ["vm-um=1.0"]})
+    check("pacotes.versoes troca pela versão exata, e o cartão diz", not r["isError"] and versao("vm-um") == "1.0" and cartao(card, "muda") == ["vm-um 2.0 → 1.0"], (r, card))
+    ok, r = recusa("pacotes.instalar", {"nomes": ["vm-briga"]})
+    check("instalar nunca remove outro pacote: recusa e diz qual sairia", ok and "vm-um" in str(r) and versao("vm-um") == "1.0" and versao("vm-briga") is None, r)
+
+    # o que se aprova e o que roda
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-usa"]}, lambda: pede("pacotes.remover", {"nomes": ["vm-um"]}))
+    check("se os pacotes mudam enquanto a pessoa lê, o pedido aprovado não roda", r["isError"] and cartao(card, "instala") == ["vm-usa 1.0"] and versao("vm-um") is None and versao("vm-usa") is None, (r, card))
+    pede("pacotes.instalar", {"nomes": ["vm-usa"]})
+    r, card = pede("pacotes.remover", {"nomes": ["vm-um"]})
+    check("remover mostra também o que sai junto, sem Sempre", not r["isError"] and versao("vm-usa") is None and cartao(card, "remove") == ["vm-um 2.0", "vm-usa 1.0"] and card.get("no_always") is True, (r, card))
+    r, card = pede("linha_do_tempo.desfazer", {"id": v(r).get("registro", 0)})
+    check("desfazer mostra o que o apt vai fazer, e traz também o que saiu junto", not r["isError"] and cartao(card, "instala") == ["vm-um 2.0", "vm-usa 1.0"] and versao("vm-um") == "2.0" and versao("vm-usa") == "1.0", (r, card))
+    r = c.call("pontos.criar", {"descricao": "vm"}, aprovar=True); ponto = (v(r).get("ponto") or {}).get("id", "")
+    time.sleep(1.1); desde = int(time.time())
+    pede("pacotes.remover", {"nomes": ["vm-um"]}); r, _ = pede("pacotes.instalar", {"nomes": ["vm-briga"]})
+    check("(o pacote que conflita entra depois que o outro sai)", versao("vm-um") is None and versao("vm-briga") == "1.0", r)
+    r, card = pede("linha_do_tempo.desfazer_desde", {"desde": desde})
+    check("desfazer vários: cada passo conta com o anterior, e há remoção, então sem Sempre", not r["isError"] and not v(r).get("falhas") and cartao(card, "remove") == ["vm-briga 1.0"]
+          and cartao(card, "instala") == ["vm-um 2.0", "vm-usa 1.0"] and not cartao(card, "erros") and card.get("no_always") is True and versao("vm-um") == "2.0" and versao("vm-briga") is None, (r, card))
+    time.sleep(1.1); desde = int(time.time())
+    r, card = pede("linha_do_tempo.desfazer_desde", {"desde": desde}, lambda: pede("pacotes.instalar", {"nomes": ["vm-oferecea"]}))
+    check("o que foi feito depois do pedido não é desfeito por ele", versao("vm-oferecea") == "1.0" and not v(r).get("desfeitos"), (r, card))
+    pede("pacotes.remover", {"nomes": ["vm-um"]}); pede("pacotes.instalar", {"nomes": ["vm-briga"]})
+    r, card = pede("pontos.restaurar", {"id": ponto})
+    check("voltar a um ponto mostra os pacotes e faz só aquilo", not r["isError"] and cartao(card, "remove") == ["vm-briga 1.0", "vm-oferecea 1.0"] and cartao(card, "instala") == ["vm-um 2.0", "vm-usa 1.0"]
+          and card.get("no_always") is True and versao("vm-um") == "2.0" and versao("vm-briga") is None and versao("vm-oferecea") is None, (r, card))
+    def raiz(script): return v(Cliente().call("sistema.executar", {"programa": "sh", "argumentos": ["-c", script]}, aprovar=True))
+    def atualiza(f): return f"apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/{f} -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0"
+    def registro(r): return int((str(r).split("undo #") + ["0"])[1].split()[0])
+
+    # de onde vem, o que some sem o apt dizer, e o que uma instalação interrompida deixou
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-velho"]})
+    check("o cartão diz de que repositório vem o que não é do Ubuntu", not r["isError"] and cartao(card, "de_fora") == ["vm-velho (/srv/vm-repo)"], (r, card))
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-novo"]})
+    check("um pacote que ocupa o lugar de outro é mostrado como remoção, sem Sempre", cartao(card, "substitui") == ["vm-velho 1.0 (vm-novo)"] and card.get("no_always") is True, (r, card))
+    check("e o resultado diz o que sumiu", versao("vm-velho") is None and versao("vm-novo") == "1.0" and v(r).get("sumiram") == ["vm-velho:all 1.0"], r)
+    r, card = pede("linha_do_tempo.desfazer", {"id": v(r).get("registro", 0)})
+    check("desfazer traz de volta o que sumiu", not r["isError"] and versao("vm-velho") == "1.0" and versao("vm-novo") is None, (r, card))
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-dobra"]})
+    check("também quando o campo continua na linha de baixo", cartao(card, "substitui") == ["vm-velho 1.0 (vm-dobra)"] and card.get("no_always") is True and versao("vm-velho") is None, (r, card))
+    # o que o repositório não diz: o "Sempre" não vale, e o que sai sem estar no cartão é dito na hora, com a volta na mão
+    pede("pacotes.remover", {"nomes": ["vm-dobra"]})
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-mente"]}, sempre=True)
+    check("(o Sempre é oferecido quando nada diz que algo sai)", not r["isError"] and card.get("no_always") is False, (r, card))
+    pede("pacotes.remover", {"nomes": ["vm-mente"]}); r = c.call("pacotes.instalar", {"nomes": ["vm-mente"]})
+    check("com o Sempre, e nada a tirar de ninguém, instala sem perguntar", not r["isError"] and versao("vm-mente") == "1.0", r)
+    pede("pacotes.remover", {"nomes": ["vm-mente"]}); pede("pacotes.instalar", {"nomes": ["vm-velho"]})
+    ok, r = recusa("pacotes.instalar", {"nomes": ["vm-mente"]})
+    check("o Sempre não deixa pegar os arquivos de outro pacote, mesmo que o repositório não diga", ok and "vm-velho" in str(r) and versao("vm-velho") == "1.0" and versao("vm-mente") is None, r)
+    aviso = {}; th = threading.Thread(target=lambda: aviso.update(olha_e_aprova("linha_do_tempo.desfazer"))); th.start()
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-mente"]}); th.join()
+    check("depois disso a pessoa é perguntada de novo", bool(card) and v(r).get("fora_do_cartao") == ["vm-velho:all 1.0"], (r, card))
+    check("e o que saiu sem estar no cartão é dito na hora, e volta", "vm-velho" in aviso.get("reason", "") and aviso.get("no_always") is True and v(r).get("posto_de_volta") is True and versao("vm-velho") == "1.0" and versao("vm-mente") is None, (r, aviso))
+    raiz("touch /run/vm-falha"); r, card = pede("pacotes.instalar", {"nomes": ["vm-meio"]}); raiz("rm /run/vm-falha")
+    check("uma instalação que para no meio é um erro, com o registro que volta atrás", r["isError"] and registro(r) > 0, r)
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-oferecea"]})
+    check("o que ficou pela metade aparece no cartão antes de terminar", cartao(card, "termina") == ["vm-meio 1.0"] and versao("vm-meio") == "1.0" and card.get("no_always") is True, (r, card))
+    # um arquivo de configuração que a pessoa mudou fica como está, e o pacote não fica pela metade
+    pede("pacotes.versoes", {"versoes": ["vm-conf=1.0"]}); raiz("echo meu > /etc/vm-conf.conf")
+    r, _ = pede("pacotes.versoes", {"versoes": ["vm-conf=2.0"]})
+    check("um arquivo de configuração mudado pela pessoa fica, e a atualização termina", not r["isError"] and versao("vm-conf") == "2.0" and open("/etc/vm-conf.conf").read() == "meu\n", r)
+
+    # as listas de pacotes: buscar espera a vez, e o que chega depois da aprovação não entra
+    antes = {}
+    def busca():
+        for _ in range(400):
+            if subprocess.run(["pgrep", "-f", "vm-lento.postinst"], capture_output=True).returncode == 0: break
+            time.sleep(0.05)
+        antes["comecou"] = time.time_ns(); Cliente().call("atualizacoes.verificar", aprovar=True); antes["voltou"] = time.time_ns()
+    th = threading.Thread(target=busca); th.start(); r, _ = pede("pacotes.instalar", {"nomes": ["vm-lento"]}); th.join()
+    fim = int(open("/run/vm-lento").read()) if os.path.exists("/run/vm-lento") else 0
+    check("buscar as listas espera a instalação em curso", not r["isError"] and antes["comecou"] < fim < antes["voltou"], (antes, fim, r))
+    pede("pacotes.remover", {"nomes": ["vm-um"]})
+    r, card = pede("pacotes.instalar", {"nomes": ["vm-um"]}, lambda: raiz(f"cat /srv/vm-depois/Packages >> /srv/vm-repo/Packages; {atualiza('vm.list')}"))
+    check("uma versão que aparece enquanto a pessoa lê não é instalada", r["isError"] and cartao(card, "instala") == ["vm-um 2.0"] and versao("vm-um") is None, (r, card))
+
+    # voltar a um ponto que tinha outro repositório
+    raiz(f"echo 'deb [trusted=yes] file:/srv/vm-repo2 ./' > /etc/apt/sources.list.d/vm2.list; {atualiza('vm2.list')}")
+    pede("pacotes.instalar", {"nomes": ["vm-fora"]}); r = c.call("pontos.criar", {"descricao": "vm2"}, aprovar=True); ponto2 = (v(r).get("ponto") or {}).get("id", "")
+    pede("pacotes.remover", {"nomes": ["vm-fora"]}); raiz("rm /etc/apt/sources.list.d/vm2.list; touch /etc/vm-a-mais")
+    r, card = pede("pontos.restaurar", {"id": ponto2}); etc = (card.get("cartao") or {}).get("etc") or {}
+    check("voltar a um ponto com outro repositório usa o dele", not r["isError"] and versao("vm-fora") == "1.0" and os.path.exists("/etc/apt/sources.list.d/vm2.list"), (r, card))
+    check("e o cartão diz os arquivos do /etc", "/etc/vm-a-mais" in etc.get("apaga", []) and "/etc/apt/sources.list.d/vm2.list" in etc.get("recria", []) and not os.path.exists("/etc/vm-a-mais"), etc)
+    volta = v(r).get("registro", 0)
+    ok, r = recusa("linha_do_tempo.desfazer_desde", {"desde": desde})
+    check("um ponto junto com outras mudanças: recusa antes de perguntar, e nada muda", ok and "in parts" in str(r) and versao("vm-fora") == "1.0", r)
+    pede("pacotes.remover", {"nomes": ["vm-fora"]}); raiz("rm /etc/apt/sources.list.d/vm2.list; rm -f /var/lib/apt/lists/*vm-repo2*; echo fica > /etc/vm-a-mais")
+    ok, r = recusa("pontos.restaurar", {"id": ponto2})
+    check("um ponto a que os pacotes não podem voltar: recusa antes de perguntar, e o /etc fica", ok and os.path.exists("/etc/vm-a-mais") and not os.path.exists("/etc/apt/sources.list.d/vm2.list"), r)
+    r = c.call("pontos.restaurar", {"id": ponto2, "so_plano": True}, aprovar=True); check("e o plano diz por quê", "vm-fora" in str(v(r).get("impossivel")), r)
+    # e um que falha no meio
+    pede("pacotes.remover", {"nomes": ["vm-meio"]}); pede("pacotes.instalar", {"nomes": ["vm-ofereceb"]})
+    pede("pacotes.instalar", {"nomes": ["vm-meio"]}); r = c.call("pontos.criar", {"descricao": "vm3"}, aprovar=True); ponto3 = (v(r).get("ponto") or {}).get("id", "")
+    pede("pacotes.remover", {"nomes": ["vm-meio"]}); raiz("touch /run/vm-falha; echo depois > /etc/vm-a-mais")
+    r, card = pede("pontos.restaurar", {"id": ponto3}); raiz("rm -f /run/vm-falha")
+    check("se um passo falha, o /etc volta a ser o de antes e o erro diz como voltar atrás", r["isError"] and registro(r) > 0 and open("/etc/vm-a-mais").read() == "depois\n", r)
+    r, card = pede("linha_do_tempo.desfazer", {"id": registro(r)})
+    check("e o registro dele desfaz o que ficou feito", not r["isError"] and versao("vm-meio") is None and open("/etc/vm-a-mais").read() == "depois\n", (r, card))
+    sobra = raiz("ls -d /var/lib/kalango/apt-* /var/lib/kalango/restaurando/* 2>/dev/null").get("saida", "?")
+    check("a simulação não deixa arquivos", sobra.strip() == "", sobra)
+
+def identifica_pelo_cgroup():
+    """Como root: um processo da pessoa posto no cgroup dos agentes é reconhecido como agente pelo kalangod."""
+    g = "/sys/fs/cgroup/kalango.slice/kalango-agentes.slice/vm-quem"; os.makedirs(g, exist_ok=True)
+    def entra(): open(f"{g}/cgroup.procs", "w").write("0"); os.setgroups([]); os.setgid(1000); os.setuid(1000)
+    de_fora = subprocess.run([K, "quem"], preexec_fn=lambda: (os.setgroups([]), os.setgid(1000), os.setuid(1000)), capture_output=True, text=True)
+    r = subprocess.run([K, "quem"], preexec_fn=entra, capture_output=True, text=True)
+    check("um processo é identificado pelo cgroup como agente nativo, e só por ele", '"regra": "agentes-nativos"' in r.stdout and '"regra"' in de_fora.stdout and "agentes-nativos" not in de_fora.stdout, (r.stdout, r.stderr, de_fora.stdout))
+    os.rmdir(g)
 
 def parte_sistema(c):
+    identifica_pelo_cgroup()
     bloq = [e for e in linha_do_tempo(c) if e["tool"] == "auditoria.bloqueio"]
     check("bloqueio de /etc/shadow (agente root) na linha do tempo", any(e["args"]["nome"] == "shadow" for e in bloq), bloq[-5:])
     # usuários
@@ -279,6 +547,7 @@ def main():
         os.setgroups([]); os.setgid(1000); os.setuid(1000)
         os.environ["HOME"] = "/home/home"
         c = parte_agente()
+        parte_pastas()
         parte_programas()
         parte_pacotes()
         sys.exit(1 if falhas else 0)

@@ -7,7 +7,12 @@
 set -euo pipefail
 # (só as crates do alvo do binário: sem --filter-platform, o cargo pede metadados de todas as plataformas, que numa
 # máquina nova não estão baixados e o --offline falha)
+T=$(cd "$(dirname "$0")" && pwd)/licencas/crates.tsv
 (cd "$1" && cargo metadata --format-version 1 --locked --offline --filter-platform x86_64-unknown-linux-gnu) | python3 -I -c '
 import json, sys
+known = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip() and not l.startswith("#")]
+def licence(p):
+    ours = next((t for n, source, t in known if n == p["name"] and (p["source"] or "app").startswith(source)), None)
+    return p.get("license") or ours or "(sem licença declarada)"
 for p in sorted(json.load(sys.stdin)["packages"], key=lambda p: (p["name"], p["version"])):
-    print(p["name"], p["version"], p.get("license") or "(sem licença declarada)")'
+    print(p["name"], p["version"], licence(p))' "$T"

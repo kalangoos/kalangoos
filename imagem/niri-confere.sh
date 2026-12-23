@@ -20,6 +20,10 @@
 #
 #   imagem/niri-confere.sh <niri binary> <niri source folder> [<folder of libdisplay-info.so.1>]
 #
+# With KALANGO_SEM_BINARIOS=1 nothing is run: what the binary says is the line "# versão:" of the manifest written by the job
+# that compiled it (imagem/manifesto-pecas.sh), for the binary with the SHA-256 that is there. The job that makes the ISO
+# had the key of a private repository, and runs nothing that was compiled by us or comes from third parties.
+#
 # Prints "fork <commit> <repository>" or "patches <commit>" and exits 0; says why and exits 1 otherwise.
 # (KALANGO_NIRI_FIXADO / KALANGO_NIRI_PATCHES: another pinned commit and another patches folder, for the tests.)
 set -u
@@ -48,7 +52,14 @@ if [ -n "$HEAD" ]; then
   [ -z "$ignored" ] || { echo "niri: a pasta $SRC tem arquivos ignorados fora da pasta target: $ignored" >&2; exit 1; }
 fi
 # "niri 26.04 (cfc21a0)": what is between the parentheses is the commit, "-modified" after it when the tree had changes
+if [ "${KALANGO_SEM_BINARIOS:-0}" = 1 ]; then
+  MANIFEST=${KALANGO_NIRI_MANIFESTO:-$ROOT/pecas-manifesto/niri.txt}
+  SUM=$(sha256sum < "$BIN" | cut -d' ' -f1)
+  grep -q "^$SUM " "$MANIFEST" 2>/dev/null || { echo "niri: o binário não é o do manifesto $MANIFEST" >&2; exit 1; }
+  SAID=$(sed -n 's/^# versão: .*(\(.*\))[[:space:]]*$/\1/p' "$MANIFEST" | head -1)
+else
 SAID=$(LD_LIBRARY_PATH="$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$BIN" --version 2>/dev/null | sed -n '1s/^.*(\(.*\))[[:space:]]*$/\1/p')
+fi
 case "$SAID" in
   *[!0-9a-f]*|"") built= ;;
   *) [ "${#SAID}" -ge 7 ] && [ "${PIN#"$SAID"}" != "$PIN" ] && built=1 || built= ;;

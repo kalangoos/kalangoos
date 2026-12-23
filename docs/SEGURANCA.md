@@ -33,7 +33,19 @@ VirtualDesk e o serviço dos Fluxos (que rodam como a pessoa, nunca como root) s
 estiverem em `~/.local/bin` servem apenas ao kalangod que a própria pessoa roda. Pacotes, versões e serviços são pedidos
 pelo nome: um caminho (`/…/x.deb`, `/…/x.service`) é recusado, e um pacote, pelo nome exato e por
 uma versão que o apt lista (`crates/kalangod/src/apt.rs`: o apt leria `x.deb` como uma expressão regular, e `x=1.0-` como
-"remova x"), e instalar ou trocar de versão nunca remove um pacote. Um interpretador aprovado pela pessoa em `sistema.executar`
+"remova x"), e o apt instala e troca versões com
+`--no-remove`. Um pacote ainda pode sumir numa instalação quando um novo leva todos os arquivos dele (`Replaces`), o que o apt
+não conta: a aprovação mostra esse caso como remoção, sem "Sempre", e o resultado diz o que sumiu. O que o apt e o dpkg
+escrevem sobre os pacotes tem um leitor só (`crates/kalangod/src/deb822.rs`). Um "Sempre" vale enquanto os pacotes vêm do mesmo
+repositório de quando foi dado, e não depende do que o repositório diz: os pacotes são baixados antes, e se um deles tem um
+arquivo de outro pacote instalado, nada é instalado, o "Sempre" acaba e a pessoa é perguntada de novo. Se, depois de qualquer
+mudança, o dpkg mostra que saiu algo que não estava na aprovação, o "Sempre" acaba e a pessoa recebe na hora o pedido de
+desfazer, com o nome do que saiu. A pessoa aprova o que o
+próprio apt diz que vai fazer (`apt-get -s`, também ao desfazer e ao voltar a um ponto), com a origem do que não é do Ubuntu; o
+que roda leva a versão de cada pacote escrita, e logo antes o apt é consultado de novo: se a resposta não é a aprovada, nada
+roda. Buscar as listas de pacotes espera a mesma vez, tem prazo e cede a vez a uma mudança que espera. Uma volta a um ponto que
+o `kalangod` não chegou a terminar fica na Linha do tempo quando ele volta a subir. Voltar a um ponto é simulado com o `/etc` do ponto, e se os pacotes não
+podem voltar, nada muda; se um passo falha no meio, o `/etc` volta a ser o de antes e o registro desfaz o resto. Um interpretador aprovado pela pessoa em `sistema.executar`
 (`sh arquivo`) ainda lê o arquivo que lhe derem: é o que a aprovação do nível total mostra.
 
 ### Dado local no endereço da web
@@ -390,6 +402,14 @@ No motor (`kalango-agente`):
   que as ferramentas `conhecimento.buscar` e `conhecimento.ver` mostraram e da parte do Mind no prompt do sistema vai
   um aviso e os ids (`kalango.mind.ids`), nunca o texto; então o esquecer do Mind também chega lá (o id de algo
   esquecido não leva a nada).
+- "Só metadados" (Ajustes › Privacidade) vale para o que é gravado enquanto está escolhido e para as conversas começadas
+  nesse período: com "Tudo" de volta, elas continuam sem texto no rastro, histórico incluído. Não é uma promessa sobre o
+  que foi dito: uma conversa nova pode trazer de novo um texto daquele período, e o rastro dela o grava. Hoje isso pode vir
+  do que o agente lembrava antes do Mind (`memoria.json`, no prompt do sistema), da linha do tempo do kalangod
+  (`linha_do_tempo.listar`: as ações de qualquer conversa, com os argumentos), de um arquivo que o agente criou nesse
+  período e lê depois, e do Mind: o que ele mostrou vai só por ids, mas a resposta em que o agente cita uma nota ou uma
+  memória vai com o texto, como toda resposta dele. Não vem da busca em conversas: `conversa.buscar` e `conversa.abrir` só
+  leem a conversa atual, e a pasta das conversas é protegida.
 - A janela do Kalango Mind (`os.kalango.Mind`, ou com o título "Kalango Mind") é protegida como a Central de agentes,
   e também o seletor de arquivos do sistema aberto para ela (a exportação, a pasta do cofre): o shell dá a esse seletor
   o app id `os.kalango.Seletor.Mind` e o nome do Mind no título, então um agente não escolhe para onde vai o que ela

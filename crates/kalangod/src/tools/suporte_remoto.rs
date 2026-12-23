@@ -1035,7 +1035,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let tl = crate::timeline::Timeline::open(d.path()).unwrap();
         let p = Peer { pid: 6000 + uid as i32, uid, ..peer() };
-        f(&Ctx { cfg: &cfg, peer: &p, rule: &rule, timeline: &tl, lan: None, state: None, startup_ok: vec![] })
+        f(&Ctx { cfg: &cfg, peer: &p, rule: &rule, timeline: &tl, lan: None, state: None, startup_ok: vec![], apt: None })
     }
 
     #[test]

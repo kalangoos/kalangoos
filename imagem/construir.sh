@@ -100,9 +100,17 @@ mmdebstrap() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME="$HOME" TMPDIR="$W
 # ---- etapa 1: a raiz só com os pacotes (sem nada nosso por cima)
 if [ "$MODO" = base ]; then
   rm -f "$BASE"
-  mmdebstrap --mode=unshare --variant=minbase --components=main,universe "${DPKGOPTS[@]}" --include="$PAC" "$SUITE" "$BASE" "$MIRROR"
-  # (os nós de dispositivo do /dev não se recriam sem root: a etapa 2 deixa o mmdebstrap criar os dele)
-  tar --numeric-owner -tvf "$BASE" | awk '$1 ~ /^[cb]/ {print $6}' | xargs -r tar --delete -f "$BASE"
+  # (os nós de dispositivo do /dev não se recriam sem root: a etapa 2 deixa o mmdebstrap criar os dele. Eles ficam de fora
+  # ao gravar, nunca com "tar --delete" depois: em arquivos grandes do formato pax ele estraga o que vem a seguir, conforme
+  # o alinhamento dos blocos, e às vezes sem dizer nada. Ao lado vai a lista do que estava na árvore, tirada antes de haver
+  # arquivo: é com ela que ele é conferido)
+  rm -f "$BASE.lista"
+  mmdebstrap --mode=unshare --variant=minbase --components=main,universe --skip=output/mknod "${DPKGOPTS[@]}" --include="$PAC" \
+    --customize-hook="upload imagem/raiz-confere.py /tmp/raiz-confere.py" \
+    --customize-hook='python3 -I "$1/tmp/raiz-confere.py" listar "$1" > "$1/tmp/raiz.lista"' \
+    --customize-hook="download /tmp/raiz.lista '$BASE.lista'" --customize-hook='rm "$1/tmp/raiz.lista" "$1/tmp/raiz-confere.py"' \
+    "$SUITE" "$BASE" "$MIRROR"
+  python3 -I imagem/raiz-confere.py conferir "$BASE" "$BASE.lista"
   echo "raiz de pacotes: $BASE ($(du -h --apparent-size "$BASE" | cut -f1))"
   exit 0
 fi
@@ -271,7 +279,8 @@ fi
 cat > "$C/usr/share/doc/kalango/FONTE.txt" <<FONTE
 KalangoOS: código-fonte e oferta escrita (GPLv3, seção 6)
 
-Esta imagem leva software livre sob a GPL-3.0-or-later (LICENSE, nesta pasta) e outras licenças livres.
+Esta imagem leva software livre sob a GPL-3.0-or-later (LICENSE, nesta pasta), a AGPL-3.0-only (o Kalango Remote,
+remote/LICENSE) e outras licenças livres.
 
 1. KalangoOS (shell, kalangod, agentes, instalador, tela de entrada, sessão): commit $KOS_COMMIT
    https://github.com/kalangoos/kalangoos  (a mesma versão da ISO está na página de releases, com o arquivo do fonte da marca).
@@ -279,8 +288,9 @@ Esta imagem leva software livre sob a GPL-3.0-or-later (LICENSE, nesta pasta) e 
    Niri original: https://github.com/YaLTeR/niri (GPL-3.0-or-later).
 3. Pacotes do Ubuntu: o código-fonte de cada um sai com "apt source <pacote>" (as fontes deb-src do Ubuntu).
 4. Kalango Remote, Kalango Audio, Kalango Mind, Kalango VirtualDesk: repositórios kalangoos/kalango-remote, kalango-audio,
-   kalango-mind e kalango-virtualdesk (o commit do Mind está em mind/COMMIT, nesta pasta; o fonte do VirtualDesk também
-   vai ao lado da ISO publicada, ver virtualdesk/FONTE.txt).
+   kalango-mind e kalango-virtualdesk (o commit de cada um está em remote/, audio/, mind/ e virtualdesk/COMMIT, nesta
+   pasta; ver também remote/FONTE.txt e audio/FONTE.txt; o fonte do VirtualDesk também vai ao lado da ISO publicada, ver
+   virtualdesk/FONTE.txt).
 
 Se algum desses links sair do ar, peça o código-fonte correspondente em até 3 anos a contar da distribuição desta imagem,
 abrindo uma issue no repositório do item 1; ele será enviado em meio físico ou digital pelo custo da mídia.
@@ -401,9 +411,20 @@ inventario() {  # inventario PASTA-DO-APP DESTINO-NA-CAMADA BINÁRIO
     echo "(a lista de dependências não pôde ser gerada nesta construção: cargo metadata falhou)" > "$C/$2/DEPENDENCIAS.txt"
     aviso_ou_erro "$1: sem a lista de dependências (cargo metadata --locked --offline --filter-platform x86_64-unknown-linux-gnu falhou)"
   fi
-  for f in LICENSE NOTICE; do [ -f "$1/$f" ] && install -m 644 "$1/$f" "$C/$2/$f"; done
+  if grep -q '(sem licença declarada)$' "$C/$2/DEPENDENCIAS.txt"; then
+    aviso_ou_erro "$1: crates sem licença declarada, e imagem/licencas/crates.tsv não diz qual é: $(sed -n 's/ (sem licença declarada)$//p' "$C/$2/DEPENDENCIAS.txt" | tr '\n' ' ')"
+  fi
+  # (o RustDesk, de que o Remote deriva, escreve LICENCE)
+  local lic=""; for f in LICENSE LICENCE COPYING; do [ -n "$lic" ] || [ ! -s "$1/$f" ] || lic=$1/$f; done
+  if [ -n "$lic" ]; then install -m 644 "$lic" "$C/$2/LICENSE"; else aviso_ou_erro "$1: sem o texto da licença (LICENSE)"; fi
+  if [ -f "$1/NOTICE" ]; then install -m 644 "$1/NOTICE" "$C/$2/NOTICE"; fi
   # (a procedência: o binário vem de qual commit, e a árvore e o binário estão em dia com ele?)
-  local commit; commit=$(git -C "$1" rev-parse HEAD 2>/dev/null || echo desconhecido)
+  # (uma pasta só com as peças, sem o fonte, traz o commit num arquivo: nela o git responderia pelo repositório de fora)
+  local commit
+  if [ -s "$1/COMMIT" ] && [ ! -e "$1/.git" ]; then
+    commit=$(cat "$1/COMMIT"); echo "$commit" > "$C/$2/COMMIT"; echo "$(basename "$1"): commit $commit (só as peças)" >&2; return 0
+  fi
+  commit=$(git -C "$1" rev-parse HEAD 2>/dev/null || echo desconhecido)
   echo "$commit" > "$C/$2/COMMIT"
   echo "$(basename "$1"): commit $commit" >&2
   if [ "$commit" = desconhecido ]; then
@@ -414,9 +435,87 @@ inventario() {  # inventario PASTA-DO-APP DESTINO-NA-CAMADA BINÁRIO
   fi
   return 0
 }
+# A oferta do código-fonte de um app cujo repositório é público: o commit exato do binário (o COMMIT que o inventario
+# gravou) e, quando o fonte usa submódulos, o de cada um, que pode estar no repositório de outra pessoa.
+oferta() {  # oferta PASTA-DO-APP DESTINO-NA-CAMADA NOME LICENÇA REPOSITÓRIO
+  local commit subs; commit=$(cat "$C/$2/COMMIT" 2>/dev/null || true)
+  case $commit in
+    ""|desconhecido) aviso_ou_erro "$1: sem o commit, a oferta do código-fonte não diz qual é"; return 0 ;;
+  esac
+  subs=$(submodulos "$1" "$commit") || { aviso_ou_erro "$1: não sei o endereço ou o commit de um submódulo do fonte"; return 0; }
+  {
+    echo "$3: código-fonte e oferta escrita"
+    echo
+    echo "$3 é software livre sob a $4 (LICENSE, nesta pasta). As crates de que é feito, com a licença de cada"
+    echo "uma, estão em DEPENDENCIAS.txt; o Cargo.lock do código-fonte diz de onde vem cada uma."
+    echo "O código-fonte correspondente a este binário está em:"
+    echo "  https://github.com/$5  commit $commit"
+    [ -z "$subs" ] || printf 'e, dentro dele, nestas pastas (submódulos do git):\n%s\n' "$subs"
+    echo
+    echo "Se algum desses links sair do ar, peça o código-fonte em até 3 anos a contar da distribuição desta imagem, abrindo uma"
+    echo "issue em https://github.com/kalangoos/kalangoos ; ele será enviado em meio físico ou digital pelo custo da mídia."
+  } > "$C/$2/FONTE.txt"
+}
+submodulos() {  # submodulos PASTA COMMIT: "  pasta  endereço  commit", um por linha; falha se faltar algum dado
+  local gm key path url sha
+  gm=$(git -C "$1" show "$2:.gitmodules" 2>/dev/null) || return 0   # (não tem submódulos)
+  while read -r key path; do
+    url=$(git config -f - --get "${key%.path}.url" <<< "$gm") || return 1
+    sha=$(git -C "$1" rev-parse "$2:$path" 2>/dev/null) || return 1
+    echo "  $path  $url  commit $sha"
+  done < <(git config -f - --get-regexp '^submodule\..*\.path$' <<< "$gm")
+}
+# O que vai pronto na pasta do Remote e não é dele: o cloudflared (o binário da Cloudflare, com os módulos em Go de que é feito)
+# e a libvpx do Ubuntu 24.04; e as bibliotecas em C compiladas para dentro do programa do Remote.
+terceiros_do_remote() {  # terceiros_do_remote PASTA-DO-APP DESTINO-NA-CAMADA
+  local versao sha apache=${APACHE:-/usr/share/common-licenses/Apache-2.0} vpx="" f
+  versao=$(sed -n 's/^VERSAO=//p' "$1/kalangoos/scripts/cloudflared.sh" 2>/dev/null | head -1)
+  sha=$(sha256sum < "$C/usr/lib/kalango/remote/cloudflared" | cut -d' ' -f1)
+  # (a versão é a que o script do Remote fixa: só vale para o binário com a soma que está nele)
+  if [ -z "$versao" ] || ! grep -qF "$sha" "$1/kalangoos/scripts/cloudflared.sh"; then
+    aviso_ou_erro "$1: o cloudflared não é o que kalangoos/scripts/cloudflared.sh fixa: não sei de que versão é"; return 0
+  fi
+  [ -s "$apache" ] || { aviso_ou_erro "falta o texto da Apache-2.0 ($apache), a licença do cloudflared"; return 0; }
+  # (a que o job do Remote guardou, a dos pacotes que ele baixou, ou a do pacote instalado)
+  for f in "$1/target/release/LICENCA-libvpx.txt" "$1/kalangoos/.deps/root/usr/share/doc/libvpx-dev/copyright" "${VPX_SISTEMA:-/usr/share/doc/libvpx9/copyright}"; do
+    [ -n "$vpx" ] || [ ! -s "$f" ] || vpx=$f
+  done
+  [ -n "$vpx" ] || { aviso_ou_erro "$1: falta a licença da libvpx.so.9 (o copyright do pacote dela)"; return 0; }
+  # (os textos que o job do Remote juntou, onde o binário foi baixado e as crates estavam: os módulos, com a soma do binário)
+  if ! head -1 "$1/target/release/LICENCAS-cloudflared.txt" 2>/dev/null | grep -qF "$sha"; then
+    aviso_ou_erro "$1: faltam as licenças dos módulos deste cloudflared (imagem/licencas-go.sh)"; return 0
+  fi
+  if [ ! -s "$1/target/release/LICENCAS-C.txt" ]; then
+    aviso_ou_erro "$1: faltam as licenças das bibliotecas em C do programa (imagem/licencas-c.sh)"; return 0
+  fi
+  {
+    echo "O que é de terceiros nesta pasta da imagem: /usr/lib/kalango/remote"
+    echo
+    echo "cloudflared $versao (Cloudflare, Apache-2.0, texto abaixo), sem mudanças. Fonte:"
+    echo "https://github.com/cloudflare/cloudflared/tree/$versao . Os módulos de que é feito e o texto da licença de cada um"
+    echo "estão em TERCEIROS-cloudflared.txt."
+    echo "SHA-256 $sha"
+    echo
+    echo "libvpx.so.9 (WebM Project, BSD-3-Clause, texto no fim), do pacote libvpx9 do Ubuntu 24.04, sem mudanças."
+    echo
+    echo "kalango-remote-core: as bibliotecas em C compiladas para dentro dele, com o texto da licença de cada uma, estão em"
+    echo "TERCEIROS-C.txt. A libaom, a libopus e a libyuv que ele usa são as do sistema (/usr/share/doc/)."
+    printf '\n==== Apache-2.0 (cloudflared)\n\n'; cat "$apache"
+    printf '\n==== libvpx\n\n'; cat "$vpx"
+  } > "$C/$2/TERCEIROS.txt"
+  install -m 644 "$1/target/release/LICENCAS-cloudflared.txt" "$C/$2/TERCEIROS-cloudflared.txt"
+  install -m 644 "$1/target/release/LICENCAS-C.txt" "$C/$2/TERCEIROS-C.txt"
+}
 # (Kalango Mind, GPL-3.0-or-later: a licença, o NOTICE, as crates e o commit de que os binários vieram; o código-fonte é
 # público, FONTE.txt, item 4)
-[ "${KALANGO_IMAGEM_SEM_APPS:-0}" = 1 ] || inventario "$MIND" usr/share/doc/kalango/mind "$MIND/target/release/kalango-knowd"
+if [ "${KALANGO_IMAGEM_SEM_APPS:-0}" != 1 ]; then
+  inventario "$MIND" usr/share/doc/kalango/mind "$MIND/target/release/kalango-knowd"
+  inventario "$REMOTO" usr/share/doc/kalango/remote "$REMOTO/target/release/kalango-remote"
+  oferta "$REMOTO" usr/share/doc/kalango/remote "Kalango Remote" AGPL-3.0-only kalangoos/kalango-remote
+  terceiros_do_remote "$REMOTO" usr/share/doc/kalango/remote
+  inventario "$AUDIO" usr/share/doc/kalango/audio "$AUDIO/target/release/kalango-audio"
+  oferta "$AUDIO" usr/share/doc/kalango/audio "Kalango Audio" GPL-3.0-or-later kalangoos/kalango-audio
+fi
 if quer KALANGO_IMAGEM_VIRTUALDESK "$VDESK/target/release/kalango-virtualdesk" "o Kalango VirtualDesk"; then
   install -m 755 "$VDESK/target/release/kalango-virtualdesk" "$C/usr/bin/kalango-virtualdesk"
   sed "s|^Exec=.*|Exec=kalango-virtualdesk|" "$VDESK/dist/os.kalango.VirtualDesk.desktop" > "$C/usr/share/applications/os.kalango.VirtualDesk.desktop"
@@ -631,7 +730,12 @@ HOOKS=(
   --customize-hook='chroot "$1" systemctl mask NetworkManager-wait-online.service'
   --customize-hook='[ ! -x "$1/usr/bin/glib-compile-schemas" ] || chroot "$1" glib-compile-schemas /usr/share/glib-2.0/schemas'
   --customize-hook='[ ! -x "$1/usr/bin/update-desktop-database" ] || chroot "$1" update-desktop-database -q /usr/share/applications'
+  # (Wi-Fi RTL8192EE: o linux-firmware tem este nome como um link para o arquivo do RTL8192EU, "same firmware"; o pacote do
+  # Ubuntu 26.04 traz o arquivo e não traz o link)
+  --customize-hook='f="$1/usr/lib/firmware/rtlwifi"; [ -e "$f/rtl8192eefw.bin.zst" ] || { [ -f "$f/rtl8192eu_nic.bin.zst" ] && ln -s rtl8192eu_nic.bin.zst "$f/rtl8192eefw.bin.zst"; }'
   --customize-hook='chroot "$1" update-initramfs -u -k all'
+  # (o microcódigo entra no começo do initramfs, antes do kernel: o das duas marcas, porque a mesma imagem liga nas duas)
+  --customize-hook='for i in "$1"/boot/initrd.img-*; do for m in GenuineIntel AuthenticAMD; do chroot "$1" lsinitramfs "/boot/${i##*/}" | grep -q "microcode/$m.bin" || { echo "falta o microcódigo $m em ${i##*/}" >&2; exit 1; }; done; done'
   --customize-hook='ln -sf ../usr/lib/os-release "$1/etc/os-release"; rm -f "$1"/etc/update-motd.d/*; rm -f "$1"/etc/legal; : > "$1/etc/motd"'
   # (o mmdebstrap copia o /etc/resolv.conf de quem monta para dentro da raiz — o DNS do computador ou do runner iria na ISO
   # publicada, e na raiz guardada em cache viria de outro run: sem servidores aqui; o NetworkManager grava o arquivo quando a rede liga)
@@ -643,6 +747,7 @@ HOOKS=(
 # mesmo conjunto de arquivos da montagem de uma vez só, que fica como caminho quando não há raiz pronta)
 if [ -n "$BASE" ] && [ -f "$BASE" ]; then
   echo ">> partindo da raiz de pacotes $BASE"
+  python3 -I imagem/raiz-confere.py conferir "$BASE" "$BASE.lista" || { echo "refaça a etapa 1 (imagem/construir.sh base)" >&2; exit 1; }
   mmdebstrap --mode=unshare --variant=custom --setup-hook="tar-in '$BASE' /" "${DPKGOPTS[@]}" "${HOOKS[@]}" \
     "$SUITE" "$OUT/kalangoos.tar" "$MIRROR"
 else
@@ -670,6 +775,9 @@ for b in "$C"/usr/libexec/kalango/*.bin "$C"/usr/libexec/kalango/kalangod "$C"/u
   bibliotecas_chamadas "$b"
 done | sort -u | comm -23 - "$W/sonames.txt" > "$W/faltam.txt"
 if [ -s "$W/faltam.txt" ]; then echo "bibliotecas que faltam na imagem: $(tr '\n' ' ' < "$W/faltam.txt") (imagem/pacotes.txt)"; exit 1; fi
+
+# ---- o firmware que os módulos do kernel pedem está na imagem (uma VM não pede nenhum: só esta conferência vê a falta)
+python3 imagem/conferir-firmware.py "$OUT/kalangoos.tar"
 
 # ---- o kernel e o initramfs para a VM ligar direto
 KVER=$(tar -tf "$OUT/kalangoos.tar" | sed -n 's#^\./boot/vmlinuz-##p' | head -1)
@@ -716,6 +824,10 @@ CFG
   fi
   PATH="$GRANDE:$PATH" grub-mkrescue -o "$OUT/kalangoos.iso" "$I" -- -volid KALANGOOS 2>&1 | grep -v '^xorriso : UPDATE' || true
   [ -s "$OUT/kalangoos.iso" ] || { echo "a ISO não foi gerada"; exit 1; }
+  # (o GitHub recusa um arquivo de versão de 2 GiB ou mais: a publicável para antes, em 1,9 GiB)
+  if [ "${KALANGO_IMAGEM_PUBLICAVEL:-0}" = 1 ] && [ "$(stat -c %s "$OUT/kalangoos.iso")" -gt 2040109465 ]; then
+    echo "a ISO tem $(du -h --apparent-size "$OUT/kalangoos.iso" | cut -f1): acima de 1,9 GiB não dá para publicar" >&2; exit 1
+  fi
   rm -rf "$I"
   {
     echo "KalangoOS · ISO de $(date +%F) · Ubuntu $SUITE · kernel $KVER"
