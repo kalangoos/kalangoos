@@ -133,7 +133,7 @@ arquivo de licença (conferido em 2026-11-24):
 
 | Programa | Licença (arquivo `LICENSE` e `Cargo.toml`) | Na lista do AGENTS.md? | Commit usado nos testes da seção 2.3 |
 |---|---|---|---|
-| Kalango VirtualDesk | GPL-3.0-or-later | Não está na lista de dependências, mas é a licença do próprio KalangoOS e do niri (aceita) | `9423e19` (`origin/main`) |
+| Kalango VirtualDesk | GPL-3.0-or-later | Não está na lista de dependências, mas é a licença do próprio KalangoOS e do niri (aceita) | `9423e19` (histórico anterior à publicação) |
 | Kalango Fluxos (`kalango-fluxosd`) | Apache-2.0 (com `NOTICE`) | Sim | `7d57280` (`origin/main`) |
 
 **A consequência para uma ISO pública.** A ISO redistribui os *binários* desses dois repositórios.
@@ -149,8 +149,8 @@ arquivo de licença (conferido em 2026-11-24):
 
 ### 2.2 Como entram na imagem (`imagem/construir.sh`)
 
-Entram como o Remote e o Audio: compilados ao lado e copiados; mas **opcionais**: uma ISO local sai sem eles, e a da CI
-sai sem o Fluxos quando não há acesso ao repositório privado.
+Entram como o Remote e o Audio: compilados ao lado e copiados; mas **opcionais**: uma ISO local só os leva se
+estiverem compilados ao lado, e a da CI sai sem o Fluxos quando não há acesso ao repositório privado.
 
 - Pastas: `KALANGO_VIRTUALDESK_DIR` (padrão `../kalango-virtualdesk`) e `KALANGO_FLUXOS_DIR` (padrão `../kalango-fluxos`),
   com o binário em `target/release/` e `dist/`, `assets/` do repositório.
@@ -219,7 +219,7 @@ somas em `SHA256SUMS-fontes.txt` (num arquivo só dele, para o `sha256sum -c SHA
   em outro ramo, o workflow faz a ISO sem ele;
 - depois que a chave entra no job, nada de terceiros nem compilado por nós roda fora da caixa da compilação, da raiz que o
   `mmdebstrap` faz e da VM de teste, e nenhuma action de fora do GitHub é usada nele: `scripts/depois-da-chave.py` lê os passos
-  e reprova o PR que mudar isso;
+  e reprova o PR que mudar isso por engano;
 - o acesso é um token só de leitura, de um só repositório, do GitHub App "KalangoOS Release Reader"
   (`KALANGO_RELEASE_APP_ID`, `KALANGO_RELEASE_APP_KEY`), revogado logo depois de o fonte chegar e antes de qualquer compilação;
 - as mensagens do compilador não vão para o registro (numa falha saem só os códigos de erro), e o fonte é apagado no
