@@ -6474,6 +6474,8 @@
  "the program that asked is no longer there: its request was dropped and nothing was done": "el programa que pidió esto ya no está: su solicitud se descartó y no se hizo nada",
  "whoever asked left before the answer": "quien lo pidió se fue antes de la respuesta",
  "the agent that asked is paused: resume it and then approve, or deny": "el agente que pidió esto está en pausa: reanúdelo y después apruebe, o deniegue",
+ "It took too long and was stopped.": "Tardó demasiado y se detuvo.",
+ "The network let this computer in but gave it no address. Try again, or restart the access point.": "La red aceptó este equipo, pero no le dio una dirección. Inténtelo de nuevo o reinicie el punto de acceso.",
  "packages that will be installed: {list}": "paquetes que se instalarán: {list}",
  "packages that change version: {list}": "paquetes que cambian de versión: {list}",
  "packages that will be removed: {list}": "paquetes que se eliminarán: {list}",

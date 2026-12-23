@@ -269,10 +269,13 @@ impl Asker {
     /// given to another process meanwhile is not taken for theirs.
     pub fn connected(stream: &std::os::unix::net::UnixStream, pid: i32) -> std::io::Result<Asker> {
         let (stream, start, program) = (stream.try_clone()?, crate::peer::start_time(pid), crate::peer::program(pid));
-        Ok(Asker(std::sync::Arc::new(move || match !hung_up(&stream) && same_process(pid, start) && crate::peer::program(pid) == program {
-            false => Presence::Gone,
-            true if crate::peer::stopped(pid) => Presence::Paused,
-            true => Presence::There,
+        Ok(Asker(std::sync::Arc::new(move || {
+            let here = !hung_up(&stream) && !crate::peer::says_nobody_behind(pid) && same_process(pid, start) && crate::peer::program(pid) == program;
+            match here {
+                false => Presence::Gone,
+                true if crate::peer::stopped(pid) => Presence::Paused,
+                true => Presence::There,
+            }
         })))
     }
 

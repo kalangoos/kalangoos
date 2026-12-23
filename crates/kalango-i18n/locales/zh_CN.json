@@ -6474,6 +6474,8 @@
  "the program that asked is no longer there: its request was dropped and nothing was done": "发出请求的程序已不在：其请求已取消，未执行任何操作",
  "whoever asked left before the answer": "请求方在答复之前已离开",
  "the agent that asked is paused: resume it and then approve, or deny": "发出请求的智能体已暂停：请先恢复再批准，或拒绝",
+ "It took too long and was stopped.": "耗时过长，已停止。",
+ "The network let this computer in but gave it no address. Try again, or restart the access point.": "网络已接受此电脑，但未分配地址。请重试，或重启接入点。",
  "packages that will be installed: {list}": "将安装的软件包：{list}",
  "packages that change version: {list}": "将更改版本的软件包：{list}",
  "packages that will be removed: {list}": "将移除的软件包：{list}",

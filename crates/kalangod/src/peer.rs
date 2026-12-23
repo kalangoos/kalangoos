@@ -51,6 +51,22 @@ fn parse_stat(stat: &[u8]) -> Option<(u8, u64)> {
     Some((*f.next()?.as_bytes().first()?, f.nth(18)?.parse().ok()?))
 }
 
+/// The name the bridge (`kalangod mcp`) takes when the agent behind it has ended. The connection cannot say it while the
+/// calls the agent had already sent are still in it. A process only names itself, and all the name does is drop its requests.
+const NOBODY_BEHIND: &str = "kalangod: fim";
+
+/// The bridge says that nobody is behind it any more. (On its main thread, whose name is the process's.)
+pub fn nobody_behind_me() {
+    if let Ok(name) = std::ffi::CString::new(NOBODY_BEHIND) {
+        let _ = nix::sys::prctl::set_name(&name);
+    }
+}
+
+/// Whether the process said it (`nobody_behind_me`).
+pub fn says_nobody_behind(pid: i32) -> bool {
+    std::fs::read(format!("/proc/{pid}/comm")).is_ok_and(|n| n.trim_ascii_end() == NOBODY_BEHIND.as_bytes())
+}
+
 /// Whether the process is stopped ("Pausar agentes", SIGSTOP): it is there, but sees and does nothing.
 pub fn stopped(pid: i32) -> bool {
     std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|s| parse_stat(&s)).is_some_and(|(state, _)| matches!(state, b'T' | b't'))
