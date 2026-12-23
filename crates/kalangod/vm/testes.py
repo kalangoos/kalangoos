@@ -290,6 +290,9 @@ def prepara_pacotes():
     faz("vm-conf", "1.0", arquivos={"/etc/vm-conf.conf": "um\n"}); faz("vm-conf", "2.0", arquivos={"/etc/vm-conf.conf": "dois\n"})
     faz("vm-lento", "1.0", depois="sleep 4; date +%s%N > /run/vm-lento"); faz("vm-meio", "1.0", depois="test ! -e /run/vm-falha")
     faz("vm-fora", "1.0", r=r2)
+    # um que cria um grupo e o dá a um arquivo no dpkg (como o postfix), e um cuja versão nova o traz junto
+    faz("vm-grupo", "1.0", arquivos={"/usr/share/vm-g/a": "a"}, depois="getent group vmgrupo || groupadd -r vmgrupo; dpkg-statoverride --list /usr/share/vm-g/a || dpkg-statoverride --update --add root vmgrupo 2750 /usr/share/vm-g/a")
+    faz("vm-meta", "1.0", r=r2); faz("vm-meta", "2.0", "Depends: vm-grupo\n")
     # dois com o mesmo arquivo, de nome com acento, e um que um desvio do dpkg leva para cima do arquivo de outro
     faz("vm-cafe", "1.0", arquivos={"/usr/share/vm-café/á": "a"}); faz("vm-mente-cafe", "1.0", "Replaces: vm-cafe\n", {"/usr/share/vm-café/á": "b"})
     faz("vm-dono", "1.0", arquivos={"/usr/share/vm-d/b": "b"}); faz("vm-desviado", "1.0", arquivos={"/usr/share/vm-d/a": "a"})
@@ -321,20 +324,20 @@ def parte_pacotes():
     c = Cliente()
     def versao(n):
         o = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}${Version}", n], capture_output=True, text=True).stdout
-        return o[3:] if o.startswith("ii") else None
-    def olha_e_aprova(nome, enquanto=None, sempre=False, visto=None):
+        return o[3:] if o[1:2] == "i" else None # (a primeira letra é só o que se quer dele: um preso é "hi")
+    def olha_e_aprova(nome, enquanto=None, sempre=False, visto=None, resposta="aprovar"):
         for _ in range(2400):
             p = [p for p in Cliente().rpc("kalango/pendentes")["result"] if p["tool"] == nome]
             if p:
                 if enquanto: enquanto()
                 if visto is not None: visto.update(p[0])
-                subprocess.run([K, "aprovar", str(p[0]["id"])] + ["--sempre"] * sempre, capture_output=True); return p[0]
+                subprocess.run([K, resposta, str(p[0]["id"])] + ["--sempre"] * sempre, capture_output=True); return p[0]
             time.sleep(0.05)
         return {}
-    def pede(nome, args, enquanto=None, sempre=False):
+    def pede(nome, args, enquanto=None, sempre=False, resposta="aprovar"):
         """Pede, guarda o que a pessoa veria, faz `enquanto` com o pedido na tela e aprova."""
         visto = {}
-        threading.Thread(target=olha_e_aprova, args=(nome, enquanto, sempre, visto), daemon=True).start()
+        threading.Thread(target=olha_e_aprova, args=(nome, enquanto, sempre, visto, resposta), daemon=True).start()
         return Cliente().call(nome, args), visto
     def espera(pronto):
         for _ in range(600):
@@ -343,7 +346,7 @@ def parte_pacotes():
     def cartao(visto, o): return sorted((visto.get("cartao") or {}).get(o, []))
     def recusa(nome, args): # (antes de perguntar: ninguém aprova aqui)
         t0 = time.time(); r = c.call(nome, args); return r["isError"] and time.time() - t0 < 30, r
-    linhas = str(v(c.call("linha_do_tempo.listar", {"limite": 50})))
+    linhas = str(v(c.call("linha_do_tempo.listar", {"limite": 500})))
     check("uma volta a um ponto que o kalangod não terminou fica na Linha do tempo, e a cópia do /etc some", "p-vm" in linhas and "p-antes" in linhas and not os.path.exists("/var/lib/kalango/restaurando/p-vm"), linhas[:600])
     for n in ("vm+um", "vm-u.", "vm-um-", "vm-um+", "vm-virtual", "vm-nada"):
         ok, r = recusa("pacotes.instalar", {"nomes": [n]}); check(f"pacotes.instalar recusa {n}", ok and "invalid name" in str(r) and versao("vm-um") is None, r)
@@ -406,7 +409,7 @@ def parte_pacotes():
     def le_com_calma(): time.sleep(6); demora["ate"] = time.time()
     th = threading.Thread(target=lambda: aviso.update(olha_e_aprova("linha_do_tempo.desfazer", le_com_calma))); th.start()
     antes = time.time(); r, card = pede("pacotes.instalar", {"nomes": ["vm-mente-logo"]}); voltou = time.time(); th.join()
-    check("o que sai sem estar no cartão é dito à pessoa na hora, com a volta, e o agente não espera a resposta dela", "vm-velho" in aviso.get("reason", "") and aviso.get("no_always") is True and not r["isError"]
+    check("o que sai sem estar no cartão é dito à pessoa em seguida, com a volta, e o agente não espera a resposta dela", "vm-velho" in aviso.get("reason", "") and aviso.get("no_always") is True and not r["isError"]
           and v(r).get("fora_do_cartao") == ["vm-velho:all 1.0"] and v(r).get("desfazer_perguntado") is True and voltou < demora["ate"], (r, aviso, antes, voltou, demora))
     espera(lambda: versao("vm-velho") == "1.0" and versao("vm-mente-logo") is None)
     check("e, com a resposta dela, volta", versao("vm-velho") == "1.0" and versao("vm-mente-logo") is None, r)
@@ -420,12 +423,18 @@ def parte_pacotes():
         check(f"o Sempre não deixa {novo} pegar o arquivo de {dono}", ok and dono in str(r) and versao(dono) == "1.0" and versao(novo) is None, r)
     raiz("dpkg-divert --local --no-rename --remove /usr/share/vm-d/a")
     # um tar que o dpkg poderia ler de outro jeito não entra, nem com o Sempre
-    pede("pacotes.remover", {"nomes": ["vm-mente"]}); pede("pacotes.instalar", {"nomes": ["vm-velho"]})
-    entraram = []
+    # (o Sempre é de cada pacote: dado com o vm-velho fora, quando não há de quem pegar, e o dpkg recuse ou não o tar)
+    pede("pacotes.remover", {"nomes": ["vm-mente"]}); dados = []
+    for caso in tar_estranho.casos(b"./usr/x/a"):
+        _, card = pede("pacotes.instalar", {"nomes": [f"vm-mente-tar-{caso}"]}, sempre=True); dados.append(card.get("no_always")); raiz(f"dpkg --purge --force-all vm-mente-tar-{caso}")
+    check("(o Sempre foi oferecido para cada tar estranho)", dados and not any(d is not False for d in dados), dados)
+    pede("pacotes.instalar", {"nomes": ["vm-velho"]}); entraram = []
     for caso in tar_estranho.casos(b"./usr/x/a"):
         ok, r = recusa("pacotes.instalar", {"nomes": [f"vm-mente-tar-{caso}"]})
         if not ok or versao(f"vm-mente-tar-{caso}") or not versao("vm-velho") or open("/usr/share/vm-velho/a").read() != "a": entraram.append((caso, r))
     check("um pacote com um tar que se lê de dois jeitos não entra, nem com o Sempre", not entraram, entraram)
+    caso = next(iter(tar_estranho.casos(b"./usr/x/a"))); r, card = pede("pacotes.instalar", {"nomes": [f"vm-mente-tar-{caso}"]}, resposta="negar")
+    check("e a pergunta seguinte diz que não deu para ler, e não oferece o Sempre", cartao(card, "ilegivel") == [f"vm-mente-tar-{caso}"] and card.get("no_always") is True, (r, card))
     # um repositório assinado: instala, e um arquivo trocado depois da assinatura não entra
     raiz(f"echo 'deb [signed-by=/srv/vm-chave.gpg] file:/srv/vm-repo3 ./' > /etc/apt/sources.list.d/vm3.list; {atualiza('vm3.list')}")
     r, card = pede("pacotes.instalar", {"nomes": ["vm-assinado"]}, sempre=True)
@@ -468,15 +477,34 @@ def parte_pacotes():
     ok, r = recusa("linha_do_tempo.desfazer_desde", {"desde": desde})
     check("um ponto junto com outras mudanças: recusa antes de perguntar, e nada muda", ok and "in parts" in str(r) and versao("vm-fora") == "1.0", r)
     pede("pacotes.remover", {"nomes": ["vm-fora"]}); raiz("rm /etc/apt/sources.list.d/vm2.list; rm -f /var/lib/apt/lists/*vm-repo2*; echo fica > /etc/vm-a-mais")
-    r = c.call("pontos.restaurar", {"id": ponto2, "so_plano": True}, aprovar=True); check("uma versão que nenhum repositório tem mais: o plano diz qual", "vm-fora" in str(v(r).get("nao_volta")), r)
+    r = c.call("pontos.restaurar", {"id": ponto2, "so_plano": True}, aprovar=True); nao_volta = str(v(r).get("nao_volta"))
+    check("uma versão que as listas daqui não têm: o plano diz qual, e que buscar as listas pode trazê-la", "vm-fora:all=1.0" in nao_volta and "package lists on this computer" in nao_volta and "no repository" not in nao_volta, r)
     r, card = pede("pontos.restaurar", {"id": ponto2})
     check("o cartão também, e o resto volta", not r["isError"] and cartao(card, "ficam") == ["vm-fora:all=1.0"] and card.get("no_always") is True and "vm-fora" in str(v(r).get("nao_volta"))
           and versao("vm-fora") is None and not os.path.exists("/etc/vm-a-mais") and os.path.exists("/etc/apt/sources.list.d/vm2.list"), (r, card))
+    raiz(atualiza("vm2.list")); r, card = pede("pontos.restaurar", {"id": ponto2})
+    check("e, com as listas buscadas de novo depois da volta, ele volta inteiro", not r["isError"] and versao("vm-fora") == "1.0" and not v(r).get("nao_volta") and cartao(card, "ficam") == [], (r, card))
+    pede("pacotes.remover", {"nomes": ["vm-fora"]})
     raiz("rm /etc/apt/sources.list.d/vm2.list; dpkg --purge vm-conf"); r = c.call("pontos.criar", {"descricao": "vm4"}, aprovar=True); ponto4 = (v(r).get("ponto") or {}).get("id", "")
     pede("pacotes.instalar", {"nomes": ["vm-conf"]}); raiz("apt-mark hold vm-conf; echo sai > /etc/vm-a-mais")
-    r, card = pede("pontos.restaurar", {"id": ponto4})
-    check("quando o apt recusa os pacotes, volta só o /etc, e quem fica mantém os arquivos dele", not r["isError"] and bool(cartao(card, "so_etc")) and versao("vm-conf") == "2.0" and os.path.exists("/etc/vm-conf.conf") and not os.path.exists("/etc/vm-a-mais"), (r, card))
+    ok, r = recusa("pontos.restaurar", {"id": ponto4})
+    check("quando o apt recusa os pacotes, a volta é recusada antes de perguntar, diz qual impede, e nada muda", ok and "vm-conf" in str(r) and versao("vm-conf") == "2.0" and os.path.exists("/etc/vm-conf.conf") and os.path.exists("/etc/vm-a-mais"), r)
     raiz("apt-mark unhold vm-conf; echo fica > /etc/vm-a-mais")
+    # um pacote que cria um grupo e o dá a um arquivo no dpkg: sem o grupo, uma linha dessas para o dpkg inteiro
+    def dpkg_anda(): return subprocess.run(["grep", "-c", "vmgrupo", "/var/lib/dpkg/statoverride"], capture_output=True, text=True).stdout.strip(), raiz("dpkg -i /srv/vm-repo/vm-oferecea_1.0.deb && echo ANDA").get("saida", "").strip().endswith("ANDA"), subprocess.run(["getent", "group", "vmgrupo"], capture_output=True).returncode == 0
+    r = c.call("pontos.criar", {"descricao": "vm5"}, aprovar=True); ponto5 = (v(r).get("ponto") or {}).get("id", "")
+    pede("pacotes.instalar", {"nomes": ["vm-grupo"]}); antes = dpkg_anda(); r, card = pede("pontos.restaurar", {"id": ponto5}); depois = dpkg_anda()
+    check("voltar a antes de um pacote que criou um grupo não deixa o dpkg parado", antes == ("1", True, True) and not r["isError"] and versao("vm-grupo") is None and depois == ("0", True, False), (r, antes, depois))
+    r, card = pede("linha_do_tempo.desfazer", {"id": v(r).get("registro", 0)}); depois = dpkg_anda()
+    check("e desfazer essa volta traz o pacote, o grupo e a linha do dpkg", not r["isError"] and versao("vm-grupo") == "1.0" and depois == ("1", True, True), (r, depois))
+    # o mesmo pacote, trazido pela versão nova de um cuja versão antiga não está nas listas: sem ele nada volta
+    raiz(f"dpkg --purge vm-grupo; dpkg-statoverride --remove /usr/share/vm-g/a; groupdel vmgrupo; echo 'deb [trusted=yes] file:/srv/vm-repo2 ./' > /etc/apt/sources.list.d/vm2.list; {atualiza('vm2.list')}")
+    pede("pacotes.versoes", {"versoes": ["vm-meta=1.0"]}); r = c.call("pontos.criar", {"descricao": "vm6"}, aprovar=True); ponto6 = (v(r).get("ponto") or {}).get("id", "")
+    raiz("rm /etc/apt/sources.list.d/vm2.list; rm -f /var/lib/apt/lists/*vm-repo2*"); pede("pacotes.versoes", {"versoes": ["vm-meta=2.0"]})
+    check("(o vm-grupo veio com o vm-meta)", versao("vm-meta") == "2.0" and versao("vm-grupo") == "1.0")
+    ok, r = recusa("pontos.restaurar", {"id": ponto6}); depois = dpkg_anda()
+    check("um pacote que o ponto não tinha e não pode sair: recusa antes de perguntar, dizendo quem impede, e nada muda", ok and "vm-meta:all=1.0" in str(r) and versao("vm-grupo") == "1.0" and depois == ("1", True, True)
+          and not os.path.exists("/etc/apt/sources.list.d/vm2.list"), (r, depois))
     # e um que falha no meio
     pede("pacotes.remover", {"nomes": ["vm-meio"]}); pede("pacotes.instalar", {"nomes": ["vm-ofereceb"]})
     pede("pacotes.instalar", {"nomes": ["vm-meio"]}); r = c.call("pontos.criar", {"descricao": "vm3"}, aprovar=True); ponto3 = (v(r).get("ponto") or {}).get("id", "")
@@ -485,7 +513,7 @@ def parte_pacotes():
     check("se um passo falha, o /etc volta a ser o de antes e o erro diz como voltar atrás", r["isError"] and registro(r) > 0 and open("/etc/vm-a-mais").read() == "depois\n", r)
     r, card = pede("linha_do_tempo.desfazer", {"id": registro(r)})
     check("e o registro dele desfaz o que ficou feito", not r["isError"] and versao("vm-meio") is None and open("/etc/vm-a-mais").read() == "depois\n", (r, card))
-    sobra = raiz("ls -d /var/lib/kalango/apt-* /var/lib/kalango/restaurando/* 2>/dev/null").get("saida", "?")
+    sobra = raiz("ls -d /var/lib/kalango/apt-*/ /var/lib/kalango/restaurando/* 2>/dev/null").get("saida", "?")
     check("a simulação não deixa arquivos", sobra.strip() == "", sobra)
 
 def identifica_pelo_cgroup():

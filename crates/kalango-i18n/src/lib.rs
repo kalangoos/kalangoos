@@ -10,7 +10,7 @@
 
 mod packages;
 mod safe;
-pub use packages::package_changes;
+pub use packages::{package_changes, NOT_IN_THE_LISTS};
 pub use safe::{is_hidden, safe_lines, safe_prose, safe_text};
 
 use std::collections::HashMap;

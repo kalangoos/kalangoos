@@ -2,9 +2,11 @@
 //! dpkg prints for a person (`dpkg-deb -c`) writes an accent as `\303\251`, and dpkg's own lists have the byte. What this
 //! cannot read whole is an error, never a file less: whoever asks takes an error as "no".
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::io::Read;
-use std::path::Path;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 type Name = Vec<u8>;
 
@@ -140,14 +142,63 @@ fn one_place(path: Name) -> Name {
     path
 }
 
-/// For each package of `new` (name, files): the installed packages that have a file of it, by dpkg's own lists. `leave_out`:
-/// packages that change too (a file may go from one to the other).
-pub fn taken(new: &[(String, Vec<Name>)], dpkg: &Path, leave_out: &BTreeSet<String>) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+/// Where each file is written on this machine: a folder in its name may be a link to another one, made by anybody. (Not the
+/// last part: a file takes the place of a link of its name.)
+struct Places {
+    root: PathBuf,
+    /// the folders already looked up: there are few of them for all the files of a machine
+    known: HashMap<Name, Name>,
+}
+
+impl Places {
+    fn new(root: &Path) -> Places {
+        Places { root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()), known: HashMap::new() }
+    }
+
+    fn of(&mut self, name: &[u8]) -> Name {
+        let name = one_place(name.to_vec());
+        match name.iter().rposition(|b| *b == b'/') {
+            Some(cut) => [&self.folder(&name[..cut])[..], &name[cut..]].concat(),
+            None => name,
+        }
+    }
+
+    /// The real folder, or, of one that is not there, the one it would be made in and the rest of its name.
+    fn folder(&mut self, folder: &[u8]) -> Name {
+        let Some(cut) = folder.iter().rposition(|b| *b == b'/') else { return folder.to_vec() };
+        if let Some(k) = self.known.get(folder) {
+            return k.clone();
+        }
+        let there = self.root.join(OsStr::from_bytes(&folder[1..])).canonicalize().ok();
+        let real = match there.as_deref().and_then(|p| p.strip_prefix(&self.root).ok()).map(|p| p.as_os_str().as_bytes()) {
+            Some(b"") => vec![],
+            Some(p) => [b"/", p].concat(),
+            None => [&self.folder(&folder[..cut])[..], &folder[cut..]].concat(),
+        };
+        self.known.insert(folder.to_vec(), real.clone());
+        real
+    }
+}
+
+/// The packages of `new` with a file inside what one of them has as a file: a link, that would lead it to a place its name
+/// does not say and that is not on the machine yet to be asked.
+pub fn under_another(new: &[(String, Vec<Name>)], root: &Path) -> BTreeSet<String> {
+    let mut places = Places::new(root);
+    let placed: Vec<(&String, Vec<Name>)> = new.iter().map(|(n, files)| (n, files.iter().map(|f| places.of(f)).collect())).collect();
+    let all: HashSet<&[u8]> = placed.iter().flat_map(|(_, files)| files.iter().map(|f| &f[..])).collect();
+    let inside = |f: &Name| f.iter().enumerate().skip(1).any(|(i, b)| *b == b'/' && all.contains(&f[..i]));
+    placed.iter().filter(|(_, files)| files.iter().any(inside)).map(|(n, _)| n.to_string()).collect()
+}
+
+/// For each package of `new` (name, files): the installed packages that have a file of it, by dpkg's own lists, whatever way each
+/// name leads there (`root`: where the files are). `leave_out`: packages that change too (a file may go from one to the other).
+pub fn taken(new: &[(String, Vec<Name>)], dpkg: &Path, root: &Path, leave_out: &BTreeSet<String>) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
-    let mut by: BTreeMap<Name, BTreeSet<&str>> = BTreeMap::new();
+    let mut places = Places::new(root);
+    let mut by: HashMap<Name, BTreeSet<&str>> = HashMap::new();
     for (name, files) in new {
         for f in files {
-            by.entry(f.clone()).or_default().insert(name);
+            by.entry(places.of(f)).or_default().insert(name);
         }
     }
     // (a file somebody diverted is written where the diversion leads: name, where to, whose)
@@ -158,8 +209,8 @@ pub fn taken(new: &[(String, Vec<Name>)], dpkg: &Path, leave_out: &BTreeSet<Stri
     };
     let lines: Vec<&[u8]> = all.split(|b| *b == b'\n').collect();
     for d in lines.chunks_exact(3) {
-        if let Some(who) = by.get(&one_place(d[0].to_vec())).cloned() {
-            by.entry(one_place(d[1].to_vec())).or_default().extend(who.into_iter().filter(|w| w.as_bytes() != d[2]));
+        if let Some(who) = by.get(&places.of(d[0])).cloned() {
+            by.entry(places.of(d[1])).or_default().extend(who.into_iter().filter(|w| w.as_bytes() != d[2]));
         }
     }
     let info = dpkg.join("info");
@@ -174,7 +225,7 @@ pub fn taken(new: &[(String, Vec<Name>)], dpkg: &Path, leave_out: &BTreeSet<Stri
             continue;
         }
         for line in std::fs::read(&p).map_err(|e| io(&p, e))?.split(|b| *b == b'\n') {
-            for who in by.get(&one_place(line.to_vec())).into_iter().flatten() {
+            for who in by.get(&places.of(line)).into_iter().flatten() {
                 found.entry(who.to_string()).or_default().insert(old.clone());
             }
         }
@@ -305,13 +356,55 @@ mod tests {
             std::fs::write(d.path().join("info").join(format!("{name}.list")), files).unwrap();
         }
         let new = [("new".to_string(), vec![b"/usr/bin/caf\xc3\xa9".to_vec(), b"/usr/lib/x.so".to_vec(), b"/usr/b".to_vec(), b"/usr/bin/moved".to_vec()])];
-        let of = |out: &[&str]| taken(&new, d.path(), &out.iter().map(|s| s.to_string()).collect()).unwrap().remove("new").unwrap_or_default().into_iter().collect::<Vec<_>>();
+        let of = |out: &[&str]| taken(&new, d.path(), d.path(), &out.iter().map(|s| s.to_string()).collect()).unwrap().remove("new").unwrap_or_default().into_iter().collect::<Vec<_>>();
         assert_eq!(of(&[]), ["libx", "old"]);
         assert_eq!(of(&["libx"]), ["old"], "both change: the file may go from one to the other");
         std::fs::write(d.path().join("diversions"), "/usr/bin/moved\n/usr/bin/moved.distrib\nsomebody\n").unwrap();
         assert_eq!(of(&["libx", "old"]), ["holder"]);
         std::fs::write(d.path().join("diversions"), "/usr/bin/moved\n/usr/bin/moved.distrib\nnew\n").unwrap();
         assert!(of(&["libx", "old"]).is_empty(), "a package's own diversion does not move its own file");
-        assert!(taken(&new, &d.path().join("not-there"), &BTreeSet::new()).is_err());
+        assert!(taken(&new, &d.path().join("not-there"), d.path(), &BTreeSet::new()).is_err());
+    }
+
+    #[test]
+    fn a_file_of_another_package_is_known_through_the_links_of_the_machine() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let (root, dpkg) = (d.path().join("root"), d.path().join("lists"));
+        for f in ["usr/share/old/deep", "srv/moved", "usr/share/away"] {
+            std::fs::create_dir_all(root.join(f)).unwrap();
+        }
+        // a link the new one goes through, one that the old one's own list goes through, and one with more folders after it
+        symlink("old", root.join("usr/share/link")).unwrap();
+        symlink("../../srv/moved", root.join("usr/share/was")).unwrap();
+        std::fs::create_dir_all(dpkg.join("info")).unwrap();
+        for (name, files) in [("old", "/usr/share/old/a\n/usr/share/old/deep/not/yet\n"), ("moved", "/usr/share/was/m\n"), ("safe", "/usr/share/away/a\n/usr/share/link\n")] {
+            std::fs::write(dpkg.join("info").join(format!("{name}.list")), files).unwrap();
+        }
+        let of = |file: &str| taken(&[("new".into(), vec![file.as_bytes().to_vec()])], &dpkg, &root, &BTreeSet::new()).unwrap().remove("new").unwrap_or_default().into_iter().collect::<Vec<_>>();
+        assert_eq!((of("/usr/share/link/a"), of("/usr/share/link/deep/not/yet"), of("/srv/moved/m")), (vec!["old".to_string()], vec!["old".to_string()], vec!["moved".to_string()]));
+        assert_eq!(of("/usr/share/link"), ["safe"], "a file of the name of a link takes its place, and does not go through it");
+        assert!(of("/usr/share/link/b").is_empty() && of("/usr/share/nowhere/a").is_empty());
+
+        let new = |files: &[(&str, &[&str])]| files.iter().map(|(n, f)| (n.to_string(), f.iter().map(|f| f.as_bytes().to_vec()).collect())).collect::<Vec<(String, Vec<Name>)>>();
+        let under = |files: &[(&str, &[&str])]| under_another(&new(files), &root).into_iter().collect::<Vec<_>>();
+        assert_eq!(under(&[("one", &["/usr/share/l", "/usr/share/l/a"])]), ["one"]);
+        assert_eq!(under(&[("one", &["/usr/share/l"]), ("two", &["/usr/share/l/x/a"])]), ["two"]);
+        assert!(under(&[("one", &["/usr/share/l", "/usr/share/l2/a", "/lib", "/usr/lib/x"])]).is_empty());
+    }
+
+    /// As many lines as a full machine has: each folder is asked of the disk once.
+    #[test]
+    fn the_lists_of_a_full_machine_do_not_take_long() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("info")).unwrap();
+        for p in 0..500 {
+            let lines: String = (0..1000).map(|n| format!("/usr/share/p{p}/d{}/f{n}\n", n / 50)).collect();
+            std::fs::write(d.path().join("info").join(format!("p{p}.list")), lines).unwrap();
+        }
+        let start = std::time::Instant::now();
+        let found = taken(&[("new".into(), vec![b"/usr/share/p7/d0/f1".to_vec()])], d.path(), d.path(), &BTreeSet::new()).unwrap();
+        assert!(found["new"].contains("p7") && start.elapsed() < std::time::Duration::from_secs(20), "{:?}", start.elapsed());
+        println!("500000 lines: {:?}", start.elapsed());
     }
 }

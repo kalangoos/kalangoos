@@ -3,6 +3,10 @@
 use crate::{n_, safe_text, trf, tr};
 use serde_json::Value;
 
+/// What a restore point leaves as it is, on the approval and in the result. (What the lists do not have, a repository may still
+/// have: they are only what this computer fetched last.)
+pub const NOT_IN_THE_LISTS: &str = n_("these stay as they are now, because the package lists on this computer do not have their earlier version: {list}. Fetching the lists again may bring it; if a repository comes back with /etc, fetch them after going back");
+
 /// The lines of a packages card; None for any other card.
 pub fn package_changes(card: &Value) -> Option<String> {
     if card["tipo"] != "pacotes" {
@@ -15,7 +19,8 @@ pub fn package_changes(card: &Value) -> Option<String> {
         ("/remove", n_("packages that will be removed: {list}")),
         ("/substitui", n_("installed packages that may disappear, because a new one takes their place: {list}")),
         ("/toma", n_("it takes files of these installed packages, which may disappear: {list}")),
-        ("/ficam", n_("these stay as they are now, because no repository has the earlier version any more: {list}")),
+        ("/ilegivel", n_("the files of these packages could not be read, and may be those of other installed packages: {list}")),
+        ("/ficam", NOT_IN_THE_LISTS),
         ("/de_fora", n_("from a repository that is not Ubuntu's: {list}")),
         ("/instala", n_("packages that will be installed: {list}")),
         ("/muda", n_("packages that change version: {list}")),
@@ -29,7 +34,6 @@ pub fn package_changes(card: &Value) -> Option<String> {
             lines.push(trf(text, &[("list", l.join(", "))]));
         }
     }
-    lines.extend(list("/so_etc").into_iter().map(|e| trf("only the files of /etc go back, and no package, because apt refuses: {error}", &[("error", e)])));
     lines.extend(list("/erros").into_iter().map(|e| trf("apt refuses: {error}", &[("error", e)])));
     if lines.is_empty() {
         lines.push(tr("no package changes").to_string());
@@ -51,6 +55,8 @@ mod tests {
             "etc": {"apaga": ["/etc/a"], "troca": ["/etc/b\nc"], "recria": ["/etc/d"]}})).unwrap();
         let l: Vec<&str> = t.lines().collect();
         assert!(l.len() == 7 && l[0].contains("old 1 (new)") && l[1].contains("example.invalid") && l[3].contains("half 1") && l[4].contains("/etc/a") && l[5].contains("/etc/b") && l[6].contains("/etc/d"), "{t}");
+        let t = package_changes(&json!({"tipo": "pacotes", "ficam": ["x:all=1"], "ilegivel": ["y"]})).unwrap();
+        assert!(t.lines().count() == 2 && t.contains("x:all=1") && t.contains('y'), "{t}");
         assert_eq!(package_changes(&json!({"tipo": "pacotes", "erros": ["a\nb"]})).unwrap().lines().count(), 1, "one line each");
         assert!(package_changes(&json!({"tipo": "pacotes"})).is_some() && package_changes(&json!({"tipo": "internet"})).is_none() && package_changes(&Value::Null).is_none());
     }
