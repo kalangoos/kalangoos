@@ -7,13 +7,28 @@
 use crate::peer::Peer;
 use crate::server::State;
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// What kalangod is doing now for each account: requests, and the work that goes on after the answer.
-static WORKING: Mutex<Option<HashMap<u32, usize>>> = Mutex::new(None);
+/// What kalangod is doing now for each account (requests, and the work that goes on after the answer), and the connections
+/// it answers. Under one lock: a request either began before its connection was ended, and is waited for, or never begins.
+#[derive(Default)]
+struct Now {
+    working: HashMap<u32, usize>,
+    open: HashMap<u64, (u32, Arc<UnixStream>)>,
+    last: u64,
+}
+
+static NOW: Mutex<Option<Now>> = Mutex::new(None);
 static DONE: Condvar = Condvar::new();
+
+fn now() -> MutexGuard<'static, Option<Now>> {
+    NOW.lock().unwrap_or_else(|e| e.into_inner())
+}
 /// How long what an account asked for may take to end once nobody is waiting for it.
 const FINISH: Duration = Duration::from_secs(20);
 
@@ -21,15 +36,15 @@ pub struct Working(u32);
 
 impl Working {
     pub fn begin(uid: u32) -> Working {
-        *WORKING.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(uid).or_default() += 1;
+        *now().get_or_insert_with(Now::default).working.entry(uid).or_default() += 1;
         Working(uid)
     }
 }
 
 impl Drop for Working {
     fn drop(&mut self) {
-        let mut g = WORKING.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(m) = g.as_mut() {
+        let mut g = now();
+        if let Some(m) = g.as_mut().map(|n| &mut n.working) {
             if let Some(n) = m.get_mut(&self.0) {
                 *n -= 1;
                 if *n == 0 {
@@ -41,11 +56,80 @@ impl Drop for Working {
     }
 }
 
+/// A connection somebody opened, theirs until it is dropped. Whoever holds the other end speaks as the account that opened
+/// it, also a program of another account it was handed to: so it does not outlive the account's session.
+pub struct Connection {
+    id: u64,
+    uid: u32,
+    pub stream: Arc<UnixStream>,
+}
+
+impl Connection {
+    pub fn opened(stream: UnixStream, uid: u32) -> Connection {
+        let stream = Arc::new(stream);
+        let mut g = now();
+        let n = g.get_or_insert_with(Now::default);
+        n.last += 1;
+        n.open.insert(n.last, (uid, stream.clone()));
+        Connection { id: n.last, uid, stream }
+    }
+
+    /// A request that came through it begins; none does once the connection was ended, also one that had already arrived.
+    pub fn begin(&self) -> Option<Working> {
+        let mut g = now();
+        let n = g.as_mut().filter(|n| n.open.contains_key(&self.id))?;
+        *n.working.entry(self.uid).or_default() += 1;
+        Some(Working(self.uid))
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        if let Some(n) = now().as_mut() {
+            n.open.remove(&self.id);
+        }
+    }
+}
+
+/// Ends every connection the account opened.
+fn hang_up(uid: u32) {
+    if let Some(n) = now().as_mut() {
+        n.open.retain(|_, (of, stream)| {
+            if *of == uid {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            *of != uid
+        });
+    }
+}
+
+/// Ends the account's connections, also the ones that were made and not yet accepted: they are accepted in order, so once
+/// one made now is answered, all that came before are known.
+fn end_connections(uid: u32, socket: &Path) -> Result<(), String> {
+    hang_up(uid);
+    let answered = || -> std::io::Result<()> {
+        let mut s = match UnixStream::connect(socket) {
+            // (nobody listens there: nothing waits to be accepted)
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => return Ok(()),
+            s => s?,
+        };
+        s.set_read_timeout(Some(FINISH))?;
+        s.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}\n")?;
+        match BufReader::new(s).read_line(&mut String::new())? {
+            0 => Err(std::io::ErrorKind::UnexpectedEof.into()),
+            _ => Ok(()),
+        }
+    };
+    let r = answered().map_err(|e| format!("{}: {e}", socket.display()));
+    hang_up(uid);
+    r
+}
+
 /// Waits until nothing is being done for the account: what still ran would write its results after they were forgotten.
 fn finished(uid: u32, limit: Duration) -> bool {
     let end = Instant::now() + limit;
-    let mut g = WORKING.lock().unwrap_or_else(|e| e.into_inner());
-    while g.as_ref().is_some_and(|m| m.contains_key(&uid)) {
+    let mut g = now();
+    while g.as_ref().is_some_and(|n| n.working.contains_key(&uid)) {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return false;
@@ -87,7 +171,8 @@ pub fn remove_named(dir: &Path, theirs: impl Fn(&str) -> bool) -> Result<(), Str
 /// guest does not get in.
 pub fn forget(st: &State, uid: u32, asked_by: &Peer) -> Result<(), String> {
     let State { cfg, timeline, approvals, folders, caches, remote_control, screen, d1_marks } = st;
-    // what is waiting or running for it ends first
+    // nothing more is asked in its name, and what is waiting or running for it ends first
+    let hung_up = end_connections(uid, &cfg.socket);
     let _ = approvals.forget_account(uid);
     screen.forget_account(uid, remote_control);
     crate::tools::craft::stop_account(uid);
@@ -105,6 +190,7 @@ pub fn forget(st: &State, uid: u32, asked_by: &Peer) -> Result<(), String> {
     crate::tools::gatilho_internet::forget_account(uid);
     // on the disk (and what is in memory of the same)
     let wrong: Vec<String> = [
+        hung_up,
         ended,
         approvals.forget_account(uid),
         folders.forget_account(uid),
@@ -132,7 +218,7 @@ mod tests {
 
     /// Every `static` that holds something, and every name used in the state folder: forgotten by `forget`, or why not.
     const HELD: &[(&str, &str)] = &[
-        ("accounts.rs WORKING", "empties itself: `forget` waits for it"),
+        ("accounts.rs NOW", "`forget` ends the connections and waits for the rest"),
         ("approval.rs ENGINE", "one request's, of the thread that answers it"),
         ("approval.rs FROM_OUTSIDE", "one request's"),
         ("approval.rs ASKER", "one request's"),
@@ -222,6 +308,8 @@ mod tests {
     fn state(d: &Path) -> State {
         let mut cfg = crate::policy::Config::system_default();
         cfg.state_dir = d.join("estado");
+        cfg.socket = d.join("s");
+        cfg.callers = vec![crate::policy::CallerRule { name: "t".into(), uid: None, exe_prefix: None, cgroup_prefix: None, max_level: crate::policy::Level::Total, allowed_paths: vec![] }];
         std::fs::create_dir_all(&cfg.state_dir).unwrap();
         State {
             timeline: std::sync::Arc::new(crate::timeline::Timeline::open(&cfg.state_dir).unwrap()),
@@ -308,5 +396,99 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         drop(w);
         assert!(t.join().unwrap());
+    }
+
+    /// A request that always leaves a record in the timeline.
+    const RECORDED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"kalango/controle_remoto\",\"params\":{\"acao\":\"teste\"}}\n";
+
+    fn requests(st: &State) -> usize {
+        st.timeline.all().iter().filter(|e| e.tool == "controle_remoto.teste").count()
+    }
+
+    /// The length of the next answer (0: the connection is over).
+    fn answer(s: &UnixStream) -> usize {
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        BufReader::new(s).read_line(&mut String::new()).unwrap()
+    }
+
+    fn open_of(uid: u32) -> usize {
+        now().as_ref().unwrap().open.values().filter(|(u, _)| *u == uid).count()
+    }
+
+    #[test]
+    fn a_connection_handed_to_another_program_ends_with_the_account() {
+        let (guest, person) = (4_104_000, 4_104_001);
+        let d = tempfile::tempdir().unwrap();
+        let st = Arc::new(state(d.path()));
+        let connect = |uid| {
+            let (theirs, ours) = UnixStream::pair().unwrap();
+            let (st, c) = (st.clone(), Connection::opened(ours, uid));
+            let kept = Arc::downgrade(&c.stream);
+            (theirs, kept, std::thread::spawn(move || crate::server::handle(st, c)))
+        };
+        let (a, kept_a, ta) = connect(guest);
+        let (b, kept_b, tb) = connect(person);
+        for mut s in [&a, &b] {
+            s.write_all(RECORDED).unwrap();
+            assert!(answer(s) > 0);
+        }
+        assert_eq!(requests(&st), 2);
+        // (the descriptor another program holds: the same connection)
+        let handed = a.try_clone().unwrap();
+        drop(a);
+        forget(&st, guest, &peer(0)).unwrap();
+        assert_eq!(answer(&handed), 0);
+        assert!((&handed).write_all(RECORDED).is_err());
+        let _ = ta.join().unwrap();
+        // the other account's goes on, and an ended one is not kept
+        (&b).write_all(RECORDED).unwrap();
+        assert!(answer(&b) > 0);
+        assert_eq!((requests(&st), open_of(guest), open_of(person), kept_a.strong_count()), (3, 0, 1, 0));
+        drop(b);
+        let _ = tb.join().unwrap();
+        assert_eq!((open_of(person), kept_b.strong_count()), (0, 0));
+    }
+
+    /// What had arrived when the connection was ended is not done: the kernel still delivers it.
+    #[test]
+    fn a_request_that_had_already_arrived_does_not_begin_after_the_end() {
+        let uid = 4_105_000;
+        let d = tempfile::tempdir().unwrap();
+        let st = Arc::new(state(d.path()));
+        for ended in [false, true] {
+            let (theirs, ours) = UnixStream::pair().unwrap();
+            let c = Connection::opened(ours, uid);
+            (&theirs).write_all(RECORDED).unwrap();
+            if ended {
+                hang_up(uid);
+                assert!(c.begin().is_none() && finished(uid, Duration::ZERO));
+            } else {
+                theirs.shutdown(Shutdown::Write).unwrap();
+            }
+            let _ = crate::server::handle(st.clone(), c);
+            assert_eq!(requests(&st), 1, "{ended}");
+        }
+    }
+
+    /// Made before the account was forgotten, accepted after `forget` began: it is found too.
+    #[test]
+    fn a_connection_not_yet_accepted_is_ended_too() {
+        let uid = 4_106_000;
+        let d = tempfile::tempdir().unwrap();
+        let st = Arc::new(state(d.path()));
+        let listener = std::os::unix::net::UnixListener::bind(&st.cfg.socket).unwrap();
+        let waiting = UnixStream::connect(&st.cfg.socket).unwrap();
+        let s2 = st.clone();
+        let t = std::thread::spawn(move || forget(&s2, uid, &peer(0)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!t.is_finished());
+        // (the first is the guest's, the ones after it root's)
+        let first = std::sync::atomic::AtomicBool::new(true);
+        let s3 = st.clone();
+        std::thread::spawn(move || crate::server::accept(&s3, &listener, |_| Ok(if first.swap(false, std::sync::atomic::Ordering::SeqCst) { uid } else { 0 })));
+        t.join().unwrap().unwrap();
+        assert_eq!(answer(&waiting), 0);
+        assert!((&waiting).write_all(RECORDED).is_err());
+        assert_eq!((open_of(uid), requests(&st)), (0, 0));
     }
 }

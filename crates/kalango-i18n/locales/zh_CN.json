@@ -6527,5 +6527,6 @@
  "NetworkManager does not answer, and it may still have a network of the guest": "NetworkManager 没有响应，其中可能仍有访客的网络",
  "{file} has a network of the guest among others, and NetworkManager is off": "{file} 中除其他网络外还有访客的网络，而 NetworkManager 未运行",
  "a disk image of the guest is still attached ({device})": "访客的磁盘映像仍处于连接状态（{device}）",
+ "{uid} is not the guest's account": "{uid} 不是访客账户",
  "keys of the guest are still in the kernel": "访客的密钥仍在内核中"
 }

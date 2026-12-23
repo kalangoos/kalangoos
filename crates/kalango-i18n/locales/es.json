@@ -6527,5 +6527,6 @@
  "NetworkManager does not answer, and it may still have a network of the guest": "NetworkManager no responde y puede tener todavía una red del invitado",
  "{file} has a network of the guest among others, and NetworkManager is off": "{file} tiene una red del invitado entre otras, y NetworkManager está apagado",
  "a disk image of the guest is still attached ({device})": "una imagen de disco del invitado sigue conectada ({device})",
+ "{uid} is not the guest's account": "{uid} no es la cuenta del invitado",
  "keys of the guest are still in the kernel": "claves del invitado siguen en el kernel"
 }

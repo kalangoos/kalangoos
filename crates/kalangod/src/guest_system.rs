@@ -277,11 +277,40 @@ pub fn forget_print_jobs() -> Result<(), String> {
 
 // ---------------------------------------------------------------- keys in the kernel
 
+/// Whether asking for a persistent keyring failed because this kernel has none. Anything else may leave one behind.
+fn no_persistent_keyrings(errno: i32) -> bool {
+    matches!(errno, libc::EOPNOTSUPP | libc::ENOSYS)
+}
+
+// (linux/keyctl.h)
+const CLEAR: libc::c_long = 7;
+
+/// Empties one of the account's own keyrings, as the account; returns the errno, or 0. (Naming one makes it if it is not
+/// there, which takes quota: what was just emptied gives it back a moment later, and until then the kernel says EDQUOT, or
+/// ENOKEY. The guest can also have closed one for good, with no permission left: that one stays an error.)
+///
+/// # Safety
+/// For the child of `clear_keys`: it only makes system calls.
+unsafe fn empty_ring(ring: libc::c_long) -> i32 {
+    let mut tries = 50;
+    loop {
+        if unsafe { libc::syscall(libc::SYS_keyctl, CLEAR, ring) } == 0 {
+            return 0;
+        }
+        let e = nix::errno::Errno::last_raw();
+        tries -= 1;
+        if tries == 0 || !matches!(e, libc::EDQUOT | libc::ENOKEY) {
+            return e;
+        }
+        unsafe { libc::usleep(100_000) };
+    }
+}
+
 /// Empties the keyrings the kernel keeps for a uid, also with no process of theirs: the user's, the user's session's and
-/// the persistent one (Kerberos's). Only the account itself can: a child process becomes it, and does nothing else.
+/// the persistent one (Kerberos's). A child process does it, and nothing else. The persistent one goes first and as root,
+/// which asks for it by uid and holds it in a keyring of its own: as the account, holding it takes room in the account's
+/// quota, which the guest can have filled. Only the account itself can empty the other two: the child becomes it.
 pub fn clear_keys(uid: u32, gid: u32) -> Result<(), String> {
-    // (linux/keyctl.h)
-    const CLEAR: libc::c_long = 7;
     const GET_PERSISTENT: libc::c_long = 22;
     const PROCESS: libc::c_long = -2;
     const USER: libc::c_long = -4;
@@ -289,20 +318,26 @@ pub fn clear_keys(uid: u32, gid: u32) -> Result<(), String> {
     // SAFETY: `convidado-limpar` has one thread; the child only makes system calls, and ends with _exit
     match unsafe { nix::unistd::fork() }.map_err(|e| e.to_string())? {
         nix::unistd::ForkResult::Child => unsafe {
+            let kept = libc::syscall(libc::SYS_keyctl, GET_PERSISTENT, uid as libc::c_long, PROCESS);
+            let e = nix::errno::Errno::last_raw();
+            if kept < 0 && !no_persistent_keyrings(e) {
+                libc::_exit(e);
+            }
+            if kept >= 0 && libc::syscall(libc::SYS_keyctl, CLEAR, kept) != 0 {
+                libc::_exit(nix::errno::Errno::last_raw());
+            }
             if libc::setgroups(0, std::ptr::null()) != 0 || libc::setresgid(gid, gid, gid) != 0 || libc::setresuid(uid, uid, uid) != 0 {
-                libc::_exit(1);
+                libc::_exit(nix::errno::Errno::last_raw());
             }
-            let mut ok = true;
-            for ring in [USER, USER_SESSION] {
-                ok &= libc::syscall(libc::SYS_keyctl, CLEAR, ring) == 0;
-            }
-            // (a kernel without persistent keyrings has none to empty)
-            let kept = libc::syscall(libc::SYS_keyctl, GET_PERSISTENT, -1 as libc::c_long, PROCESS);
-            ok &= kept < 0 || libc::syscall(libc::SYS_keyctl, CLEAR, kept) == 0;
-            libc::_exit(if ok { 0 } else { 1 });
+            libc::_exit(match empty_ring(USER) {
+                0 => empty_ring(USER_SESSION),
+                e => e,
+            });
         },
         nix::unistd::ForkResult::Parent { child } => match nix::sys::wait::waitpid(child, None) {
             Ok(nix::sys::wait::WaitStatus::Exited(_, 0)) => Ok(()),
+            // (an errno fits in an exit code)
+            Ok(nix::sys::wait::WaitStatus::Exited(_, e)) => Err(format!("{}: {}", tr("keys of the guest are still in the kernel"), std::io::Error::from_raw_os_error(e))),
             _ => Err(tr("keys of the guest are still in the kernel").into()),
         },
     }
@@ -311,6 +346,14 @@ pub fn clear_keys(uid: u32, gid: u32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_kernel_without_persistent_keyrings_has_none_to_empty() {
+        assert!(no_persistent_keyrings(libc::EOPNOTSUPP) && no_persistent_keyrings(libc::ENOSYS));
+        for e in [libc::EDQUOT, libc::ENOMEM, libc::EACCES, libc::EPERM, libc::EINVAL, libc::ENOKEY] {
+            assert!(!no_persistent_keyrings(e), "{e}");
+        }
+    }
 
     fn write(p: PathBuf, b: impl AsRef<[u8]>) -> PathBuf {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();

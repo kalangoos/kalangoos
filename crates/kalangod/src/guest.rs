@@ -23,14 +23,21 @@ const HOME: &str = "/home/convidado";
 /// Where any account can leave something.
 const SHARED: [&str; 7] = ["/tmp", "/var/tmp", "/dev/shm", "/dev/mqueue", "/run/lock", "/var/crash", "/var/spool"];
 
-/// `forget`: tells the running kalangod that this account starts again. Everything is tried, whatever fails on the way: a
-/// guest that cannot be cleaned completely does not leave more than it has to. Any failure is the whole's.
-pub fn clean(forget: impl Fn(u32) -> Result<(), String>) -> Result<(), String> {
-    let Some(user) = User::from_name(NAME).map_err(|e| e.to_string())? else { return Ok(()) };
+/// The uid and gid of the guest's account, from what the system says of that name. One that is not as the image makes it is
+/// an error: nothing is emptied on its behalf.
+pub fn account(found: nix::Result<Option<User>>) -> Result<Option<(u32, u32)>, String> {
+    let Some(user) = found.map_err(|e| format!("{NAME}: {e}"))? else { return Ok(None) };
     let (uid, gid) = (user.uid.as_raw(), user.gid.as_raw());
     if uid == 0 || user.dir != Path::new(HOME) {
         return Err(format!("{NAME}: uid {uid}, {}", user.dir.display()));
     }
+    Ok(Some((uid, gid)))
+}
+
+/// `forget`: tells the running kalangod that this account starts again. Everything is tried, whatever fails on the way: a
+/// guest that cannot be cleaned completely does not leave more than it has to. Any failure is the whole's.
+pub fn clean(forget: impl Fn(u32) -> Result<(), String>) -> Result<(), String> {
+    let Some((uid, gid)) = account(User::from_name(NAME))? else { return Ok(()) };
     // (a session that is closing may still say it is open for a moment)
     let deadline = Instant::now() + Duration::from_secs(5);
     while open_session(uid) {
