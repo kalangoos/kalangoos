@@ -51,6 +51,8 @@ Baixe da [página de versões](https://github.com/kalangoos/kalangoos/releases) 
 - Um convidado que tranque de propósito o próprio anel de chaves do kernel faz a conta de convidado não abrir até o
   computador reiniciar. As outras contas não são afetadas.
 - Voltar a um ponto com mais de mil arquivos sensíveis mudados é recusado, porque o pedido fica grande demais para revisar.
+- **Wi-Fi que aceita WPA2 e WPA3 ao mesmo tempo:** depois de uma senha errada, use "Esquecer rede" antes de tentar de novo.
+  Redes só WPA3 e de empresa (802.1X) não foram testadas.
 - O gatilho pela internet não foi exercitado com um túnel real da Cloudflare.
 - As traduções são de IA, sem revisão por pessoas nativas. Criar fluxos pelo chat com o modelo pequeno acerta cerca de 2
   em 3 pedidos novos.
