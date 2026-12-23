@@ -55,7 +55,12 @@ fn waits_for_the_network(args: &[&str]) -> bool {
 /// enough, because the time the person takes to type the password again, when the network asks (nm_agent), counts too.
 const FOLLOW: u64 = 300;
 
-fn nm(args: &[&str]) -> Result<String, String> {
+/// nmcli's arguments to join a network. A password never goes here: it goes by nm_agent::keep_typed.
+pub(crate) fn join_args(ssid: &str) -> Vec<String> {
+    ["device", "wifi", "connect", ssid].map(String::from).to_vec()
+}
+
+pub(crate) fn nm(args: &[&str]) -> Result<String, String> {
     let (wait, limit) = match waits_for_the_network(args) {
         true => (vec!["--wait".to_string(), FOLLOW.to_string()], std::time::Duration::from_secs(FOLLOW + 10)),
         false => (vec![], crate::sistema::STATUS_LIMIT),
@@ -957,7 +962,7 @@ impl Rede {
         }
         let args: Vec<String> = match &rede.salva {
             Some(nome) => vec!["connection".into(), "up".into(), nome.clone()],
-            None => vec!["device".into(), "wifi".into(), "connect".into(), rede.ssid.clone()],
+            None => join_args(&rede.ssid),
         };
         self.conectar_com(rede.ssid.clone(), args, None);
     }
@@ -968,10 +973,8 @@ impl Rede {
         let req = crate::wifi_password::Request { ssid: ssid.clone(), security: seguranca(&rede.seguranca), enterprise: rede.seguranca.contains("802.1X"), wrong: recusada };
         crate::wifi_password::ask(req, move |resposta| {
             let (Some(r), Some(a)) = (w.upgrade(), resposta) else { return };
-            let mut args: Vec<String> = vec!["device".into(), "wifi".into(), "connect".into(), ssid.clone(), "password".into(), a.password.clone()];
-            if let Some(i) = a.identity.clone() {
-                args.extend(["identity".into(), i]);
-            }
+            let args = join_args(&ssid);
+            crate::nm_agent::keep_typed(&ssid, a.identity, a.password);
             r.conectar_com(ssid, args, Some((a.autoconnect, a.agents)));
         });
     }
@@ -997,6 +1000,7 @@ impl Rede {
             }
             (ssid, r)
         }, move |(ssid, res)| {
+            let never_asked = crate::nm_agent::forget_typed();
             let Some(r) = w.upgrade() else { return };
             r.p_conectar.set_sensitive(true);
             r.p_conectar.set_label(tr("Connect"));
@@ -1015,8 +1019,9 @@ impl Rede {
                         r.atualizar();
                         return;
                     }
-                    match r.rede_escolhida().filter(|x| refused(&e) && x.ssid == ssid) {
-                        // the password was wrong: the dialog asks again, in coral
+                    match r.rede_escolhida().filter(|x| refused(&e) && !never_asked && x.ssid == ssid) {
+                        // the password was wrong: the dialog asks again, in coral (one that NetworkManager never asked for
+                        // was not refused)
                         Some(rede) => r.pedir_senha(&rede, true),
                         None => {
                             r.erro(&failure(&e));
@@ -1361,12 +1366,21 @@ mod tests {
 
     #[test]
     fn only_what_waits_for_the_network_may_take_long() {
-        for a in [&["device", "wifi", "connect", "Casa", "password", "x"][..], &["connection", "up", "Casa"], &["connection", "down", "vpn"], &["device", "connect", "eth0"]] {
+        for a in [&["device", "wifi", "connect", "Casa"][..], &["connection", "up", "Casa"], &["connection", "down", "vpn"], &["device", "connect", "eth0"]] {
             assert!(waits_for_the_network(a), "{a:?}");
         }
         for a in [&["-t", "-f", "WIFI", "radio"][..], &["connection", "modify", "up", "x", "y"], &["device", "wifi", "list"], &["connection", "delete", "up"]] {
             assert!(!waits_for_the_network(a), "{a:?}");
         }
+    }
+
+    #[test]
+    fn no_argument_of_nmcli_carries_the_password() {
+        assert_eq!(join_args("Casa"), ["device", "wifi", "connect", "Casa"]);
+        // (and nobody builds that command by hand around it)
+        let code = include_str!("configuracoes_rede.rs").split("#[cfg(test)]").next().unwrap();
+        assert_eq!(code.matches("\"wifi\", \"connect\"").count(), 2, "join_args and waits_for_the_network");
+        assert!(!code.contains("\"password\".into()") && !code.contains("\"password\","));
     }
 
     #[test]
