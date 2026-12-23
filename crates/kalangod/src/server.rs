@@ -68,6 +68,7 @@ fn ask_later(st: Arc<State>) {
         std::thread::spawn(move || {
             let _read = crate::approval::FromOutside::during(one.from_outside);
             let _asking = crate::approval::Asker::kalangod().during();
+            let _own = crate::approval::AsEngine::during(crate::approval::Engine::Kalangod);
             drop(call_because(&st, &one.peer, &one.rule, "linha_do_tempo.desfazer", &json!({"id": one.record}), Some(one.why)));
         });
     }

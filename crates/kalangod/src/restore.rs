@@ -227,7 +227,7 @@ impl Store<'_> {
         }
         let install: Vec<String> = p.install.iter().filter(|w| !gone.contains(w)).cloned().collect();
         let part = ask(&install, &p.remove);
-        let error = part.error().map(str::to_string).or_else(|| (!part.leaves_only_the_point(&p.extra, &install, &gone)).then_some(error));
+        let error = part.error().map(str::to_string).or_else(|| (!part.leaves_only_the_point(&p.extra, &install, &gone)).then_some(error)).or_else(|| self.accounts_that_leave(p));
         if let Some(error) = error {
             let why = trf("nothing was changed: the package lists on this computer do not have the earlier version of these packages, and the rest cannot go back without them: {list}. Fetching the lists again may bring it, if a repository that has it is still set up ({error})",
                 &[("list", gone.join(", ")), ("error", error)]);
@@ -236,6 +236,16 @@ impl Store<'_> {
         let theirs = crate::apt::etc_files_of(&gone.iter().map(|w| w.split([':', '=']).next().unwrap_or(w).to_string()).collect());
         let files = crate::apt::Files { erase: p.files.erase.iter().filter(|f| !theirs.contains(*f)).cloned().collect(), ..p.files.clone() };
         Planned { plan: part.with_files(files).without(gone), install, remove: p.remove.clone() }
+    }
+
+    /// The users and groups made after the point, in words: they leave with /etc, and a package that stays in its present version
+    /// may be the one that made them, and need them. (Which package made one is written nowhere.)
+    fn accounts_that_leave(&self, p: &Prepared) -> Option<String> {
+        match Accounts::of(&p.src).and_then(|then| Ok(Accounts::of(&self.root.join("etc"))?.not_in(&then))) {
+            Ok(names) if names.is_empty() => None,
+            Ok(names) => Some(trf("these users or groups were made after the point and would leave: {list}", &[("list", names.join(", "))])),
+            Err(e) => Some(e),
+        }
     }
 
     /// What to install (`name:arch=version`) and to remove (`name:arch`) for the packages to be the ones of the point; and all
@@ -414,6 +424,12 @@ impl Accounts {
 
     fn has(&self, kind: Kind, name: &[u8]) -> bool {
         self.0[kind as usize].contains(name)
+    }
+
+    /// The users and groups here that `other` does not have, each name once.
+    fn not_in(&self, other: &Accounts) -> Vec<String> {
+        let new: BTreeSet<_> = self.0.iter().zip(&other.0).flat_map(|(a, b)| a.iter().filter(|n| !b.contains(*n))).map(|n| String::from_utf8_lossy(n).into_owned()).collect();
+        new.into_iter().collect()
     }
 }
 
@@ -663,6 +679,7 @@ mod tests {
         let today = etc("today", "root:x:0:0::/:/bin/sh\nmail:x:104:108::/:/bin/sh\n", "root:x:0:\ndrop:x:109:\n");
         assert!(then.has(Kind::User, b"root") && !then.has(Kind::Group, b"drop") && today.has(Kind::Group, b"drop") && !today.has(Kind::User, b"drop"));
         assert!(Accounts::of(&d.path().join("not-there")).is_err());
+        assert_eq!((today.not_in(&then), then.not_in(&today)), (vec!["drop".to_string(), "mail".to_string()], vec![]));
 
         let file = d.path().join("statoverride");
         std::fs::write(&file, "root drop 2555 /usr/sbin/post drop\nmail root 755 /var/m\nroot root 4755 /usr/bin/x\n#104 #109 755 /var/n\n").unwrap();
