@@ -319,27 +319,31 @@ impl AptPlan {
     }
 }
 
-/// What decides who can do what on this machine (under `/etc`): these come first on the approval, before the cut.
-const SENSITIVE: [&str; 17] = [
-    "sudoers", "ssh", "pam", "passwd", "shadow", "group", "gshadow", "security", "polkit-1", "systemd", "cron", "apt", "ld.so", "profile", "init.d", "kalangod",
-    "dbus-1",
+/// What decides who can do what on this machine (under `/etc`): always file by file, and first. It only orders the list:
+/// a name missing here is still on the approval, by itself or by its folder.
+const SENSITIVE: [&str; 34] = [
+    "sudo", "doas", "ssh", "pam", "passwd", "shadow", "group", "gshadow", "subuid", "subgid", "login", "security", "polkit-1", "dbus-1", "systemd", "init.d", "rc",
+    "cron", "anacrontab", "apt", "dpkg", "ld.so", "profile", "bash.bashrc", "environment", "udev", "modprobe.d", "modules", "nsswitch.conf", "NetworkManager",
+    "apparmor", "crypttab", "fstab", "kalangod",
 ];
 
-/// A list of files a person can read on the approval; past some hundreds the rest is a number. `whole_folders`: a folder of
-/// the list says everything inside it (true when it is erased; a folder that changes says nothing of the files in it).
+/// A list of files a person can read on the approval: past some hundreds, the rest is said by folder, with how many files.
+/// `whole_folders`: a folder of the list says everything inside it (true when it is erased; a folder that changes says
+/// nothing of the files in it).
 fn shortened(files: &[String], whole_folders: bool) -> Vec<String> {
     const SHOWN: usize = 300;
     let all: BTreeSet<&str> = files.iter().map(String::as_str).collect();
     let inside = |f: &str| f.match_indices('/').any(|(i, _)| all.contains(&f[..i]));
     let (first, rest): (Vec<&str>, Vec<&str>) =
         all.iter().filter(|f| !(whole_folders && inside(f))).partition(|f| SENSITIVE.iter().any(|s| f.starts_with(s)));
-    let top: Vec<String> = first.iter().chain(&rest).map(|f| format!("/etc/{f}")).collect();
-    let more = top.len().saturating_sub(SHOWN);
-    let mut out: Vec<String> = top.into_iter().take(SHOWN).collect();
-    if more > 0 {
-        out.push(trf("and {n} more", &[("n", more.to_string())]));
+    let (shown, more) = rest.split_at(rest.len().min(SHOWN.saturating_sub(first.len())));
+    let mut folders: BTreeMap<&str, usize> = BTreeMap::new();
+    for f in more {
+        *folders.entry(f.split('/').next().unwrap_or(f)).or_default() += 1;
     }
-    out
+    let alone = |f: &str| more.contains(&f);
+    let by_folder = folders.iter().map(|(f, n)| if *n == 1 && alone(f) { format!("/etc/{f}") } else { format!("/etc/{f}/… ({n})") });
+    first.iter().chain(shown).map(|f| format!("/etc/{f}")).chain(by_folder).collect()
 }
 
 const DPKG_STATUS: &str = "/var/lib/dpkg/status";
@@ -1195,12 +1199,15 @@ mail-transport-agent:
         assert_eq!(f(&["a", "a/b", "a/b/c", "ab", "x/y"], true), ["/etc/a", "/etc/ab", "/etc/x/y"]);
         // (a folder that changes, or comes back, does not say which files in it do)
         assert_eq!(f(&["a", "sudoers.d", "sudoers.d/x"], false), ["/etc/sudoers.d", "/etc/sudoers.d/x", "/etc/a"]);
-        let many: Vec<String> = (0..500).map(|n| format!("f{n:03}")).collect();
+        let many: Vec<String> = (0..500).map(|n| format!("d/f{n:03}")).collect();
         let s = shortened(&many, true);
-        assert!(s.len() == 301 && s[300].contains("200"), "{:?}", s.last());
-        // what is sensitive is on the part that shows, wherever its name falls in the alphabet
-        let s = shortened(&[many, vec!["sudoers.d/x".into()]].concat(), false);
-        assert!(s[0] == "/etc/sudoers.d/x" && s[300].contains("201"), "{:?}", s.last());
+        assert!(s.len() == 301 && s[300] == "/etc/d/… (200)", "{:?}", s.last());
+        // past the cut every folder is still named, and what is sensitive is there file by file, however long the list
+        let s = shortened(&[many.clone(), vec!["sudoers.d/x".into(), "x/y".into(), "z".into()]].concat(), false);
+        assert_eq!((s[0].as_str(), &s[300..]), ("/etc/sudoers.d/x", &["/etc/d/… (201)".to_string(), "/etc/x/… (1)".into(), "/etc/z".into()][..]));
+        let units: Vec<String> = (0..400).map(|n| format!("systemd/u{n:03}")).collect();
+        let s = shortened(&[many, units].concat(), false);
+        assert!(s.len() == 401 && s[399] == "/etc/systemd/u399" && s[400] == "/etc/d/… (500)", "{:?}", s.last());
         let files = Files { change: vec!["sudoers.d".into(), "sudoers.d/x".into()], create: vec!["pam.d".into(), "pam.d/y".into()], ..Files::default() };
         let card = AptPlan::default().with_files(files).card();
         assert_eq!(card["etc"]["troca"], json!(["/etc/sudoers.d", "/etc/sudoers.d/x"]));
