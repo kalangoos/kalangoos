@@ -21,8 +21,8 @@
 #   imagem/niri-confere.sh <niri binary> <niri source folder> [<folder of libdisplay-info.so.1>]
 #
 # With KALANGO_SEM_BINARIOS=1 nothing is run: what the binary says is the line "# versão:" of the manifest written by the job
-# that compiled it (imagem/manifesto-pecas.sh), for the binary with the SHA-256 that is there. The job that makes the ISO has
-# not the libraries niri needs to start: run there, it says nothing.
+# that compiled it (imagem/manifesto-pecas.sh), for the binary with the SHA-256 that is there. The job that makes the ISO
+# had the key of a private repository, and runs nothing that was compiled by us or comes from third parties.
 #
 # Prints "fork <commit> <repository>" or "patches <commit>" and exits 0; says why and exits 1 otherwise.
 # (KALANGO_NIRI_FIXADO / KALANGO_NIRI_PATCHES: another pinned commit and another patches folder, for the tests.)

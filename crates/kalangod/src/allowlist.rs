@@ -487,6 +487,17 @@ pub fn is_person_ui(peer: &Peer, listed: &[PathBuf], allowed_env: &[String]) -> 
     trusted
 }
 
+/// The agents' engine itself: its program, with nothing else loaded into it and no tracer (either would be another
+/// program asking under its name).
+pub fn is_engine_itself(peer: &Peer, engines: &[PathBuf], allowed_env: &[String]) -> bool {
+    crate::d1_marks::is_engine(&peer.exe, engines) && match inspect(peer.pid, allowed_env, false) {
+        Check::Clean => true,
+        Check::Tampered(_) => false,
+        // (root can always look; the service of a development session may not)
+        Check::Unchecked(_) => !nix::unistd::geteuid().is_root(),
+    }
+}
+
 /// Every folder this caller's commands may write in, before narrowing to its allowed folders (all of them as
 /// reached from the real home). An approved folder that is no longer the one approved is dropped here and the
 /// timeline records it.
@@ -546,7 +557,7 @@ pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &s
         id: 0, tool: tool.into(), level: "pasta".into(), args: json!({"pasta": raw}), caller: caller.into(), uid: peer.uid, pid: peer.pid,
         reason: folder_reason(&shown, from_outside),
         descricao: tr("Lets commands create, change and delete files in a folder").into(), efeito: "escreve".into(), reversivel: true,
-        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: from_outside, no_always: from_person || from_outside, cartao: Some(card),
+        criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: from_outside, second_action: None, no_always: from_person || from_outside, cartao: Some(card),
     };
     match st.approvals.request_with_always(p, std::time::Duration::from_secs(st.cfg.approval_timeout_s)) {
         (crate::approval::Outcome::Approved, always) => {
@@ -561,6 +572,7 @@ pub fn ask_folder(st: &crate::server::State, peer: &Peer, caller: &str, tool: &s
         }
         (crate::approval::Outcome::Denied, _) => Err(trf("the person did not let commands write in {path}", &[("path", shown)])),
         (crate::approval::Outcome::Gone, _) => Err(crate::approval::gone_text().into()),
+        (crate::approval::Outcome::Refused, _) => Err(crate::approval::refused_text().into()),
         (crate::approval::Outcome::Timeout, _) => Err(tr("no approval within the time limit").into()),
         (crate::approval::Outcome::TooLarge, _) => Err(crate::approval::too_large_text()),
     }

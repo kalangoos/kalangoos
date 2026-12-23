@@ -913,6 +913,8 @@ menubutton.central-menu > button:hover, .central-controle:hover { background: al
 
 /* ---- central de agentes · permissões (quadro 55182) ---- */
 .central-sub { font-size: 13px; color: @k_muted; }
+.central-recurso.central-refusing { padding: 8px 8px 8px 14px; }
+.central-refusing .central-botao { min-height: 32px; padding: 0 12px; font-size: 12px; }
 .central-tabela { background: #1A1B21; border: 1px solid #26272F; border-radius: 6px; }
 .central-tabela-cab { min-height: 52px; }
 .central-tabela-titulo { font-size: 11px; color: @k_muted; }

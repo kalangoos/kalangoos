@@ -78,6 +78,24 @@ pub fn program(pid: i32) -> Option<(u64, u64)> {
     std::fs::metadata(format!("/proc/{pid}/exe")).ok().map(|m| (m.dev(), m.ino()))
 }
 
+/// Asks the process to end (SIGTERM), if it is still the one meant: `still` is asked once the process is held, so a pid
+/// given to another one meanwhile gets nothing.
+pub fn end_process(pid: i32, still: impl Fn() -> bool) -> std::io::Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: plain system calls; the descriptor returned is ours alone
+    let held = match unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } {
+        -1 => return Err(std::io::Error::last_os_error()),
+        fd => unsafe { OwnedFd::from_raw_fd(fd as i32) },
+    };
+    if !still() {
+        return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+    }
+    match unsafe { libc::syscall(libc::SYS_pidfd_send_signal, held.as_raw_fd(), libc::SIGTERM, std::ptr::null::<libc::siginfo_t>(), 0) } {
+        -1 => Err(std::io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
 /// When the process started, which with the pid tells it from another one given the same number later. None when it is
 /// gone, a zombie included.
 pub fn start_time(pid: i32) -> Option<u64> {

@@ -779,13 +779,14 @@ fn task_run(c: &Ctx, a: &Value) -> Result<Out, String> {
             id: 0, tool: "tarefas.executar".into(), level: "instalar".into(), args: a.clone(), caller: format!("{} ({})", c.rule.name, c.peer.exe), uid: c.peer.uid, pid: c.peer.pid,
             reason: install_reason(i.what, &writes),
             descricao: tr("Runs a command that installs for your user, outside the work folders").into(), efeito: "escreve".into(), reversivel: false,
-            criado: 0, prazo_s: 0, exe: c.peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: true,
+            criado: 0, prazo_s: 0, exe: c.peer.exe.clone(), decision: None, startup: None, de_fora: false, second_action: None, no_always: true,
             cartao: Some(json!({"comando": std::iter::once(prog.to_string()).chain(args.iter().cloned()).collect::<Vec<_>>().join(" "), "escreve": writes, "no_path": on_path, "o_que": i.what})),
         };
         match st.approvals.request(p, std::time::Duration::from_secs(c.cfg.approval_timeout_s)) {
             crate::approval::Outcome::Approved => {}
             crate::approval::Outcome::Denied => return Err(trf("the person did not let {what} write outside the work folders (inside a project folder no approval is needed: python -m venv .venv, npm install without -g, cargo build — with the agents' own caches)", &[("what", i.what.to_string())])),
             crate::approval::Outcome::Gone => return Err(crate::approval::gone_text().into()),
+            crate::approval::Outcome::Refused => return Err(crate::approval::refused_text().into()),
             crate::approval::Outcome::Timeout => return Err(tr("no approval within the time limit").into()),
             crate::approval::Outcome::TooLarge => return Err(crate::approval::too_large_text()),
         }
