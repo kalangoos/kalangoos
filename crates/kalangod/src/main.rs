@@ -81,23 +81,61 @@ fn rpc(method: &str, params: Value) -> Result<Value, String> {
 
 /// Ponte para clientes MCP que falam por stdio.
 fn bridge() -> std::io::Result<()> {
-    let s = UnixStream::connect(socket_path())?;
+    // (the service went away, or is starting again: the agent hears it now, by its bridge ending, and can connect again)
+    let closed = || {
+        eprintln!("kalangod mcp: {}", std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        std::process::exit(1);
+    };
+    carry(std::io::stdin().lock(), std::io::stdout(), UnixStream::connect(socket_path())?, crate::peer::nobody_behind_me, closed)
+}
+
+/// Carries the client's lines to kalangod and its answers back, until the client's side ends; then until kalangod has
+/// answered what it had already been sent. Nothing there waits for the person (kalangod drops what it was asking as soon
+/// as `ended` says so, or this side closes), and an action that takes long still has its answer carried.
+///
+/// The client's side is read all the time, never only when kalangod takes more: while it asks the person it takes nothing,
+/// and with the socket full of the client's next calls the end of the client would go unseen, its card still on the screen.
+/// `closed` is called when it is kalangod that ends the connection, once its last answer was carried: this thread is
+/// waiting for the client then, and would only find out at its next call.
+fn carry(
+    from_client: impl BufRead, mut to_client: impl Write + Send + 'static, s: UnixStream, ended: impl FnOnce(), closed: impl FnOnce() + Send + 'static,
+) -> std::io::Result<()> {
+    let client_left = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let left = client_left.clone();
     let mut to_sock = s.try_clone()?;
     let from_sock = s;
-    let t = std::thread::spawn(move || {
-        let mut out = std::io::stdout();
+    let answers = std::thread::spawn(move || {
         for line in BufReader::new(from_sock).lines().map_while(Result::ok) {
-            if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
-                break;
+            if writeln!(to_client, "{line}").and_then(|_| to_client.flush()).is_err() {
+                return;
             }
         }
+        if !left.load(std::sync::atomic::Ordering::SeqCst) {
+            closed();
+        }
     });
-    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-        writeln!(to_sock, "{line}")?;
+    let (queue, lines) = std::sync::mpsc::channel::<Vec<u8>>();
+    let calls = std::thread::spawn(move || {
+        let sent = lines.iter().try_for_each(|line| to_sock.write_all(&line));
+        // (kalangod closes the connection after the last answer)
+        let _ = to_sock.shutdown(std::net::Shutdown::Write);
+        sent
+    });
+    // (bytes, not text: what is not UTF-8 is for kalangod to refuse, not the end of the client)
+    for mut line in from_client.split(b'\n').map_while(Result::ok) {
+        line.push(b'\n');
+        if queue.send(line).is_err() {
+            break; // kalangod closed the connection
+        }
     }
-    let _ = to_sock.shutdown(std::net::Shutdown::Write);
-    let _ = t.join();
-    Ok(())
+    // The agent is gone: kalangod drops what it was asking the person for it, and asks nothing more (`approval::Asker`).
+    // What it had been sent and needs nobody is still done and answered.
+    client_left.store(true, std::sync::atomic::Ordering::SeqCst);
+    ended();
+    drop(queue);
+    let sent = calls.join().unwrap_or(Ok(()));
+    let _ = answers.join();
+    sent
 }
 
 fn main() {
@@ -225,5 +263,31 @@ mod pending_tests {
         assert!(!l.chars().any(kalango_i18n::is_hidden) && l.contains("read content from outside"), "{l:?}");
         p["de_fora"] = serde_json::json!(false);
         assert!(!super::pending_line(&p).contains("read content from outside"));
+    }
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// The client's side ended: kalangod is told at once, not when the bridge gives up waiting for the last answers,
+    /// and these are still carried.
+    #[test]
+    fn the_bridge_closes_its_side_as_soon_as_the_client_ends() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        theirs.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let (mut written, to_client) = UnixStream::pair().unwrap();
+        let t = std::thread::spawn(move || carry(&b"a request\n"[..], to_client, ours, || (), || ()));
+        let mut seen = String::new();
+        std::io::Read::read_to_string(&mut &theirs, &mut seen).expect("the side is closed while the bridge waits");
+        assert_eq!(seen, "a request\n");
+        assert!(!t.is_finished(), "it waits for the answer");
+        writeln!(&theirs, "an answer").unwrap();
+        drop(theirs);
+        t.join().unwrap().unwrap();
+        let mut got = String::new();
+        std::io::Read::read_to_string(&mut written, &mut got).unwrap();
+        assert_eq!(got, "an answer\n");
     }
 }

@@ -14,7 +14,7 @@ use crate::Shell;
 use gtk::prelude::*;
 use gtk::{glib, Align, Orientation};
 use kalango_i18n::{n_, tr, trf};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -381,6 +381,22 @@ impl Central {
         subtitulo.set_xalign(0.0);
         t.append(&subtitulo);
         corpo.append(&t);
+        // programs from outside being refused (design page 38): only while they are
+        let refusing = caixa(Orientation::Horizontal, 10, "central-recurso");
+        refusing.add_css_class("central-refusing");
+        refusing.append(&ui_icon("escudo", "#E5C98C", 16));
+        let refusing_text = rotulo("", "central-sub");
+        refusing_text.set_wrap(true);
+        refusing_text.set_xalign(0.0);
+        refusing_text.set_hexpand(true);
+        refusing.append(&refusing_text);
+        let ask_again = gtk::Button::with_label(tr("Ask again"));
+        ask_again.add_css_class("central-botao");
+        ask_again.set_valign(Align::Center);
+        refusing.append(&ask_again);
+        posicao_debug_sempre("voltar a perguntar", ask_again.upcast_ref());
+        refusing.set_visible(false);
+        corpo.append(&refusing);
         let recursos = caixa(Orientation::Horizontal, 12, "");
         recursos.set_homogeneous(true);
         let recurso = |nome: &str, cor: &str| {
@@ -745,6 +761,38 @@ impl Central {
         atualizar();
         // (both only while the window shows: closed, they woke the shell for nothing)
         crate::superficies::every_while_mapped(&c.janela, Duration::from_secs(1), atualizar);
+        // whether the person refuses programs from outside, and until when
+        let show_refusing = {
+            let (row, text) = (refusing.clone(), refusing_text);
+            move |r: Result<Value, String>| {
+                let until = r.ok().and_then(|v| v["ate"].as_i64());
+                let at = until.and_then(|t| glib::DateTime::from_unix_local(t).ok()).and_then(|d| d.format("%H:%M").ok());
+                if let Some(at) = &at {
+                    text.set_text(&trf("Requests from outside programs refused until {time}.", &[("time", at.to_string())]));
+                }
+                if row.is_visible() != at.is_some() {
+                    row.set_visible(at.is_some());
+                    if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
+                        eprintln!("debug central: recusar fora {}", at.map_or("não".into(), |a| format!("até {a}")));
+                    }
+                }
+            }
+        };
+        ask_again.connect_clicked({
+            let show = show_refusing.clone();
+            move |_| {
+                let show = show.clone();
+                crate::lateral::em_segundo_plano(|| crate::servicos::kalangod_rpc("kalango/recusar_fora", json!({"acao": "voltar"})), move |r| match r {
+                    Ok(v) => show(Ok(v)),
+                    Err(e) => eprintln!("kalango-shell: {e}"),
+                });
+            }
+        });
+        crate::superficies::every_while_mapped(&c.janela, Duration::from_secs(2), move || {
+            let show = show_refusing.clone();
+            crate::lateral::em_segundo_plano(|| crate::servicos::kalangod_rpc("kalango/recusar_fora", json!({})), show);
+            refusing.parent().is_some()
+        });
         // the requests waiting, every 2 s (in the background)
         let w = Rc::downgrade(&c);
         crate::superficies::every_while_mapped(&c.janela, Duration::from_secs(2), move || {

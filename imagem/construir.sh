@@ -100,9 +100,17 @@ mmdebstrap() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME="$HOME" TMPDIR="$W
 # ---- etapa 1: a raiz só com os pacotes (sem nada nosso por cima)
 if [ "$MODO" = base ]; then
   rm -f "$BASE"
-  mmdebstrap --mode=unshare --variant=minbase --components=main,universe "${DPKGOPTS[@]}" --include="$PAC" "$SUITE" "$BASE" "$MIRROR"
-  # (os nós de dispositivo do /dev não se recriam sem root: a etapa 2 deixa o mmdebstrap criar os dele)
-  tar --numeric-owner -tvf "$BASE" | awk '$1 ~ /^[cb]/ {print $6}' | xargs -r tar --delete -f "$BASE"
+  # (os nós de dispositivo do /dev não se recriam sem root: a etapa 2 deixa o mmdebstrap criar os dele. Eles ficam de fora
+  # ao gravar, nunca com "tar --delete" depois: em arquivos grandes do formato pax ele estraga o que vem a seguir, conforme
+  # o alinhamento dos blocos, e às vezes sem dizer nada. Ao lado vai a lista do que estava na árvore, tirada antes de haver
+  # arquivo: é com ela que ele é conferido)
+  rm -f "$BASE.lista"
+  mmdebstrap --mode=unshare --variant=minbase --components=main,universe --skip=output/mknod "${DPKGOPTS[@]}" --include="$PAC" \
+    --customize-hook="upload imagem/raiz-confere.py /tmp/raiz-confere.py" \
+    --customize-hook='python3 -I "$1/tmp/raiz-confere.py" listar "$1" > "$1/tmp/raiz.lista"' \
+    --customize-hook="download /tmp/raiz.lista '$BASE.lista'" --customize-hook='rm "$1/tmp/raiz.lista" "$1/tmp/raiz-confere.py"' \
+    "$SUITE" "$BASE" "$MIRROR"
+  python3 -I imagem/raiz-confere.py conferir "$BASE" "$BASE.lista"
   echo "raiz de pacotes: $BASE ($(du -h --apparent-size "$BASE" | cut -f1))"
   exit 0
 fi
@@ -717,7 +725,12 @@ HOOKS=(
   --customize-hook='chroot "$1" systemctl mask NetworkManager-wait-online.service'
   --customize-hook='[ ! -x "$1/usr/bin/glib-compile-schemas" ] || chroot "$1" glib-compile-schemas /usr/share/glib-2.0/schemas'
   --customize-hook='[ ! -x "$1/usr/bin/update-desktop-database" ] || chroot "$1" update-desktop-database -q /usr/share/applications'
+  # (Wi-Fi RTL8192EE: o linux-firmware tem este nome como um link para o arquivo do RTL8192EU, "same firmware"; o pacote do
+  # Ubuntu 26.04 traz o arquivo e não traz o link)
+  --customize-hook='f="$1/usr/lib/firmware/rtlwifi"; [ -e "$f/rtl8192eefw.bin.zst" ] || { [ -f "$f/rtl8192eu_nic.bin.zst" ] && ln -s rtl8192eu_nic.bin.zst "$f/rtl8192eefw.bin.zst"; }'
   --customize-hook='chroot "$1" update-initramfs -u -k all'
+  # (o microcódigo entra no começo do initramfs, antes do kernel: o das duas marcas, porque a mesma imagem liga nas duas)
+  --customize-hook='for i in "$1"/boot/initrd.img-*; do for m in GenuineIntel AuthenticAMD; do chroot "$1" lsinitramfs "/boot/${i##*/}" | grep -q "microcode/$m.bin" || { echo "falta o microcódigo $m em ${i##*/}" >&2; exit 1; }; done; done'
   --customize-hook='ln -sf ../usr/lib/os-release "$1/etc/os-release"; rm -f "$1"/etc/update-motd.d/*; rm -f "$1"/etc/legal; : > "$1/etc/motd"'
   # (o mmdebstrap copia o /etc/resolv.conf de quem monta para dentro da raiz — o DNS do computador ou do runner iria na ISO
   # publicada, e na raiz guardada em cache viria de outro run: sem servidores aqui; o NetworkManager grava o arquivo quando a rede liga)
@@ -729,6 +742,7 @@ HOOKS=(
 # mesmo conjunto de arquivos da montagem de uma vez só, que fica como caminho quando não há raiz pronta)
 if [ -n "$BASE" ] && [ -f "$BASE" ]; then
   echo ">> partindo da raiz de pacotes $BASE"
+  python3 -I imagem/raiz-confere.py conferir "$BASE" "$BASE.lista" || { echo "refaça a etapa 1 (imagem/construir.sh base)" >&2; exit 1; }
   mmdebstrap --mode=unshare --variant=custom --setup-hook="tar-in '$BASE' /" "${DPKGOPTS[@]}" "${HOOKS[@]}" \
     "$SUITE" "$OUT/kalangoos.tar" "$MIRROR"
 else
@@ -756,6 +770,9 @@ for b in "$C"/usr/libexec/kalango/*.bin "$C"/usr/libexec/kalango/kalangod "$C"/u
   bibliotecas_chamadas "$b"
 done | sort -u | comm -23 - "$W/sonames.txt" > "$W/faltam.txt"
 if [ -s "$W/faltam.txt" ]; then echo "bibliotecas que faltam na imagem: $(tr '\n' ' ' < "$W/faltam.txt") (imagem/pacotes.txt)"; exit 1; fi
+
+# ---- o firmware que os módulos do kernel pedem está na imagem (uma VM não pede nenhum: só esta conferência vê a falta)
+python3 imagem/conferir-firmware.py "$OUT/kalangoos.tar"
 
 # ---- o kernel e o initramfs para a VM ligar direto
 KVER=$(tar -tf "$OUT/kalangoos.tar" | sed -n 's#^\./boot/vmlinuz-##p' | head -1)
@@ -802,6 +819,10 @@ CFG
   fi
   PATH="$GRANDE:$PATH" grub-mkrescue -o "$OUT/kalangoos.iso" "$I" -- -volid KALANGOOS 2>&1 | grep -v '^xorriso : UPDATE' || true
   [ -s "$OUT/kalangoos.iso" ] || { echo "a ISO não foi gerada"; exit 1; }
+  # (o GitHub recusa um arquivo de versão de 2 GiB ou mais: a publicável para antes, em 1,9 GiB)
+  if [ "${KALANGO_IMAGEM_PUBLICAVEL:-0}" = 1 ] && [ "$(stat -c %s "$OUT/kalangoos.iso")" -gt 2040109465 ]; then
+    echo "a ISO tem $(du -h --apparent-size "$OUT/kalangoos.iso" | cut -f1): acima de 1,9 GiB não dá para publicar" >&2; exit 1
+  fi
   rm -rf "$I"
   {
     echo "KalangoOS · ISO de $(date +%F) · Ubuntu $SUITE · kernel $KVER"

@@ -104,6 +104,9 @@ pub const MAX_LINE: usize = 8 * 1024 * 1024;
 
 fn handle(st: Arc<State>, stream: UnixStream) -> std::io::Result<()> {
     let mut peer = Peer::from_stream(&stream)?;
+    // (whatever this connection asks the person lasts as long as who is at the other end)
+    let _asking = crate::approval::Asker::connected(&stream, peer.pid)?.during();
+    let _engine = crate::approval::AsEngine::during(crate::tools::conhecimento::which_engine(&peer, &st.cfg));
     if let Some(h) = &st.cfg.home {
         peer.home = h.clone();
     }
@@ -154,6 +157,19 @@ pub fn rule_for<'a>(cfg: &'a Config, p: &Peer) -> Option<&'a CallerRule> {
             && r.exe_prefix.as_ref().map(|e| p.exe.starts_with(e.as_str())).unwrap_or(true)
             && r.cgroup_prefix.as_ref().map(|c| crate::policy::cgroup_matches(&p.cgroup, c.as_str())).unwrap_or(true)
     })
+}
+
+/// The timeline says when the person started refusing programs from outside, and when she had them ask again.
+fn record_refusing(st: &State, peer: &Peer, rule: &CallerRule, uid: u32, on: bool) {
+    let (word, summary) = if on {
+        ("recusar_fora", kalango_i18n::trf("requests from outside programs refused for {n} min", &[("n", (crate::approval::REFUSE_OUTSIDE.as_secs() / 60).to_string())]))
+    } else {
+        ("voltar_a_perguntar", kalango_i18n::tr("requests from outside programs ask again").to_string())
+    };
+    st.timeline.append(crate::timeline::Entry {
+        id: 0, time: 0, caller: rule.name.clone(), uid, pid: peer.pid, tool: format!("aprovacao.{word}"), level: "usuario".into(),
+        args: json!({}), status: "ok".into(), summary, inverse: None, restore_point: None, miniatura: None, startup: None, d1: None,
+    });
 }
 
 /// Trata uma mensagem. Notificações (sem id) não têm resposta.
@@ -336,17 +352,47 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
             }
             let approve = params.get("aprovar").and_then(Value::as_bool).unwrap_or(false);
             let always = params.get("sempre").and_then(Value::as_bool).unwrap_or(false);
+            let second: Option<crate::approval::SecondAction> = match params.get("second_action").filter(|v| !v.is_null()) {
+                Some(v) => match serde_json::from_value(v.clone()) {
+                    Ok(s) => Some(s),
+                    Err(_) => return Some(err(id, -32602, kalango_i18n::tr("unknown action"))),
+                },
+                None => None,
+            };
             let asker = st.approvals.list().into_iter().find(|p| p.id == pid).map(|p| p.uid);
-            match st.approvals.decide(pid, approve, always, peer, st.cfg.approval_requires_tty, &st.cfg.aprovadores_graficos, Duration::from_secs(st.cfg.total_grant_s)) {
+            match st.approvals.decide_with(pid, approve, always, second, peer, st.cfg.approval_requires_tty, &st.cfg.aprovadores_graficos, Duration::from_secs(st.cfg.total_grant_s)) {
                 Ok(m) => {
                     // (the person's answer counts for "Aprovar sozinho": three denials in a row and it asks again)
                     if let Some(uid) = asker {
                         if approve { st.d1_marks.person_approved(uid) } else { st.d1_marks.person_denied(uid) }
+                        if second == Some(crate::approval::SecondAction::RefuseOutside) {
+                            record_refusing(st, peer, rule, uid, true);
+                        }
                     }
                     ok(id, json!({"mensagem": m}))
                 }
                 Err(e) => err(id, -32003, &e),
             }
+        }
+        // whether programs from outside the agents' engine are being refused (`SecondAction::RefuseOutside`), for the Agents
+        // center; only the person, there, makes them ask again
+        "kalango/recusar_fora" => {
+            match params.get("acao").and_then(Value::as_str).unwrap_or("estado") {
+                "estado" => {}
+                "voltar" => {
+                    if !crate::allowlist::is_person_ui(peer, &st.cfg.interface_da_pessoa, &st.cfg.interface_ambiente_permitido) {
+                        return Some(err(id, -32003, kalango_i18n::tr("only you change this, in the Agents center")));
+                    }
+                    if st.screen.injected_recently(peer.uid) {
+                        return Some(err(id, -32003, kalango_i18n::tr("an agent was using the screen a moment ago: look at the request and decide again")));
+                    }
+                    if st.approvals.ask_again(peer.uid) {
+                        record_refusing(st, peer, rule, peer.uid, false);
+                    }
+                }
+                _ => return Some(err(id, -32602, kalango_i18n::tr("unknown action"))),
+            }
+            ok(id, json!({"ate": st.approvals.refusing_until(peer.uid)}))
         }
         // the person's records for the agents center's timeline (read without being recorded itself): the newest
         // `limite` since `desde`, each with whether it was undone
@@ -618,7 +664,7 @@ fn startup_gate(st: &State, peer: &Peer, rule: &CallerRule, tool: &tools::Tool, 
             id: 0, tool: name.into(), level: "inicio".into(), args: args.clone(), caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
             reason: startup_reason(&files, outside_only, linked_only),
             descricao: kalango_i18n::tr(tool.description).into(), efeito: match tool.effect { crate::policy::Effect::Leitura => "leitura", crate::policy::Effect::Escreve => "escreve", crate::policy::Effect::Destrutiva => "destrutiva" }.into(),
-            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: Some(detail.clone()), de_fora: false, no_always: true, cartao: None
+            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: Some(detail.clone()), de_fora: false, second_action: None, no_always: true, cartao: None
         };
         match st.approvals.request(p, Duration::from_secs(st.cfg.approval_timeout_s)) {
             Outcome::Approved => {}
@@ -627,6 +673,14 @@ fn startup_gate(st: &State, peer: &Peer, rule: &CallerRule, tool: &tools::Tool, 
                 return Err(if outside_only { kalango_i18n::tr("the person denied this change outside the folders agents work in") }
                     else if linked_only { kalango_i18n::tr("the person denied this change to a file with another name (a hard link)") }
                     else { kalango_i18n::tr("the person denied this change to a file that runs when they log in") }.into());
+            }
+            Outcome::Gone => {
+                log_with(st, peer, rule, name, tool.level, args, "negado", crate::approval::gone_text(), None, None, None, Some(mark(false)));
+                return Err(crate::approval::gone_text().into());
+            }
+            Outcome::Refused => {
+                log_with(st, peer, rule, name, tool.level, args, "negado", crate::approval::refused_text(), None, None, None, Some(mark(false)));
+                return Err(crate::approval::refused_text().into());
             }
             Outcome::Timeout => {
                 log_with(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None, None, Some(mark(false)));
@@ -773,13 +827,21 @@ fn call_because(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &V
         let p = Pending {
             id: 0, tool: name.into(), level: level.into(), args: args.clone(), caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid, reason,
             descricao: kalango_i18n::tr(tool.description).into(), efeito: match tool.effect { crate::policy::Effect::Leitura => "leitura", crate::policy::Effect::Escreve => "escreve", crate::policy::Effect::Destrutiva => "destrutiva" }.into(),
-            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: crate::tools::gatilho_internet::asks(name) || no_always_for(name) || always_asks, cartao
+            reversivel: tool.reversible, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, second_action: None, no_always: crate::tools::gatilho_internet::asks(name) || no_always_for(name) || always_asks, cartao
         };
         match st.approvals.request_with_always(p, timeout) {
             (Outcome::Approved, alternative) => (Ok(()), alternative),
             (Outcome::Denied, _) => {
                 log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("the person denied"), None, None);
                 (Err(kalango_i18n::tr("the person denied this action").into()), false)
+            }
+            (Outcome::Gone, _) => {
+                log(st, peer, rule, name, tool.level, args, "negado", crate::approval::gone_text(), None, None);
+                (Err(crate::approval::gone_text().into()), false)
+            }
+            (Outcome::Refused, _) => {
+                log(st, peer, rule, name, tool.level, args, "negado", crate::approval::refused_text(), None, None);
+                (Err(crate::approval::refused_text().into()), false)
             }
             (Outcome::Timeout, _) => {
                 log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None);
@@ -856,7 +918,7 @@ fn call_because(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &V
                     id: 0, tool: name.into(), level: "craft".into(), args: args.clone(), caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
                     reason: kalango_i18n::trf("{app}: {why}", &[("app", app.nome.clone()), ("why", kalango_i18n::tr(porque).to_string())]),
                     descricao: kalango_i18n::tr(tool.description).into(), efeito: if aprovar { "destrutiva".into() } else { "escreve".into() },
-                    reversivel: false, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: aprovar,
+                    reversivel: false, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, second_action: None, no_always: aprovar,
                     cartao: Some(crate::tools::craft::cartao(&st.cfg, peer, args)),
                 };
                 match st.approvals.request(p, timeout) {
@@ -864,6 +926,14 @@ fn call_because(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &V
                     Outcome::Denied => {
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("the person denied"), None, None);
                         return Err(kalango_i18n::tr("the person denied this action").into());
+                    }
+                    Outcome::Gone => {
+                        log(st, peer, rule, name, tool.level, args, "negado", crate::approval::gone_text(), None, None);
+                        return Err(crate::approval::gone_text().into());
+                    }
+                    Outcome::Refused => {
+                        log(st, peer, rule, name, tool.level, args, "negado", crate::approval::refused_text(), None, None);
+                        return Err(crate::approval::refused_text().into());
                     }
                     Outcome::Timeout => {
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None);
@@ -901,6 +971,8 @@ fn call_because(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &V
             let (status, why) = match o {
                 Outcome::Approved => ("ok", kalango_i18n::trf("the person allowed controlling “{w}” for {n} min", &[("w", w), ("n", min.to_string())])),
                 Outcome::Denied => ("negado", kalango_i18n::tr("the person denied").to_string()),
+                Outcome::Gone => ("negado", crate::approval::gone_text().to_string()),
+                Outcome::Refused => ("negado", crate::approval::refused_text().to_string()),
                 Outcome::Timeout => ("negado", kalango_i18n::tr("no answer from the person").to_string()),
                 Outcome::TooLarge => ("negado", crate::approval::too_large_text()),
             };
@@ -923,13 +995,21 @@ fn call_because(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &V
                     id: 0, tool: "rede_local".into(), level: "rede local".into(), args: endereco, caller: format!("{} ({})", rule.name, peer.exe), uid: peer.uid, pid: peer.pid,
                     reason: local_network_reason(args["url"].as_str().unwrap_or("")),
                     descricao: kalango_i18n::tr("Reach an address of your local network (a router, a printer, a NAS)").into(), efeito: "leitura".into(),
-                    reversivel: true, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, no_always: false, cartao: None
+                    reversivel: true, criado: 0, prazo_s: 0, exe: peer.exe.clone(), decision: None, startup: None, de_fora: false, second_action: None, no_always: false, cartao: None
                 };
                 match st.approvals.request(pedido, timeout) {
                     Outcome::Approved => {}
                     Outcome::Denied => {
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("the person denied"), None, None);
                         return Err(kalango_i18n::tr("the person did not allow reaching this address of the local network").into());
+                    }
+                    Outcome::Gone => {
+                        log(st, peer, rule, name, tool.level, args, "negado", crate::approval::gone_text(), None, None);
+                        return Err(crate::approval::gone_text().into());
+                    }
+                    Outcome::Refused => {
+                        log(st, peer, rule, name, tool.level, args, "negado", crate::approval::refused_text(), None, None);
+                        return Err(crate::approval::refused_text().into());
                     }
                     Outcome::Timeout => {
                         log(st, peer, rule, name, tool.level, args, "negado", kalango_i18n::tr("no answer from the person"), None, None);
@@ -1158,9 +1238,12 @@ mod no_always_tests {
     fn the_approval_of_a_draft_refuses_always() {
         for (tool, refused) in [("fluxos.concluir", true), ("fluxos.editar", false)] {
             let approvals = std::sync::Arc::new(Approvals::default());
-            let p = Pending { id: 0, tool: tool.into(), level: "sistema".into(), args: serde_json::json!({"nome": "x"}), caller: "t".into(), uid: 1000, pid: 4001, reason: "r".into(), descricao: String::new(), efeito: "escreve".into(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(), decision: None, startup: None, de_fora: false, no_always: no_always_for(tool), cartao: None };
+            let p = Pending { id: 0, tool: tool.into(), level: "sistema".into(), args: serde_json::json!({"nome": "x"}), caller: "t".into(), uid: 1000, pid: 4001, reason: "r".into(), descricao: String::new(), efeito: "escreve".into(), reversivel: true, criado: 0, prazo_s: 0, exe: "/usr/bin/agente".into(), decision: None, startup: None, de_fora: false, second_action: None, no_always: no_always_for(tool), cartao: None };
             let a2 = approvals.clone();
-            let waiter = std::thread::spawn(move || a2.request(p, std::time::Duration::from_secs(20)));
+            let waiter = std::thread::spawn(move || {
+                let _a = crate::approval::Asker::new(|| true).during();
+                a2.request(p, std::time::Duration::from_secs(20))
+            });
             let id = loop {
                 if let Some(p) = approvals.list().first() {
                     break p.id;
@@ -1183,12 +1266,8 @@ mod no_always_tests {
 mod from_outside_tests {
     use super::*;
 
-    /// A system action called by a conversation that read from outside (the engine says it in `_meta`) waits on the
-    /// approval screen with the mark and no "always"; the same call with no mark, or the mark written among the arguments
-    /// (the model's), does not get through as one.
-    #[test]
-    fn a_call_marked_by_the_engine_asks_with_the_warning() {
-        let d = tempfile::tempdir().unwrap();
+    /// A service that simulates its changes to the system, with one caller.
+    fn state(d: &tempfile::TempDir) -> Arc<State> {
         let mut cfg = crate::policy::Config::system_default();
         cfg.state_dir = d.path().join("estado");
         cfg.dry_run = true;
@@ -1196,7 +1275,7 @@ mod from_outside_tests {
         cfg.approval_requires_tty = false;
         cfg.callers = vec![CallerRule { name: "t".into(), uid: None, exe_prefix: None, cgroup_prefix: None, max_level: Level::Total, allowed_paths: vec![] }];
         std::fs::create_dir_all(&cfg.state_dir).unwrap();
-        let st = Arc::new(State {
+        Arc::new(State {
             timeline: Arc::new(Timeline::open(&cfg.state_dir).unwrap()),
             approvals: Approvals::open(&cfg.state_dir),
             folders: crate::allowlist::Store::open(&cfg.state_dir),
@@ -1205,7 +1284,16 @@ mod from_outside_tests {
             screen: Default::default(),
             d1_marks: Default::default(),
             cfg,
-        });
+        })
+    }
+
+    /// A system action called by a conversation that read from outside (the engine says it in `_meta`) waits on the
+    /// approval screen with the mark and no "always"; the same call with no mark, or the mark written among the arguments
+    /// (the model's), does not get through as one.
+    #[test]
+    fn a_call_marked_by_the_engine_asks_with_the_warning() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(&d);
         let peer = |pid: i32| Peer { pid, uid: 1000, gid: 1000, exe: "/usr/bin/kalango-agente".into(), cgroup: String::new(), home: d.path().into(), passwd_home: d.path().into(), user: "t".into(), has_tty: true };
         for read in [true, false] {
             let mut params = json!({"name": "sysctl.definir", "arguments": {"chave": "vm.swappiness", "valor": "10"}});
@@ -1213,7 +1301,10 @@ mod from_outside_tests {
                 params["_meta"] = json!({"os.kalango/de_fora": true});
             }
             let (s2, p2) = (st.clone(), peer(4242));
-            let asker = std::thread::spawn(move || dispatch(&s2, &p2, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})).unwrap());
+            let asker = std::thread::spawn(move || {
+                let _a = crate::approval::Asker::new(|| true).during();
+                dispatch(&s2, &p2, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})).unwrap()
+            });
             let end = std::time::Instant::now() + Duration::from_secs(10);
             let shown = loop {
                 if let Some(p) = st.approvals.list().first() {
@@ -1229,5 +1320,39 @@ mod from_outside_tests {
         // in the arguments it is an undeclared key: refused, nobody asked
         let r = dispatch(&st, &peer(4242), &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sysctl.definir", "arguments": {"chave": "vm.swappiness", "valor": "10", "de_fora": false}}})).unwrap();
         assert!(r["result"]["isError"] == true && st.approvals.list().is_empty(), "{r}");
+    }
+
+    /// The undo the agent asks for, and the one kalangod itself asks about after an action ("something left that you had not
+    /// been shown"), wait for who made the call: when they leave, the card goes and nothing is undone.
+    #[test]
+    fn an_undo_asked_for_who_left_undoes_nothing() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let d = tempfile::tempdir().unwrap();
+        let st = state(&d);
+        let peer = Peer { pid: 4242, uid: 1000, gid: 1000, exe: "/usr/bin/kalango-agente".into(), cgroup: String::new(), home: d.path().into(), passwd_home: d.path().into(), user: "t".into(), has_tty: true };
+        let approver = Peer { pid: 5000, exe: "/usr/bin/kalangod".into(), ..peer.clone() };
+        for because in [None, Some("something left".to_string())] {
+            for stays in [false, true] {
+                let n = log(&st, &peer, &st.cfg.callers[0], "sysctl.definir", Level::Sistema, &json!({}), "ok", "x", Some(json!({"ferramenta": "sysctl.definir", "argumentos": {"chave": "vm.swappiness", "valor": "60"}})), None);
+                let there = Arc::new(AtomicBool::new(true));
+                let (s2, p2, b2, t2) = (st.clone(), peer.clone(), because.clone(), there.clone());
+                let asker = std::thread::spawn(move || {
+                    let _a = crate::approval::Asker::new(move || t2.load(Ordering::SeqCst)).during();
+                    call_because(&s2, &p2, &s2.cfg.callers[0], "linha_do_tempo.desfazer", &json!({"id": n}), b2)
+                });
+                let shown = loop {
+                    if let Some(p) = st.approvals.list().first() {
+                        break p.id;
+                    }
+                    assert!(!asker.is_finished(), "nobody was asked: {:?}", asker.join());
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                there.store(stays, Ordering::SeqCst);
+                let answer = st.approvals.decide(shown, true, false, &approver, false, &[], Duration::from_secs(60));
+                let done = asker.join().unwrap();
+                assert_eq!((answer.is_ok(), done.is_ok(), st.timeline.is_undone(n)), (stays, stays, stays), "{because:?}: {done:?}");
+                assert!(stays || done.unwrap_err() == crate::approval::gone_text());
+            }
+        }
     }
 }
