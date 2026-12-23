@@ -6536,5 +6536,10 @@
  "a disk image of the guest is still attached ({device})": "ゲストのディスクイメージがまだ接続されています ({device})",
  "{uid} is not the guest's account": "{uid} はゲストのアカウントではありません",
  "keys of the guest are still in the kernel": "ゲストの鍵がまだカーネルに残っています",
- "Keep Secure Boot off in the computer’s settings: this version does not start with it on.": "コンピューターの設定でセキュア ブートを無効のままにしてください。このバージョンは有効だと起動しません。"
+ "Keep Secure Boot off in the computer’s settings: this version does not start with it on.": "コンピューターの設定でセキュア ブートを無効のままにしてください。このバージョンは有効だと起動しません。",
+ "it takes files of these installed packages, which may disappear: {list}": "インストール済みの次のパッケージのファイルを奪うため、それらが消える可能性があります：{list}",
+ "these stay as they are now, because the package lists on this computer do not have their earlier version: {list}. Fetching the lists again may bring it; if a repository comes back with /etc, fetch them after going back": "次のものは現在のまま残ります。このコンピューターのパッケージリストに以前のバージョンがありません：{list}。リストを取得し直すと解決することがあります。リポジトリが /etc と一緒に戻る場合は、戻した後に取得してください",
+ "nothing was changed: the package lists on this computer do not have the earlier version of these packages, and the rest cannot go back without them: {list}. Fetching the lists again may bring it, if a repository that has it is still set up ({error})": "何も変更していません。このコンピューターのパッケージリストに次のパッケージの以前のバージョンがなく、それらなしでは残りも元に戻せません：{list}。そのバージョンを持つリポジトリがまだ設定されていれば、リストを取得し直すと解決することがあります（{error}）",
+ "the files of these packages could not be read, and may be those of other installed packages: {list}": "次のパッケージのファイルを読み取れませんでした。インストール済みの他のパッケージのファイルである可能性があります：{list}",
+ "these users or groups were made after the point and would leave: {list}": "次のユーザーまたはグループはポイントの後に作成されたため、なくなります: {list}"
 }

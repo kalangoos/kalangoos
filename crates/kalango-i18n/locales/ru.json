@@ -6536,5 +6536,10 @@
  "a disk image of the guest is still attached ({device})": "образ диска гостя всё ещё подключён ({device})",
  "{uid} is not the guest's account": "{uid} — это не учётная запись гостя",
  "keys of the guest are still in the kernel": "ключи гостя всё ещё в ядре",
- "Keep Secure Boot off in the computer’s settings: this version does not start with it on.": "Не включайте Secure Boot в настройках компьютера: с ним эта версия не запускается."
+ "Keep Secure Boot off in the computer’s settings: this version does not start with it on.": "Не включайте Secure Boot в настройках компьютера: с ним эта версия не запускается.",
+ "it takes files of these installed packages, which may disappear: {list}": "забирает файлы этих установленных пакетов, они могут исчезнуть: {list}",
+ "these stay as they are now, because the package lists on this computer do not have their earlier version: {list}. Fetching the lists again may bring it; if a repository comes back with /etc, fetch them after going back": "эти остаются как есть, потому что в списках пакетов на этом компьютере нет их прежней версии: {list}. Может помочь повторная загрузка списков; если репозиторий возвращается вместе с /etc, загрузите их после возврата",
+ "nothing was changed: the package lists on this computer do not have the earlier version of these packages, and the rest cannot go back without them: {list}. Fetching the lists again may bring it, if a repository that has it is still set up ({error})": "ничего не изменено: в списках пакетов на этом компьютере нет прежней версии этих пакетов, а остальное не может вернуться без них: {list}. Может помочь повторная загрузка списков, если репозиторий с этой версией ещё настроен ({error})",
+ "the files of these packages could not be read, and may be those of other installed packages: {list}": "файлы этих пакетов не удалось прочитать, они могут принадлежать другим установленным пакетам: {list}",
+ "these users or groups were made after the point and would leave: {list}": "эти пользователи или группы созданы после точки и были бы удалены: {list}"
 }

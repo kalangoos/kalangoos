@@ -6536,5 +6536,10 @@
  "a disk image of the guest is still attached ({device})": "uma imagem de disco do convidado ainda está ligada ({device})",
  "{uid} is not the guest's account": "{uid} não é a conta do convidado",
  "keys of the guest are still in the kernel": "chaves do convidado ainda estão no kernel",
- "Keep Secure Boot off in the computer’s settings: this version does not start with it on.": "Deixe o Secure Boot desligado nas configurações do computador: esta versão não inicia com ele ligado."
+ "Keep Secure Boot off in the computer’s settings: this version does not start with it on.": "Deixe o Secure Boot desligado nas configurações do computador: esta versão não inicia com ele ligado.",
+ "it takes files of these installed packages, which may disappear: {list}": "pega arquivos destes pacotes instalados, que podem sumir: {list}",
+ "these stay as they are now, because the package lists on this computer do not have their earlier version: {list}. Fetching the lists again may bring it; if a repository comes back with /etc, fetch them after going back": "estes ficam como estão agora, porque as listas de pacotes deste computador não têm a versão anterior deles: {list}. Buscar as listas de novo pode resolver; se um repositório volta com o /etc, busque depois da volta",
+ "nothing was changed: the package lists on this computer do not have the earlier version of these packages, and the rest cannot go back without them: {list}. Fetching the lists again may bring it, if a repository that has it is still set up ({error})": "nada mudou: as listas de pacotes deste computador não têm a versão anterior destes pacotes, e o resto não pode voltar sem eles: {list}. Buscar as listas de novo pode resolver, se um repositório que tem essa versão ainda estiver configurado ({error})",
+ "the files of these packages could not be read, and may be those of other installed packages: {list}": "os arquivos destes pacotes não puderam ser lidos, e podem ser de outros pacotes instalados: {list}",
+ "these users or groups were made after the point and would leave: {list}": "estes usuários ou grupos foram criados depois do ponto e sairiam: {list}"
 }

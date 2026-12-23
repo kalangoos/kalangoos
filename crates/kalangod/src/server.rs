@@ -27,6 +27,56 @@ pub struct State {
     pub screen: crate::screen_control::ScreenControl,
     /// "Aprovar sozinho" marks waiting for the call they announce (`d1_marks.rs`)
     pub d1_marks: crate::d1_marks::Marks,
+    /// what kalangod itself asks the person after the agent has its answer
+    pub later: Later,
+}
+
+/// An undo request that waits for nobody: who the action was of, its number in the Timeline, why, and whether the
+/// conversation that made it had read from outside (the mark is the thread's, and this one is asked on another).
+struct UndoLater {
+    peer: Peer,
+    rule: CallerRule,
+    record: u64,
+    why: String,
+    from_outside: bool,
+}
+
+#[derive(Default)]
+pub struct Later(std::sync::Mutex<std::collections::VecDeque<UndoLater>>, std::sync::Condvar);
+
+impl Later {
+    fn add(&self, peer: &Peer, rule: &CallerRule, record: u64, why: String) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push_back(UndoLater { peer: peer.clone(), rule: rule.clone(), record, why, from_outside: crate::approval::FromOutside::now() });
+        self.1.notify_one();
+    }
+
+    /// What was still to be asked about what the account did is asked to nobody.
+    pub fn forget_account(&self, uid: u32) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).retain(|one| one.peer.uid != uid);
+    }
+
+    fn next(&self) -> UndoLater {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            match all.pop_front() {
+                Some(one) => return one,
+                None => all = self.1.wait(all).unwrap_or_else(|e| e.into_inner()),
+            }
+        }
+    }
+}
+
+/// Asks the person, each request on its own, since an answer may take as long as the limit.
+fn ask_later(st: Arc<State>) {
+    loop {
+        let (one, st) = (st.later.next(), st.clone());
+        std::thread::spawn(move || {
+            let _read = crate::approval::FromOutside::during(one.from_outside);
+            let _asking = crate::approval::Asker::kalangod().during();
+            let _own = crate::approval::AsEngine::during(crate::approval::Engine::Kalangod);
+            drop(call_because(&st, &one.peer, &one.rule, "linha_do_tempo.desfazer", &json!({"id": one.record}), Some(one.why)));
+        });
+    }
 }
 
 pub fn serve(cfg: Config) -> std::io::Result<()> {
@@ -43,7 +93,9 @@ pub fn serve(cfg: Config) -> std::io::Result<()> {
     std::fs::create_dir_all(&cfg.state_dir)?;
     std::fs::set_permissions(&cfg.state_dir, std::fs::Permissions::from_mode(0o700))?;
     let remote_control = crate::remote_control::RemoteControl::new(cfg.controle_remoto.clone(), cfg.controle_remoto_sempre.clone());
-    let state = Arc::new(State { timeline: Arc::new(Timeline::open(&cfg.state_dir)?), approvals: Approvals::open(&cfg.state_dir), folders: crate::allowlist::Store::open(&cfg.state_dir), caches: crate::allowlist::CacheIndex::open(&cfg.state_dir), remote_control, screen: Default::default(), d1_marks: Default::default(), cfg });
+    let state = Arc::new(State { timeline: Arc::new(Timeline::open(&cfg.state_dir)?), approvals: Approvals::open(&cfg.state_dir), folders: crate::allowlist::Store::open(&cfg.state_dir), caches: crate::allowlist::CacheIndex::open(&cfg.state_dir), remote_control, screen: Default::default(), d1_marks: Default::default(), later: Default::default(), cfg });
+    let st = state.clone();
+    std::thread::spawn(move || ask_later(st));
     // a restore that this kalangod's predecessor did not finish: whoever asked for it finds it in the Timeline, undoable
     if let Some(r) = crate::restore::unfinished(&state.cfg.state_dir) {
         let (id, before) = (r["ponto"].as_str().unwrap_or("?"), r["anterior"].as_str());
@@ -1086,17 +1138,18 @@ fn call_because(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &V
             // (announced by the person's "Aprovar sozinho", and still valid now: `d1_marks.rs`)
             let d1 = st.d1_marks.take(peer.pid, name, args);
             let n = log_full(st, peer, rule, name, tool.level, args, status, &summary, inverse.clone(), rp.clone(), mini, startup, d1);
-            // (the person learns of it now, with the way back in hand: the usual approval, of undoing it)
-            let put_back = left_unseen(st, peer, name, args, &value).filter(|_| inverse.is_some()).map(|left| {
+            // (the person learns of it now, with the way back in hand: the usual approval, of undoing it; the agent does not
+            // wait for that answer)
+            let asked = left_unseen(st, peer, name, args, &value).filter(|_| inverse.is_some()).map(|left| {
                 let why = kalango_i18n::trf("something left that you had not been shown: {packages}. Allow to put everything back as it was", &[("packages", left)]);
-                call_because(st, peer, rule, "linha_do_tempo.desfazer", &json!({"id": n}), Some(why)).is_ok()
+                st.later.add(peer, rule, n, why);
             });
             if let Some(e) = failed {
-                return Err(stopped(&e, n, inverse.is_some() && put_back != Some(true)));
+                return Err(stopped(&e, n, inverse.is_some()));
             }
             let mut v = value;
-            if let Some(b) = put_back {
-                v["posto_de_volta"] = json!(b);
+            if asked.is_some() {
+                v["desfazer_perguntado"] = json!(true);
             }
             if let Value::Object(m) = &mut v {
                 m.insert("registro".into(), json!(n));
@@ -1301,6 +1354,7 @@ mod from_outside_tests {
             remote_control: crate::remote_control::RemoteControl::new(d.path().join("rc"), vec![]),
             screen: Default::default(),
             d1_marks: Default::default(),
+            later: Default::default(),
             cfg,
         })
     }
@@ -1355,6 +1409,29 @@ mod from_outside_tests {
             assert_eq!((shown.tool.as_str(), shown.de_fora, shown.no_always), ("sysctl.definir", read, read));
             st.approvals.decide(shown.id, false, false, &peer(777), false, &[], Duration::from_secs(1)).unwrap();
             assert_eq!(asker.join().unwrap()["result"]["isError"], true);
+        }
+        // the undo kalangod asks for later, on a thread of its own, is of the same conversation
+        std::thread::spawn({ let st = st.clone(); move || ask_later(st) });
+        for read in [true, false] {
+            let (who, rule) = (peer(4242), st.cfg.callers[0].clone());
+            let record = log(&st, &who, &rule, "sysctl.definir", Level::Sistema, &json!({}), "ok", "x", Some(json!({"ferramenta": "sysctl.definir", "argumentos": {"chave": "vm.swappiness", "valor": "60"}})), None);
+            {
+                let _read = crate::approval::FromOutside::during(read);
+                st.later.add(&who, &rule, record, "why".into());
+            }
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            let shown = loop {
+                if let Some(p) = st.approvals.list().first() {
+                    break p.clone();
+                }
+                assert!(std::time::Instant::now() < end, "nobody was asked");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!((shown.tool.as_str(), shown.de_fora, shown.reason.contains("why")), ("linha_do_tempo.desfazer", read, true));
+            st.approvals.decide(shown.id, false, false, &peer(777), false, &[], Duration::from_secs(1)).unwrap();
+            while !st.approvals.list().is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         // in the arguments it is an undeclared key: refused, nobody asked
         let r = dispatch(&st, &peer(4242), &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sysctl.definir", "arguments": {"chave": "vm.swappiness", "valor": "10", "de_fora": false}}})).unwrap();

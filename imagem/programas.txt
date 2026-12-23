@@ -36,6 +36,7 @@ dmsetup
 dpkg
 dpkg-deb
 dpkg-query
+dpkg-statoverride
 du
 e2fsck
 env
