@@ -33,11 +33,17 @@ pub fn adapter_present() -> bool {
         || std::fs::read_dir("/sys/class/bluetooth").is_ok_and(|mut d| d.any(|e| e.is_ok_and(|e| e.file_name().to_string_lossy().starts_with("hci"))))
 }
 
+/// Whether bluetoothctl answers these only when the other device does, or when the search ends.
+fn waits_for_the_device(args: &[&str]) -> bool {
+    args.iter().any(|a| ["pair", "connect", "disconnect", "scan"].contains(a))
+}
+
 fn bt(args: &[&str]) -> Result<String, String> {
     if !adapter_present() {
         return Err("no Bluetooth adapter".into());
     }
-    let o = crate::sistema::output_timeout(kalango_proc::command(bluetoothctl()).args(args).env("LC_ALL", "C"), crate::sistema::STATUS_LIMIT)
+    let limit = if waits_for_the_device(args) { crate::sistema::CONNECT_LIMIT } else { crate::sistema::STATUS_LIMIT };
+    let o = crate::sistema::output_timeout(kalango_proc::command(bluetoothctl()).args(args).env("LC_ALL", "C"), limit)
         .map_err(|e| e.to_string())?;
     let saida = String::from_utf8_lossy(&o.stdout).into_owned();
     // bluetoothctl answers 0 even when it fails: its "Failed"/"not available" lines say so
@@ -707,6 +713,16 @@ impl Bluetooth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pairing_and_searching_may_take_longer_than_reading() {
+        for a in [&["--agent", "NoInputNoOutput", "pair", "AA:BB"][..], &["connect", "AA:BB"], &["--timeout", "20", "scan", "on"]] {
+            assert!(waits_for_the_device(a), "{a:?}");
+        }
+        for a in [&["show"][..], &["devices"], &["info", "AA:BB"], &["trust", "AA:BB"], &["power", "on"]] {
+            assert!(!waits_for_the_device(a), "{a:?}");
+        }
+    }
 
     #[test]
     fn a_device_from_bluetoothctl_info() {
