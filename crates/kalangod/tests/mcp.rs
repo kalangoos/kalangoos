@@ -2562,3 +2562,203 @@ fn turning_on_and_replacing_the_key_ask_with_a_card_that_says_who_asked() {
         assert!(!asked[1].as_str().unwrap().is_empty(), "{tool}: {asked}");
     }
 }
+
+/// An agent behind `kalangod mcp`, asking to write a file that runs at login. Returns the bridge, with its input and
+/// output open, the request's number and the file (written only if the request is approved), once the request is shown.
+fn asked_through_the_bridge(d: &Daemon) -> (std::process::Child, u64, PathBuf) {
+    let f = d.area.join(".bashrc");
+    let mut bridge = Command::new(BIN).arg("mcp").env("KALANGOD_SOCKET", &d.sock).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    writeln!(bridge.stdin.as_mut().unwrap(), "{}", json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "arquivos.escrever", "arguments": {"caminho": f, "conteudo": "alias la=ls\n"}}})).unwrap();
+    (bridge, wait_pending(d, true).unwrap(), f)
+}
+
+/// Waits up to 10 s for a request to be on the list (its number), or for the list to be empty.
+fn wait_pending(d: &Daemon, want: bool) -> Option<u64> {
+    let mut c = Client::new(&d.sock);
+    for _ in 0..200 {
+        let first = c.rpc("kalango/pendentes", json!({}))["result"].as_array().unwrap().first().and_then(|p| p["id"].as_u64());
+        if first.is_some() == want {
+            return first;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the list of requests did not become {}", if want { "used" } else { "empty" });
+}
+
+/// The agent behind the bridge ends (its side of the bridge's input closes; the bridge itself is not killed): the request
+/// leaves the screen, approving it does nothing, and the bridge leaves too.
+#[test]
+fn a_request_goes_with_the_agent_behind_the_bridge() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    drop(bridge.stdin.take());
+    wait_pending(&d, false);
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    let left = (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        bridge.try_wait().unwrap().is_some()
+    });
+    let _ = bridge.kill();
+    assert!(left, "the bridge leaves with its agent");
+    assert!(!out.status.success() && !file.exists(), "{out:?}");
+    // what is recorded is what happened: she let nothing expire
+    let record = Client::new(&d.sock).call("linha_do_tempo.listar", json!({})).to_string();
+    assert!(record.contains("quem pediu saiu antes da resposta") && !record.contains("sem resposta do usuário"), "{record}");
+}
+
+/// The same when the agent had already sent more calls than the connection holds: kalangod takes none of them while it asks
+/// the person, and the end of the agent is seen all the same. None of those calls is asked either, and the ones that need
+/// nobody are still answered.
+#[test]
+fn a_request_goes_with_an_agent_that_left_many_calls_behind() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    let mut input = bridge.stdin.take().unwrap();
+    let later = d.area.join(".profile");
+    let big = "x".repeat(20_000);
+    for n in 0..30 {
+        let call = json!({"jsonrpc": "2.0", "id": 100 + n, "method": "tools/call", "params": {"name": "arquivos.escrever", "arguments": {"caminho": later, "conteudo": big}}});
+        writeln!(input, "{call}").unwrap();
+    }
+    writeln!(input, "{}", json!({"jsonrpc": "2.0", "id": 999, "method": "ping"})).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(wait_pending(&d, true), Some(id), "the agent is there: its request stays");
+    drop(input);
+    wait_pending(&d, false);
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let answers: Vec<Value> = BufReader::new(bridge.stdout.take().unwrap()).lines().map(|l| serde_json::from_str(&l.unwrap()).unwrap()).collect();
+    bridge.wait().unwrap();
+    assert_eq!(answers.len(), 32, "every call has its answer");
+    assert_eq!(answers[31]["id"], 999);
+    assert!(!file.exists() && !later.exists());
+}
+
+/// The service goes away with the agent still there: the bridge ends, so that the agent knows, instead of taking its next
+/// call and saying nothing. A byte that is not text is not the end of the agent.
+#[test]
+fn the_bridge_ends_with_the_service() {
+    let mut d = start_startup();
+    let mut bridge = Command::new(BIN).arg("mcp").env("KALANGOD_SOCKET", &d.sock).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut input = bridge.stdin.take().unwrap();
+    let mut answers = BufReader::new(bridge.stdout.take().unwrap());
+    let ping = |id: u32| format!("{}\n", json!({"jsonrpc": "2.0", "id": id, "method": "ping"}));
+    let mut line = String::new();
+    input.write_all(ping(1).as_bytes()).unwrap();
+    answers.read_line(&mut line).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], 1);
+    input.write_all(b"\xff\xfe\n").unwrap();
+    input.write_all(ping(2).as_bytes()).unwrap();
+    while serde_json::from_str::<Value>(&line).unwrap()["id"] != 2 {
+        line.clear();
+        assert!(answers.read_line(&mut line).unwrap() > 0, "the bridge ended");
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(bridge.try_wait().unwrap().is_none(), "the agent is there, and so is the bridge");
+    d.child.kill().unwrap();
+    d.child.wait().unwrap();
+    let ended = (0..100).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        bridge.try_wait().unwrap()
+    });
+    let _ = bridge.kill();
+    assert!(ended.is_some_and(|s| !s.success()), "{ended:?}");
+    drop(input);
+}
+
+/// The same when it is the bridge that is killed.
+#[test]
+fn a_request_goes_with_a_killed_bridge() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    bridge.kill().unwrap();
+    bridge.wait().unwrap();
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    wait_pending(&d, false);
+    assert!(!out.status.success() && !file.exists(), "{out:?}");
+}
+
+/// A bridge whose agent is there keeps its request, for as long as she takes; and what it was asked just before its input
+/// closed is still answered, when nobody has to be asked.
+#[test]
+fn the_bridge_of_a_live_agent_keeps_its_request() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    std::thread::sleep(Duration::from_secs(2));
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut answers = BufReader::new(bridge.stdout.take().unwrap());
+    let mut line = String::new();
+    answers.read_line(&mut line).unwrap();
+    assert!(serde_json::from_str::<Value>(&line).unwrap()["result"]["isError"] == false && file.exists(), "{line}");
+    let mut input = bridge.stdin.take().unwrap();
+    writeln!(input, "{}", json!({"jsonrpc": "2.0", "id": 2, "method": "ping"})).unwrap();
+    drop(input);
+    line.clear();
+    answers.read_line(&mut line).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], 2);
+    bridge.wait().unwrap();
+}
+
+/// The bridge is stopped ("Pausar agentes") and the agent behind it ends: the bridge cannot see it, so the request is
+/// not approved; resumed, it sees it and the request leaves.
+#[test]
+fn a_request_of_a_paused_bridge_is_not_approved() {
+    let d = start_startup();
+    let (mut bridge, id, file) = asked_through_the_bridge(&d);
+    let pid = bridge.id();
+    let signal = |s| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), s).unwrap();
+    signal(nix::sys::signal::Signal::SIGSTOP);
+    assert!((0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap().contains(") T ")
+    }));
+    drop(bridge.stdin.take());
+    let approve = || Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let out = approve();
+    signal(nix::sys::signal::Signal::SIGCONT);
+    assert!(!out.status.success() && !file.exists(), "{out:?}");
+    wait_pending(&d, false);
+    assert!(!approve().status.success() && !file.exists());
+    bridge.wait().unwrap();
+}
+
+/// The process that asked becomes another program, with the connection open: the card names the first one, so the
+/// request leaves the screen and approving it does nothing.
+#[test]
+fn a_request_does_not_pass_to_the_program_that_took_the_process() {
+    let d = start_startup();
+    let file = d.area.join(".bashrc");
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "arquivos.escrever", "arguments": {"caminho": file, "conteudo": "alias la=ls\n"}}});
+    let asks = "import os,socket,sys\ns=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.set_inheritable(True)\ns.sendall((sys.argv[2]+'\\n').encode()); sys.stdin.readline(); os.execv('/bin/sleep',['sleep','600'])";
+    let mut agent = Command::new("python3").args(["-c", asks]).arg(&d.sock).arg(call.to_string()).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let id = wait_pending(&d, true).unwrap();
+    let exe = || std::fs::read_link(format!("/proc/{}/exe", agent.id())).unwrap();
+    let before = exe();
+    writeln!(agent.stdin.as_ref().unwrap()).unwrap();
+    while exe() == before {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let out = Command::new(BIN).args(["aprovar", &id.to_string()]).env("KALANGOD_SOCKET", &d.sock).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    wait_pending(&d, false);
+    assert!(!file.exists());
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+}
+
+/// What was asked before the client's side ended is answered, also when it takes longer than a moment and no person is
+/// asked.
+#[test]
+fn the_bridge_carries_the_answer_of_a_long_action() {
+    let d = start();
+    let mut bridge = Command::new(BIN).arg("mcp").env("KALANGOD_SOCKET", &d.sock).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    // (the long poll of the list of requests: 4 s with nothing new)
+    let since = Client::new(&d.sock).rpc("kalango/aguardar", json!({"max_s": 0}))["result"]["geracao"].as_u64().unwrap();
+    let mut input = bridge.stdin.take().unwrap();
+    writeln!(input, "{}", json!({"jsonrpc": "2.0", "id": 7, "method": "kalango/aguardar", "params": {"geracao": since, "max_s": 4}})).unwrap();
+    drop(input);
+    let out = bridge.wait_with_output().unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["id"], 7, "{out:?}");
+}
