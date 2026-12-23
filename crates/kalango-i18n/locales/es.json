@@ -6476,6 +6476,7 @@
  "the agent that asked is paused: resume it and then approve, or deny": "el agente que pidió esto está en pausa: reanúdelo y después apruebe, o deniegue",
  "It took too long and was stopped.": "Tardó demasiado y se detuvo.",
  "The network let this computer in but gave it no address. Try again, or restart the access point.": "La red aceptó este equipo, pero no le dio una dirección. Inténtelo de nuevo o reinicie el punto de acceso.",
+ "This version has no printing yet. You can save as PDF.": "Esta versión aún no imprime. Puede guardar como PDF.",
  "packages that will be installed: {list}": "paquetes que se instalarán: {list}",
  "packages that change version: {list}": "paquetes que cambian de versión: {list}",
  "packages that will be removed: {list}": "paquetes que se eliminarán: {list}",

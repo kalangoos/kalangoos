@@ -1,0 +1,151 @@
+# KalangoOS · os programas que o nosso código inicia. A imagem nasce de um Ubuntu mínimo, e um programa que todo
+# desenvolvedor tem pode não estar nela: o botão que precisa dele não faz nada. Duas conferências usam esta lista:
+#   crates/kalango-proc/tests/programs.rs  lê o código: todo programa iniciado está aqui, e nada aqui sobra
+#   imagem/conferir-programas.py           lê a imagem: o que está aqui existe nela
+#
+#   nome                 está na imagem (o pacote fica em imagem/pacotes.txt)
+#   nome - motivo        não está, e o que a pessoa vê sem ele
+#   nome ~ motivo        uma peça nossa que esta imagem pode ter ou não
+#   nome @ onde          quem o inicia não é lido pelo teste
+#   ? arquivo trecho = o quê   um lugar em que o nome não está escrito no código
+
+appstreamcli - a sugestão de apps da grade; sem ele só aparecem os da Central de Apps, que tem o próprio catálogo
+apt
+apt-cache
+apt-get
+apt-mark
+blkid
+bluetoothctl
+btrfs - o instalador cria ext4, e os pontos de restauração usam a cópia do /etc e a lista de pacotes
+cancel - impressão (CUPS): fora desta versão, e as telas dizem isso
+chown
+chpasswd
+chroot
+cp
+cryptsetup
+cupsdisable - impressão
+cupsenable - impressão
+df
+diff
+dpkg
+dpkg-deb
+dpkg-query
+du
+e2fsck
+fc-match
+findmnt
+flatpak
+fprintd-list - impressão digital: a linha só aparece onde ele existe; cadastrar o dedo e entrar com ele ainda não têm tela nossa
+getent
+git - o painel de alterações da conversa, para quem programa: sem ele o painel não aparece; o git traz o Perl inteiro (78 MB)
+gnome-software - a linha do "Abrir com" só aparece onde ele existe; a loja é a Central de Apps
+gparted - particionar à mão no instalador: o link só aparece onde ele existe
+gpgv
+grub-editenv
+grub-install
+gsettings
+gst-launch-1.0
+ipptool - impressão
+journalctl
+kalango-agente
+kalango-fluxosd ~ os Fluxos: entram quando o repositório deles está disponível
+kalango-instalador
+kalango-mind ~ o Kalango Mind: idem
+kalango-remote ~ o Kalango Remote: idem
+kalango-shell
+kalango-virtualdesk ~ o VirtualDesk: idem
+kalangod
+kill
+locale
+lp - impressão
+lpoptions - impressão
+lpstat - impressão
+lsblk
+lscpu
+lspci
+mkdir
+mkfs.ext4
+mkfs.vfat
+modprobe
+mount
+nm-connection-editor - só quando o instalador roda fora do KalangoOS; aqui ele abre Configurações › Rede
+nmcli
+ntfsresize
+nvidia-smi - vem com o driver da NVIDIA; sem ele a placa é lida do /sys
+orca
+pactl
+partprobe
+pipewire
+pkexec
+pkill
+polkit-agent-helper-1
+powerprofilesctl
+prime-select - vem com o driver da NVIDIA; sem ele a escolha da placa não aparece
+pw-cli
+pw-dump
+pw-record
+resize2fs
+rm
+rsync
+secret-tool - sem um chaveiro o cofre fica num arquivo que só a pessoa lê; com ele e sem um chaveiro aberto, guardar um segredo falharia
+sgdisk
+sh
+smartctl
+snapper - como o btrfs: só entra em uso onde a pessoa já o tem
+spd-say
+ss
+sudo
+swaybg
+sync
+systemctl
+systemd-inhibit
+systemd-run
+tar
+timedatectl
+timeout
+ubuntu-drivers - o driver da NVIDIA no instalador: sem ele a placa funciona com o nouveau
+umount
+unsquashfs
+unzip
+update-grub
+update-initramfs
+upower
+useradd
+wlsunset
+wpctl
+xdg-email
+xdg-open
+zip
+
+# de um lugar que o teste não lê
+less @ crates/kalango-shell/src/arquivos_dialogos.rs, dentro do Terminal
+ssh @ crates/kalango-shell/src/terminal_ssh.rs
+
+? crates/kalango-instalador/src/main.rs args.get(2).map(String::as_str).unwrap_or("") = não é um programa: motor::run lê o plano da instalação
+? crates/kalango-instalador/src/main.rs exe = ele mesmo, em outro idioma
+? crates/kalango-instalador/src/main.rs p = o teclado na tela (wvkbd-mobintl ou squeekboard): o botão só aparece onde há um
+? crates/kalango-shell/src/ajustes_sandbox.rs bin = kalango-virtualdesk, se estiver instalado
+? crates/kalango-shell/src/app_store.rs data::flatpak() = flatpak
+? crates/kalango-shell/src/apps.rs argv[0] = os dois jeitos de abrir um app, cujos usos são lidos um a um: systemd-run, e o app
+? crates/kalango-shell/src/area.rs e = ele mesmo
+? crates/kalango-shell/src/arquivos.rs args[0] = zip, unzip, tar ou cp, de quem chama
+? crates/kalango-shell/src/arquivos_dialogos.rs t = o terminal de $KALANGO_TERMINAL; sem ele, o Terminal do KalangoOS
+? crates/kalango-shell/src/central_conversas.rs cmd = git e gh, para abrir um pull request: o botão só aparece num repositório do GitHub, e o erro é dito
+? crates/kalango-shell/src/central_conversas.rs exe = ele mesmo
+? crates/kalango-shell/src/code_block.rs exe = ele mesmo
+? crates/kalango-shell/src/configuracoes_privacidade.rs bin = kalango-agente
+? crates/kalango-shell/src/configuracoes_sistema.rs t = o que põe uma impressora (system-config-printer e outros): o botão fica desligado sem nenhum
+? crates/kalango-shell/src/conversa.rs me = ele mesmo
+? crates/kalango-shell/src/criativos.rs instalar::flatpak() = flatpak
+? crates/kalango-shell/src/fluxos_estados.rs me = ele mesmo
+? crates/kalango-shell/src/latex_pdf.rs s.engine = tectonic, pdflatex, xelatex ou lualatex, se houver: sem nenhum, a tela diz
+? crates/kalango-shell/src/latex_pdf.rs sr = systemd-run
+? crates/kalango-shell/src/legendas.rs p = só nos testes ($KALANGO_GRAVADOR); fora deles, pw-record
+? crates/kalango-shell/src/modelos_fonte.rs e = ele mesmo
+? crates/kalango-shell/src/terminal_ssh.rs argv[0] = ssh
+? crates/kalango-shell/src/voz.rs p = só nos testes ($KALANGO_GRAVADOR); fora deles, pw-record
+? crates/kalangod/src/limits.rs crate::sandbox::self_exe()? = ele mesmo
+? crates/kalangod/src/sandbox.rs exe = ele mesmo
+? crates/kalangod/src/screen_control.rs cfg.tela_auxiliar = kalango-shell, da configuração do kalangod
+? crates/kalangod/src/tools/conhecimento.rs exe = kalango-mind, se estiver instalado
+? crates/kalangod/src/tools/suporte_remoto.rs program()? = kalango-remote, se estiver instalado

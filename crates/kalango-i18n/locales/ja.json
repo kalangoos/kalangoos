@@ -6476,6 +6476,7 @@
  "the agent that asked is paused: resume it and then approve, or deny": "依頼したエージェントは一時停止中です。再開してから許可するか、拒否してください",
  "It took too long and was stopped.": "時間がかかりすぎたため、停止しました。",
  "The network let this computer in but gave it no address. Try again, or restart the access point.": "ネットワークはこのコンピューターを受け入れましたが、アドレスを割り当てませんでした。もう一度試すか、アクセスポイントを再起動してください。",
+ "This version has no printing yet. You can save as PDF.": "このバージョンはまだ印刷に対応していません。PDF として保存できます。",
  "packages that will be installed: {list}": "インストールされるパッケージ：{list}",
  "packages that change version: {list}": "バージョンが変わるパッケージ：{list}",
  "packages that will be removed: {list}": "削除されるパッケージ：{list}",

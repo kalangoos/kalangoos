@@ -1969,7 +1969,7 @@ impl SystemPage {
         clear(&self.printer_panel);
         let Some(p) = ps.iter().find(|p| Some(&p.name) == chosen.as_ref()).cloned() else {
             if ps.is_empty() {
-                let l = left(tr("No printer yet. A printer on the network or plugged in shows here."), "cfg-sub");
+                let l = left(if glib::find_program_in_path("lpstat").is_some() { tr("No printer yet. A printer on the network or plugged in shows here.") } else { tr(crate::print_dialog::NO_PRINTING) }, "cfg-sub");
                 l.set_wrap(true);
                 l.set_max_width_chars(52);
                 self.printer_panel.append(&l);

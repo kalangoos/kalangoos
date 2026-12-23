@@ -4,7 +4,7 @@
 //! key is held and fades (180 ms) 1.2 s after the last change. Caps Lock is not shown: the compositor does not tell
 //! clients (it left the design).
 //!
-//! The media keys run `kalango-shell osd volume +5` (and so on): the change itself (wpctl, brightnessctl) and its card.
+//! The media keys run `kalango-shell osd volume +5` (and so on): the change itself (wpctl, the light of the screen) and its card.
 
 use crate::conversa::ui_icon;
 use crate::superficies::{caixa, camada, rotulo};
@@ -186,12 +186,8 @@ pub fn comando(args: &[String]) {
             mostrar(if mudo { "microfone-d" } else { "microfone" }, if mudo { "#EFA2A6" } else { "#8ED2C3" }, if mudo { tr("Microphone off") } else { tr("Microphone on") }, None, "");
         }
         ["brilho", passo] => {
-            let (sinal, n) = passo.split_at(1);
-            let ok = kalango_proc::command("brightnessctl").args(["-q", "set", &format!("{n}%{sinal}")]).status().is_ok_and(|s| s.success());
-            let atual = kalango_proc::command("brightnessctl").args(["-m", "info"]).output().ok()
-                .and_then(|o| String::from_utf8_lossy(&o.stdout).split(',').nth(3).and_then(|p| p.trim_end_matches('%').parse::<f64>().ok()));
-            match (ok, atual) {
-                (true, Some(p)) => mostrar("sol", "#E5C98C", tr("Brightness"), Some(p / 100.0), ""),
+            match passo.parse().ok().and_then(crate::sistema::brighten) {
+                Some(v) => mostrar("sol", "#E5C98C", tr("Brightness"), Some(v), ""),
                 _ => mostrar("sol", "#E5C98C", tr("This screen's brightness is set on the screen itself"), None, ""),
             }
         }

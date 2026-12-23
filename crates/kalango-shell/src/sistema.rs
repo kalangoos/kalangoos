@@ -6,6 +6,8 @@
 //! upower); a troca por D-Bus direto não muda a interface deste módulo.
 
 use gtk::glib;
+use gtk::glib::variant::ToVariant;
+use std::path::Path;
 use std::process::Command;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -198,14 +200,7 @@ pub fn ler() -> Sistema {
         (pids.len(), paused)
     };
     // brilho
-    if let Some(d) = std::fs::read_dir("/sys/class/backlight").ok().and_then(|mut r| r.next()).and_then(|e| e.ok()) {
-        let ler = |f: &str| std::fs::read_to_string(d.path().join(f)).ok().and_then(|t| t.trim().parse::<f64>().ok());
-        if let (Some(b), Some(m)) = (ler("brightness"), ler("max_brightness")) {
-            if m > 0.0 && tem("brightnessctl") {
-                s.brilho = Some(b / m);
-            }
-        }
-    }
+    s.brilho = backlight(Path::new(BACKLIGHTS)).map(|l| f64::from(l.value) / f64::from(l.max));
     s
 }
 
@@ -238,8 +233,47 @@ pub fn perfil(p: &str) {
     let _ = sh("powerprofilesctl", &["set", p]);
 }
 
-pub fn brilho(v: f64) {
-    let _ = sh("brightnessctl", &["set", &format!("{}%", (v.clamp(0.05, 1.0) * 100.0).round())]);
+const BACKLIGHTS: &str = "/sys/class/backlight";
+
+/// The light behind this computer's own screen.
+#[derive(Debug, PartialEq)]
+struct Backlight {
+    name: String,
+    value: u32,
+    max: u32,
+}
+
+/// The one to use when there are several (a laptop with two graphics cards): the kernel asks for the firmware's first, then
+/// the platform's, and the card's own last.
+fn backlight(dir: &Path) -> Option<Backlight> {
+    let one = |p: std::path::PathBuf| {
+        let read = |f: &str| std::fs::read_to_string(p.join(f)).ok().map(|t| t.trim().to_string());
+        let order = ["firmware", "platform"].iter().position(|k| read("type").as_deref() == Some(*k)).unwrap_or(2);
+        let light = Backlight { name: p.file_name()?.to_str()?.into(), value: read("brightness")?.parse().ok()?, max: read("max_brightness")?.parse().ok().filter(|m| *m > 0)? };
+        Some((order, light))
+    };
+    std::fs::read_dir(dir).ok()?.flatten().filter_map(|e| one(e.path())).min_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name))).map(|(_, l)| l)
+}
+
+/// Asks logind, which lets the person of the session in front change it: the file itself is root's.
+fn set_light(kind: &str, name: &str, value: u32) -> Result<(), String> {
+    let bus = gtk::gio::bus_get_sync(gtk::gio::BusType::System, gtk::gio::Cancellable::NONE).map_err(|e| e.to_string())?;
+    bus.call_sync(Some("org.freedesktop.login1"), "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness",
+        Some(&(kind, name, value).to_variant()), None, gtk::gio::DBusCallFlags::NONE, 2000, gtk::gio::Cancellable::NONE).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// The screen's light at `v` (0 to 1), never off. What it is then, or None when there is none to change.
+pub fn brilho(v: f64) -> Option<f64> {
+    let l = backlight(Path::new(BACKLIGHTS))?;
+    let v = v.clamp(0.05, 1.0);
+    set_light("backlight", &l.name, ((v * f64::from(l.max)).round() as u32).max(1)).map_err(|e| eprintln!("kalango-shell: brilho: {e}")).ok()?;
+    Some(v)
+}
+
+/// The brightness keys: so many points (of a hundred) more or less.
+pub fn brighten(points: f64) -> Option<f64> {
+    let l = backlight(Path::new(BACKLIGHTS))?;
+    brilho(f64::from(l.value) / f64::from(l.max) + points / 100.0)
 }
 
 // ------------------------------------------------------------------ luz noturna
@@ -459,6 +493,23 @@ mod tests {
 mod timeout_tests {
     use super::output_timeout;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_light_of_the_screen_is_the_one_the_kernel_prefers() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(super::backlight(d.path()), None);
+        for (name, kind, value, max) in [("amdgpu_bl1", "raw", "10", "255"), ("nvidia_0", "raw", "5", "100"), ("ideapad", "platform", "7", "15"), ("broken", "firmware", "7", "0")] {
+            let p = d.path().join(name);
+            std::fs::create_dir(&p).unwrap();
+            for (f, t) in [("type", kind), ("brightness", value), ("max_brightness", max)] {
+                std::fs::write(p.join(f), format!("{t}\n")).unwrap();
+            }
+        }
+        let name = || super::backlight(d.path()).map(|l| (l.name, l.value, l.max));
+        assert_eq!(name(), Some(("ideapad".into(), 7, 15)));
+        std::fs::remove_dir_all(d.path().join("ideapad")).unwrap();
+        assert_eq!(name(), Some(("amdgpu_bl1".into(), 10, 255)));
+    }
 
     #[test]
     fn a_command_that_never_answers_is_given_up() {
