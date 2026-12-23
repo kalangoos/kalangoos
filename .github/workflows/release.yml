@@ -85,7 +85,7 @@ env:
   AUDIO_REF: 93cf5eb1bb710b61113d76905815fa307135b89f
   MIND_REF: 073b1cead9699a970d97e9d796fa74dbac989705
   VIRTUALDESK_REF: a05836dba8dd941cba957580d808e31ee5841e03
-  FLUXOS_REF: 7b4fb3183854f6eb5370183321738e1eea5494e2
+  FLUXOS_REF: 4f57e06ef2bfd9abb3d0a13a27525fcaf459a82a
 
 jobs:
   escopo:
@@ -696,10 +696,9 @@ jobs:
     outputs:
       com-fluxos: ${{ steps.fluxos.outputs.incluir }}
     steps:
-      - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
-        with:
-          egress-policy: audit
+      # (no harden-runner in this job, on purpose: it leaves a service of theirs running as root, attached to the process
+      # that holds the secrets, until the end of the job. scripts/depois-da-chave.py refuses it, and any action from outside
+      # GitHub, before the key)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

@@ -429,6 +429,8 @@ class Audit:
         for w in words:
             uploaded, before = before, None
             m = re.match(r"""^["']?--[a-z]+-hook=(.*)$""", w, re.S)
+            if not m and re.match(r"""^["']?--[a-z-]*hook""", w):
+                self.fail(where, f"a hook in a form this check does not read: {w}")
             if m:
                 # (the quotes may hold the whole word or only what comes after the =)
                 body = m.group(1) if w[0] not in "'\"" else w[0] + m.group(1)
@@ -614,6 +616,26 @@ def secrets_of(node):
     return [s for s in re.findall(r"secrets(?:\.([A-Za-z0-9_]+)|\s*\[|\s*\))", text) if s != "GITHUB_TOKEN"]
 
 
+def outside_actions(step, root, given=None):
+    """The actions from outside GitHub that a step runs, also through an action of this repository. One that such an action
+    only runs with `if: inputs.x == 'true'` does not count when the step says x: "false"."""
+    uses = step.get("uses")
+    if not uses:
+        return []
+    off = re.fullmatch(r"inputs\.([a-z-]+) == 'true'", str(step.get("if", "")))
+    if off and given is not None and given.get(off.group(1)) == "false":
+        return []
+    if not uses.startswith("./"):
+        return [] if uses.startswith("actions/") else [uses]
+    f = next((x for x in (Path(root) / uses / "action.yml", Path(root) / uses / "action.yaml") if x.is_file()), None)
+    if not f:
+        return [f"{uses} (not found)"]
+    inside = ((yaml.safe_load(f.read_text()) or {}).get("runs") or {})
+    if inside.get("using") != "composite":
+        return [f"{uses} (not composite)"]
+    return [o for s in inside.get("steps") or [] for o in outside_actions(s, root, step.get("with") or {})]
+
+
 def check(name, workflow, root=ROOT):
     """Problems of a workflow, and the programs of each step after the key."""
     problems, programs = [], {}
@@ -624,16 +646,21 @@ def check(name, workflow, root=ROOT):
         where = f"{name}, {job_name}"
         if secrets_of({k: v for k, v in job.items() if k != "steps"}):
             problems.append(f"{where}: a secret for the whole job, or handed to another workflow")
-        after = False
+        after, before = False, []
         for n, step in enumerate(job.get("steps") or []):
             title = f"{where}, {step.get('name') or step.get('uses') or n}"
             if secrets_of(step):
+                # (an action may leave a service running, as root, or a final step that runs after everything: harden-runner
+                # does both, attached to the process that holds the secrets)
+                if not after:
+                    problems += [f"{where}, {b}: an action from outside GitHub, in the job and before the key" for b in before]
                 after = True
                 if "uses" in step:
                     problems.append(f"{title}: an action receives a secret (and again in its final step)")
                 if secrets_of({k: v for k, v in step.items() if k != "env"}):
                     problems.append(f"{title}: a secret outside the step's environment")
             if not after:
+                before += outside_actions(step, root)
                 continue
             if "uses" in step:
                 if step["uses"].split("@")[0] not in ACTIONS:
@@ -673,7 +700,7 @@ def tests():
 
         def wf(run, before=None, **more):
             key = {"name": "chave", "env": {"K": "${{ secrets.K }}"}, "run": "curl x"}
-            return {"jobs": {"j": {"steps": [before or {"uses": "a/b@1"}, key, {"name": "depois", "run": run, **more}]}}}
+            return {"jobs": {"j": {"steps": [before or {"uses": "actions/b@1"}, key, {"name": "depois", "run": run, **more}]}}}
 
         up, run = "--customize-hook='upload imagem/bom.py /tmp/x.py'", "--customize-hook='python3 -I \"$1/tmp/x.py\" listar \"$1\" > \"$1/tmp/x.lista\"'"
         # (between the copy and the run, something else in its place, or another way to say the same path)
@@ -700,12 +727,18 @@ def tests():
                "programa-que-ninguem-conhece", *REPLACED,
                *[f"python3 -c '{c}'" for c in ("import os; getattr(os, \"system\")(\"./x\")", "import os; f = os.system; f(\"./x\")", "import os; o = os; o.system(\"./x\")",
                  "import runpy; runpy.run_path(\"x\")", "import subprocess; r = subprocess.run; r([\"./x\"])", "import sys; sys.modules[\"os\"].system(\"./x\")")],
-               "H=(--customize-hook='./x')", "cd a; (./x)", "[[ a = a ]] && ./x", "exec ./x", "A=1 ./x", ". ./x", "cargo build"]
+               "H=(--customize-hook='./x')", "mmdebstrap --customize-hook './x'", "mmdebstrap --setup-hook ./x", "mmdebstrap --hook-dir=target/x", "mmdebstrap --hook-directory target/x", "cd a; (./x)", "[[ a = a ]] && ./x", "exec ./x", "A=1 ./x", ". ./x", "cargo build"]
         for r in bad:
             p, _ = check("w.yml", wf(r), d)
             see(f"recusa: {r[:60]!r}", bool(p))
         see("recusa uma action depois da chave", bool(check("w.yml", {"jobs": {"j": {"steps": [{"env": {"K": "${{ secrets.K }}"}, "run": "ls"}, {"uses": "actions/cache@1"}]}}}, d)[0]))
         see("aceita guardar o resultado depois da chave", not check("w.yml", {"jobs": {"j": {"steps": [{"env": {"K": "${{ secrets.K }}"}, "run": "ls"}, {"uses": "actions/upload-artifact@1"}]}}}, d)[0])
+        (d / "nossa").mkdir()
+        (d / "nossa/action.yml").write_text("runs:\n  using: composite\n  steps:\n    - uses: actions/cache@1\n    - if: inputs.guardar == 'true'\n      uses: a/guarda@1\n")
+        after_action = lambda u, **w: check("w.yml", {"jobs": {"j": {"steps": [{"uses": u, "with": w}, {"env": {"K": "${{ secrets.K }}"}, "run": "ls"}]}}}, d)[0]
+        see("recusa uma action de fora do GitHub antes da chave, no mesmo job", bool(after_action("step-security/harden-runner@1")))
+        see("recusa a de fora por dentro de uma nossa, e uma nossa que não existe", all(map(bool, (after_action("./nossa"), after_action("./nossa", guardar="true"), after_action("./outra")))))
+        see("aceita antes da chave as do GitHub, e a nossa com a de fora desligada", not after_action("actions/checkout@1") and not after_action("./nossa", guardar="false"))
         see("recusa uma action que recebe a chave", bool(check("w.yml", {"jobs": {"j": {"steps": [{"uses": "a/b@1", "with": {"k": "${{ secrets.K }}"}}]}}}, d)[0]))
         see("recusa a chave no ambiente do job", bool(check("w.yml", {"jobs": {"j": {"env": {"K": "${{ secrets.K }}"}, "steps": []}}}, d)[0]))
         see("recusa a chave escrita no comando", bool(check("w.yml", {"jobs": {"j": {"steps": [{"run": "echo ${{ secrets.K }}"}]}}}, d)[0]))
