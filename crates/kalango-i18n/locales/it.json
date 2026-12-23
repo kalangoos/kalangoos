@@ -6501,5 +6501,17 @@
  "the package lists took too long to arrive: the ones that were here stay": "gli elenchi dei pacchetti hanno impiegato troppo tempo ad arrivare: restano quelli che c'erano",
  "the search for updates gave way to a change that was waiting: try again in a moment": "la ricerca degli aggiornamenti ha ceduto il passo a una modifica in attesa: riprova tra un momento",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "è stato rimosso qualcosa che non ti era stato mostrato: {packages}. Consenti per rimettere tutto com'era",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "il ritorno al punto {id} si è fermato a metà perché il servizio di sistema è terminato: parte di /etc e dei pacchetti può essere cambiata"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "il ritorno al punto {id} si è fermato a metà perché il servizio di sistema è terminato: parte di /etc e dei pacchetti può essere cambiata",
+ "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "la persona ha scelto di rifiutare le richieste dei programmi esterni per alcuni minuti: nessuno è stato interpellato e nulla è stato fatto; non riprovare adesso",
+ "this request does not offer that": "questa richiesta non lo offre",
+ "this is chosen on the system approval screen": "questo si sceglie nella schermata di approvazione del sistema",
+ "the agent could not be stopped: {e}": "impossibile fermare l'agente: {e}",
+ "only you change this, in the Agents center": "solo tu lo cambi, nel Centro agenti",
+ "requests from outside programs refused for {n} min": "richieste dei programmi esterni rifiutate per {n} min",
+ "requests from outside programs ask again": "le richieste dei programmi esterni tornano a chiedere",
+ "Deny and refuse outside programs for {n} minutes": "Nega e rifiuta i programmi esterni per {n} minuti",
+ "What you already allowed keeps working.": "Ciò che hai già consentito resta valido.",
+ "Deny and stop the agent": "Nega e ferma l'agente",
+ "Requests from outside programs refused until {time}.": "Richieste dei programmi esterni rifiutate fino alle {time}.",
+ "Ask again": "Torna a chiedere"
 }

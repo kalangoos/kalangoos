@@ -22,6 +22,9 @@ button.aprovar:hover { background: shade(@k_accent, 1.08); }
 button.sempre { background: transparent; color: @k_muted; }
 button.sempre:hover { background: alpha(@k_realce, 0.05); color: @k_text; }
 button:disabled { opacity: 0.45; }
+/* the second way to refuse (design page 38): one line is 32 high, two are 47 */
+.second-line { background: @k_control; min-height: 1px; }
+.second button { min-height: 16px; padding: 8px 16px; }
 /* a file that runs at login (design page 30): the gold warning and the diff */
 .aviso-inicio { background: alpha(@k_gold, 0.10); border-radius: 4px; padding: 8px 10px; }
 .aviso-texto { color: @k_cream; font-size: 12px; }

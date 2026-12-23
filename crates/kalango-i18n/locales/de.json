@@ -6501,5 +6501,17 @@
  "the package lists took too long to arrive: the ones that were here stay": "Die Paketlisten brauchten zu lange: Die bisherigen bleiben",
  "the search for updates gave way to a change that was waiting: try again in a moment": "Die Suche nach Aktualisierungen hat einer wartenden Änderung Platz gemacht: Versuchen Sie es gleich noch einmal",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "Etwas wurde entfernt, das Ihnen nicht gezeigt worden war: {packages}. Erlauben Sie, alles wieder so herzustellen, wie es war",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "Die Rückkehr zum Punkt {id} brach mittendrin ab, weil der Systemdienst endete: Ein Teil von /etc und der Pakete kann geändert sein"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "Die Rückkehr zum Punkt {id} brach mittendrin ab, weil der Systemdienst endete: Ein Teil von /etc und der Pakete kann geändert sein",
+ "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "die Person hat entschieden, Anfragen fremder Programme einige Minuten lang abzulehnen: Niemand wurde gefragt und nichts wurde getan; versuchen Sie es jetzt nicht erneut",
+ "this request does not offer that": "diese Anfrage bietet das nicht an",
+ "this is chosen on the system approval screen": "das wird auf dem Genehmigungsbildschirm des Systems gewählt",
+ "the agent could not be stopped: {e}": "der Agent konnte nicht angehalten werden: {e}",
+ "only you change this, in the Agents center": "nur Sie ändern das, in der Agentenzentrale",
+ "requests from outside programs refused for {n} min": "Anfragen fremder Programme {n} min lang abgelehnt",
+ "requests from outside programs ask again": "Anfragen fremder Programme fragen wieder nach",
+ "Deny and refuse outside programs for {n} minutes": "Ablehnen und fremde Programme {n} Minuten lang abweisen",
+ "What you already allowed keeps working.": "Was Sie bereits erlaubt haben, gilt weiter.",
+ "Deny and stop the agent": "Ablehnen und den Agenten anhalten",
+ "Requests from outside programs refused until {time}.": "Anfragen fremder Programme werden bis {time} abgelehnt.",
+ "Ask again": "Wieder nachfragen"
 }

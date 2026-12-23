@@ -6501,5 +6501,17 @@
  "the package lists took too long to arrive: the ones that were here stay": "списки пакетов загружались слишком долго: остаются прежние",
  "the search for updates gave way to a change that was waiting: try again in a moment": "поиск обновлений уступил место ожидавшему изменению: повторите попытку чуть позже",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "удалено то, что вам не показывали: {packages}. Разрешите, чтобы вернуть всё как было",
- "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "возврат к точке {id} остановился на полпути, потому что системная служба завершилась: часть /etc и пакетов могла измениться"
+ "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "возврат к точке {id} остановился на полпути, потому что системная служба завершилась: часть /etc и пакетов могла измениться",
+ "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "человек решил отклонять запросы сторонних программ несколько минут: никого не спросили и ничего не сделано; не повторяйте сейчас",
+ "this request does not offer that": "этот запрос такого не предлагает",
+ "this is chosen on the system approval screen": "это выбирается на экране одобрения системы",
+ "the agent could not be stopped: {e}": "не удалось остановить агента: {e}",
+ "only you change this, in the Agents center": "это меняете только вы, в Центре агентов",
+ "requests from outside programs refused for {n} min": "запросы сторонних программ отклоняются {n} мин",
+ "requests from outside programs ask again": "запросы сторонних программ снова показываются",
+ "Deny and refuse outside programs for {n} minutes": "Отклонить и не принимать сторонние программы {n} минут",
+ "What you already allowed keeps working.": "То, что вы уже разрешили, продолжает действовать.",
+ "Deny and stop the agent": "Отклонить и остановить агента",
+ "Requests from outside programs refused until {time}.": "Запросы сторонних программ отклоняются до {time}.",
+ "Ask again": "Снова спрашивать"
 }
