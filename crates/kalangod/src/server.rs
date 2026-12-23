@@ -106,7 +106,7 @@ fn handle(st: Arc<State>, stream: UnixStream) -> std::io::Result<()> {
     let mut peer = Peer::from_stream(&stream)?;
     // (whatever this connection asks the person lasts as long as who is at the other end)
     let _asking = crate::approval::Asker::connected(&stream, peer.pid)?.during();
-    let _engine = crate::approval::AsEngine::during(crate::allowlist::is_engine_itself(&peer, &st.cfg.motor_do_agente, &st.cfg.interface_ambiente_permitido));
+    let _engine = crate::approval::AsEngine::during(crate::tools::conhecimento::which_engine(&peer, &st.cfg));
     if let Some(h) = &st.cfg.home {
         peer.home = h.clone();
     }

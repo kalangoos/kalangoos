@@ -465,11 +465,26 @@ pub fn attested_origin(engine: bool, given: Option<&str>) -> Result<&'static str
 /// checks the shell itself) and of her own account. Only its word that a text is the person's is believed: the same
 /// engine run by a routine, a native agent's task or any other program proposes as read from a tool.
 pub fn persons_engine(c: &Ctx) -> bool {
-    let p = c.peer;
-    if !is_free_engine(p, &c.cfg.motor_do_agente) {
+    started_by_her(c.peer, c.cfg)
+}
+
+/// Whether who asks is the agents' engine, and whether it is the one she runs (`persons_engine`).
+pub fn which_engine(p: &Peer, cfg: &crate::policy::Config) -> crate::approval::Engine {
+    use crate::approval::Engine;
+    if !crate::allowlist::is_engine_itself(p, &cfg.motor_do_agente, &cfg.interface_ambiente_permitido) {
+        Engine::No
+    } else if started_by_her(p, cfg) {
+        Engine::Hers
+    } else {
+        Engine::Other
+    }
+}
+
+fn started_by_her(p: &Peer, cfg: &crate::policy::Config) -> bool {
+    if !is_free_engine(p, &cfg.motor_do_agente) {
         return false;
     }
-    if crate::allowlist::tampered(p.pid, &c.cfg.interface_ambiente_permitido).is_some() {
+    if crate::allowlist::tampered(p.pid, &cfg.interface_ambiente_permitido).is_some() {
         return false;
     }
     let Some(parent) = status_field(p.pid, "PPid:").and_then(|v| v.parse::<i32>().ok()).filter(|pp| *pp > 1) else {
@@ -478,7 +493,7 @@ pub fn persons_engine(c: &Ctx) -> bool {
     // (the parent's real and effective user are the caller's)
     let same_user = status_field(parent, "Uid:").is_some_and(|v| v.split_whitespace().take(2).all(|u| u == p.uid.to_string()));
     let by_person = same_user
-        && crate::allowlist::is_person_ui(&Peer::from_ids(parent, p.uid, p.gid), &c.cfg.interface_da_pessoa, &c.cfg.interface_ambiente_permitido);
+        && crate::allowlist::is_person_ui(&Peer::from_ids(parent, p.uid, p.gid), &cfg.interface_da_pessoa, &cfg.interface_ambiente_permitido);
     // (still its parent after the look: had that one died, the engine would have another and its number could be reused)
     by_person && status_field(p.pid, "PPid:").and_then(|v| v.parse::<i32>().ok()) == Some(parent)
 }

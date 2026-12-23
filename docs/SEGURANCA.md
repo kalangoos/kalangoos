@@ -690,9 +690,12 @@ Vale para todo pedido de aprovação do `kalangod` (`approval.rs`, `Asker`).
 ## Um programa que insiste não prende a pessoa no cartão
 
 O cartão cobre a tela inteira. Um programa que pedisse de novo a cada recusa deixaria o resto fora de alcance, inclusive
-"Parar". Vale para todo pedido de fora do motor de agentes (`approval.rs`, `GAP` e `SecondAction`).
+"Parar". Vale para todo pedido que não venha do motor que a interface da própria pessoa abriu (`approval.rs`, `GAP`,
+`Engine` e `SecondAction`): qualquer programa pode abrir o nosso motor de novo e de novo com um pedido dele, então o motor
+aberto por outro programa, ou por uma rotina, conta como programa de fora.
 
-- **Intervalo:** depois de uma recusa, ou de um pedido que venceu sem resposta, o próximo cartão de um programa de fora só
+- **Intervalo:** depois de uma recusa, de um pedido que venceu sem resposta, ou de um que quem pediu retirou com o cartão na
+  tela (sair e pedir de novo também é insistir, e conta como recusa), o próximo cartão de um programa de fora só
   aparece 3 s depois. A ordem se mantém, e a espera não conta no prazo do pedido.
 - **"Negar e recusar programas de fora por 10 minutos":** o cartão oferece depois de duas recusas em 2 minutos. Todo pedido
   de fora que precise de aprovação é recusado na hora, com o motivo escrito para quem chamou, qualquer que seja o processo,
@@ -700,8 +703,9 @@ O cartão cobre a tela inteira. Um programa que pedisse de novo a cada recusa de
 - A recusa vale até o fim do prazo também se o `kalangod` reiniciar. A Central de Agentes mostra até quando, com "Voltar a
   perguntar". Só um clique da pessoa, no cartão ou na Central, liga ou desliga: nenhum pedido de programa faz isso.
 - **"Negar e parar o agente":** no cartão do nosso motor. O `kalangod` encerra o processo que pediu, se ainda for ele.
-- Quem é o motor vem do kernel (`motor_do_agente`, sem outra biblioteca carregada nem depurador). Um programa que abra o
-  nosso motor com um pedido dele aparece como o motor: o cartão dele oferece parar esse processo.
+- Quem é o motor vem do kernel (`motor_do_agente`, sem outra biblioteca carregada nem depurador), e quem o abriu, do processo
+  pai: é o mesmo teste que diz ao Mind que um texto é da pessoa (`persons_engine`). O cartão de um motor aberto por outro
+  programa oferece parar esse processo e, se ele insistir, recusar os programas de fora.
 
 ## Processo
 
