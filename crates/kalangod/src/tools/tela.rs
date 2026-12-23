@@ -442,6 +442,11 @@ fn save_thumbnail(c: &Ctx, png: &[u8]) -> Option<String> {
     Some(name)
 }
 
+/// The account starts again from nothing (the guest): the pictures of its screen go.
+pub fn forget_account(state_dir: &std::path::Path, uid: u32) -> Result<(), String> {
+    crate::accounts::remove_named(&state_dir.join("tela"), |n| n.starts_with(&format!("{uid}-")))
+}
+
 /// A thumbnail's bytes, for its owner (`kalango/miniatura`).
 pub fn thumbnail(state_dir: &std::path::Path, uid: u32, name: &str) -> Option<String> {
     if !name.starts_with(&format!("{uid}-")) || name.contains('/') || !name.ends_with(".png") {

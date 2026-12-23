@@ -86,6 +86,21 @@ fn sessions() -> &'static Mutex<HashMap<u32, Arc<Mutex<Option<Session>>>>> {
     })
 }
 
+/// The other browser of a person: the canvas's.
+fn canvas_of(uid: u32) -> u32 {
+    uid | 0x8000_0000
+}
+
+/// The account starts again from nothing (the guest): its two browsers close.
+pub fn forget_account(uid: u32) {
+    for key in [uid, canvas_of(uid)] {
+        let slot = sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        if let Some(s) = slot {
+            *s.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+}
+
 /// A pipe whose two ends close on exec (the child's end is given to it as 3 or 4 explicitly).
 fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0i32; 2];
@@ -387,7 +402,7 @@ const ELEMENT_AT: &str = r##"((x, y) => {
 /// the one the agents read the web with.
 pub fn act(uid: u32, gid: u32, all_local: bool, p: &Value) -> Result<Value, String> {
     let acao = p["acao"].as_str().unwrap_or("ver");
-    let key = if p["sessao"] == "canvas" { uid | 0x8000_0000 } else { uid };
+    let key = if p["sessao"] == "canvas" { canvas_of(uid) } else { uid };
     let slot = sessions().lock().map_err(|_| "browser state")?.entry(key).or_insert_with(|| Arc::new(Mutex::new(None))).clone();
     let mut g = slot.lock().map_err(|_| "browser state")?;
     if acao == "fechar" {

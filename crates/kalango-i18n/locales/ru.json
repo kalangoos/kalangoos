@@ -6509,6 +6509,13 @@
  "the search for updates gave way to a change that was waiting: try again in a moment": "поиск обновлений уступил место ожидавшему изменению: повторите попытку чуть позже",
  "something left that you had not been shown: {packages}. Allow to put everything back as it was": "удалено то, что вам не показывали: {packages}. Разрешите, чтобы вернуть всё как было",
  "going back to point {id} stopped in the middle, because the system service ended: part of /etc and of the packages may have changed": "возврат к точке {id} остановился на полпути, потому что системная служба завершилась: часть /etc и пакетов могла измениться",
+ "the guest has an open session": "у гостя открыт сеанс",
+ "programs of the guest are still running: {pids}": "программы гостя всё ещё работают: {pids}",
+ "{folder} is still mounted": "{folder} всё ещё подключена",
+ "shared memory of the guest is still there": "общая память гостя всё ещё на месте",
+ "the guest left, and nothing of it stays": "гость вышел, и от него ничего не осталось",
+ "only for root": "только для root",
+ "{folder} belongs to another account: run this as that person, without sudo": "{folder} принадлежит другой учётной записи: выполните это от её имени, без sudo",
  "the person chose to refuse requests from outside programs for a few minutes: nobody was asked and nothing was done; do not try again now": "человек решил отклонять запросы сторонних программ несколько минут: никого не спросили и ничего не сделано; не повторяйте сейчас",
  "this request does not offer that": "этот запрос такого не предлагает",
  "this is chosen on the system approval screen": "это выбирается на экране одобрения системы",
@@ -6520,5 +6527,13 @@
  "What you already allowed keeps working.": "То, что вы уже разрешили, продолжает действовать.",
  "Deny and stop the agent": "Отклонить и остановить агента",
  "Requests from outside programs refused until {time}.": "Запросы сторонних программ отклоняются до {time}.",
- "Ask again": "Снова спрашивать"
+ "Ask again": "Снова спрашивать",
+ "a folder was moved while it was being cleaned: {name}": "папка была перемещена во время очистки: {name}",
+ "the system service is still finishing something the guest asked for": "системная служба ещё завершает то, что запросил гость",
+ "a network of the guest is still saved ({uuid}): {e}": "сеть гостя всё ещё сохранена ({uuid}): {e}",
+ "NetworkManager does not answer, and it may still have a network of the guest": "NetworkManager не отвечает, и в нём ещё может быть сеть гостя",
+ "{file} has a network of the guest among others, and NetworkManager is off": "в {file} среди прочих есть сеть гостя, а NetworkManager выключен",
+ "a disk image of the guest is still attached ({device})": "образ диска гостя всё ещё подключён ({device})",
+ "{uid} is not the guest's account": "{uid} — это не учётная запись гостя",
+ "keys of the guest are still in the kernel": "ключи гостя всё ещё в ядре"
 }

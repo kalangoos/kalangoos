@@ -109,6 +109,9 @@ impl Drafts {
             e.0 = Instant::now().checked_sub(by).unwrap_or(e.0);
         }
     }
+    pub fn forget_account(&mut self, uid: u32) {
+        self.map.retain(|k, _| k.0 != uid);
+    }
     pub fn clear(&mut self, who: Owner) {
         self.map.remove(&who);
     }

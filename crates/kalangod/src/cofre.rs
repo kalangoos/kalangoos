@@ -26,6 +26,23 @@ enum Modo {
     Arquivo,
 }
 
+/// The vault is in the folder of who runs the command. Root with somebody else's HOME (sudo -E) would write as root where
+/// that person decides what each name is: refused before anything is touched.
+pub fn own_folder() -> Result<(), String> {
+    belongs_to(&file(), nix::unistd::geteuid().as_raw())
+}
+
+fn belongs_to(file: &Path, me: u32) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    // (each folder on the way that is there: one of another account anywhere decides what the rest of the path is)
+    for d in file.ancestors().skip(1).filter(|d| !d.as_os_str().is_empty()) {
+        if d.metadata().is_ok_and(|m| m.uid() != me && m.uid() != 0) {
+            return Err(trf("{folder} belongs to another account: run this as that person, without sudo", &[("folder", d.display().to_string())]));
+        }
+    }
+    Ok(())
+}
+
 fn modo() -> Modo {
     match crate::trusted::text("KALANGO_COFRE").as_deref() {
         Some("arquivo") => Modo::Arquivo,
@@ -175,6 +192,15 @@ pub fn read_secret_stdin() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_vault_of_another_account_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let me = nix::unistd::getuid().as_raw();
+        let f = d.path().join(".local/share/kalango/cofre.json");
+        assert!(belongs_to(&f, me).is_ok());
+        assert!(belongs_to(&f, me + 1).unwrap_err().contains(&d.path().display().to_string()));
+    }
 
     #[test]
     fn a_vault_that_cannot_be_read_is_not_written_over() {

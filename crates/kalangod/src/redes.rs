@@ -65,6 +65,22 @@ pub fn definir(state_dir: &Path, uid: u32, rede: &str, permitir: bool) -> Result
     Ok(l)
 }
 
+/// The account starts again from nothing (the guest): the networks it kept the agents off, and what tells them apart.
+pub fn forget_account(state_dir: &Path, uid: u32) -> Result<(), String> {
+    if !arquivo(state_dir).exists() {
+        return Ok(());
+    }
+    let _lock = kalango_files::lock(arquivo(state_dir)).map_err(|e| e.to_string())?;
+    let mut v = tudo(state_dir)?;
+    let Some(all) = v.as_object_mut() else { return Ok(()) };
+    let had = all.len();
+    all.retain(|k, _| *k != uid.to_string() && *k != format!("{uid}_identidades"));
+    if all.len() == had {
+        return Ok(());
+    }
+    kalango_files::replace(arquivo(state_dir), serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
 /// NetworkManager's command (a stand-in in the tests).
 pub fn nmcli() -> std::path::PathBuf {
     crate::trusted::from_variable("KALANGO_NMCLI").unwrap_or_else(|| "nmcli".into())
@@ -100,7 +116,7 @@ pub fn campos(linha: &str) -> Vec<String> {
 }
 
 /// Runs nmcli, waiting three seconds at most; tried twice (a slow NetworkManager is not yet a missing one).
-fn nmcli_saida(args: &[&str]) -> Option<String> {
+pub fn nmcli_saida(args: &[&str]) -> Option<String> {
     use std::io::Read;
     for _ in 0..2 {
         let Ok(mut c) = kalango_proc::command(nmcli())

@@ -89,6 +89,13 @@ impl Limiter {
 static LIMITER: Mutex<Option<Limiter>> = Mutex::new(None);
 static BUSY: Mutex<Option<HashSet<(u32, i32)>>> = Mutex::new(None);
 
+/// The account starts again from nothing (the guest): the machines it called. (`BUSY` empties itself as the calls end.)
+pub fn forget_account(uid: u32) {
+    if let Some(l) = LIMITER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        l.hits.retain(|k, _| !k.starts_with(&format!("{uid}:")));
+    }
+}
+
 struct Busy((u32, i32));
 
 impl Busy {
