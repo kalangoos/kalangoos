@@ -727,6 +727,8 @@ HOOKS=(
   --customize-hook='chroot "$1" systemctl enable greetd.service NetworkManager.service bluetooth.service ntpd-rs.service || true'
   --customize-hook='chroot "$1" systemctl set-default graphical.target'
   --customize-hook='chroot "$1" systemctl mask getty@tty1.service autovt@tty1.service'
+  # (do smartmontools só usamos o smartctl, quando a pessoa pede: o serviço que vigia os discos manda e-mail ao root)
+  --customize-hook='chroot "$1" systemctl mask smartmontools.service'
   --customize-hook='chroot "$1" systemctl mask NetworkManager-wait-online.service'
   --customize-hook='[ ! -x "$1/usr/bin/glib-compile-schemas" ] || chroot "$1" glib-compile-schemas /usr/share/glib-2.0/schemas'
   --customize-hook='[ ! -x "$1/usr/bin/update-desktop-database" ] || chroot "$1" update-desktop-database -q /usr/share/applications'
@@ -778,6 +780,8 @@ if [ -s "$W/faltam.txt" ]; then echo "bibliotecas que faltam na imagem: $(tr '\n
 
 # ---- o firmware que os módulos do kernel pedem está na imagem (uma VM não pede nenhum: só esta conferência vê a falta)
 python3 imagem/conferir-firmware.py "$OUT/kalangoos.tar"
+# Os programas que o nosso código inicia existem: sem um deles o botão não faz nada, e na máquina de quem desenvolve ele está
+python3 imagem/conferir-programas.py "$OUT/kalangoos.tar"
 
 # ---- o kernel e o initramfs para a VM ligar direto
 KVER=$(tar -tf "$OUT/kalangoos.tar" | sed -n 's#^\./boot/vmlinuz-##p' | head -1)

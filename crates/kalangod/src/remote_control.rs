@@ -472,6 +472,18 @@ impl RemoteControl {
         self.write(&v);
     }
 
+    /// The account starts again from nothing (the guest): what it was given ends.
+    pub fn forget_account(&self, uid: u32) {
+        let mut v = self.grants.lock().unwrap();
+        v.retain(|g| {
+            if g.uid == uid {
+                end_core(g);
+            }
+            g.uid != uid
+        });
+        self.write(&v);
+    }
+
     pub fn list(&self, uid: u32) -> Vec<Grant> {
         let mut v = self.grants.lock().unwrap();
         Self::prune(&mut v, &self.hook);

@@ -43,6 +43,27 @@ pub struct Timeline {
     lock: Mutex<u64>,
 }
 
+/// The record that the account in `args.uid` starts again from nothing (the guest left).
+pub const STARTS_AGAIN: &str = "convidado.saiu";
+/// Whose the records of an account that started again are: nobody's. Only root sees them.
+const NOBODY: u32 = u32::MAX;
+
+/// What an account did before it started again is not the next person's: not to be seen, and not to be undone.
+/// (From the last record to the first, once: the accounts that started again after the record being looked at.)
+fn disown(mut all: Vec<Entry>) -> Vec<Entry> {
+    let mut again = std::collections::HashSet::new();
+    for e in all.iter_mut().rev() {
+        if e.uid == 0 {
+            if e.tool == STARTS_AGAIN {
+                again.extend(e.args["uid"].as_u64());
+            }
+        } else if again.contains(&u64::from(e.uid)) {
+            e.uid = NOBODY;
+        }
+    }
+    all
+}
+
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -60,20 +81,29 @@ impl Timeline {
         BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect()
     }
 
-    pub fn append(&self, mut e: Entry) -> u64 {
+    pub fn append(&self, e: Entry) -> u64 {
+        self.write(e).0
+    }
+
+    /// As `append`, for a record that others depend on: says when it could not be written.
+    pub fn append_checked(&self, e: Entry) -> std::io::Result<u64> {
+        let (id, written) = self.write(e);
+        written.map(|()| id)
+    }
+
+    fn write(&self, mut e: Entry) -> (u64, std::io::Result<()>) {
         let mut last = self.lock.lock().unwrap();
         *last += 1;
         e.id = *last;
         e.time = now();
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&self.path) {
-            let _ = writeln!(f, "{}", serde_json::to_string(&e).unwrap_or_default());
-        }
-        e.id
+        let line = serde_json::to_string(&e).unwrap_or_default();
+        let written = OpenOptions::new().create(true).append(true).open(&self.path).and_then(|mut f| writeln!(f, "{line}"));
+        (e.id, written)
     }
 
     pub fn all(&self) -> Vec<Entry> {
         let _g = self.lock.lock().unwrap();
-        Self::read_all_from(&self.path)
+        disown(Self::read_all_from(&self.path))
     }
 
     pub fn get(&self, id: u64) -> Option<Entry> {
@@ -87,5 +117,32 @@ impl Timeline {
 
     pub fn is_undone(&self, id: u64) -> bool {
         self.all().iter().any(|e| e.status == "desfeito" && e.args.get("id").and_then(Value::as_u64) == Some(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_guest_did_is_not_of_the_next_one() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Timeline::open(d.path()).unwrap();
+        let add = |uid: u32, tool: &str, args: Value| {
+            t.append(Entry { id: 0, time: 0, caller: "x".into(), uid, pid: 1, tool: tool.into(), level: "usuario".into(), args, status: "ok".into(), summary: String::new(),
+                inverse: None, restore_point: None, miniatura: None, startup: None, d1: None })
+        };
+        let (first, person) = (add(997, "arquivos.mover", Value::Null), add(1000, "arquivos.mover", Value::Null));
+        // (only root's record counts: a guest does not write off its own actions)
+        add(997, STARTS_AGAIN, serde_json::json!({"uid": 1000}));
+        assert_eq!(t.get(person).unwrap().uid, 1000);
+        add(0, STARTS_AGAIN, serde_json::json!({"uid": 997}));
+        let second = add(997, "arquivos.mover", Value::Null);
+        let whose = |id| t.get(id).unwrap().uid;
+        assert_eq!((whose(first), whose(person), whose(second)), (NOBODY, 1000, 997));
+        // (and again: the second is nobody's now, the third is the account's)
+        add(0, STARTS_AGAIN, serde_json::json!({"uid": 997}));
+        let third = add(997, "arquivos.mover", Value::Null);
+        assert_eq!((whose(first), whose(person), whose(second), whose(third)), (NOBODY, 1000, NOBODY, 997));
     }
 }

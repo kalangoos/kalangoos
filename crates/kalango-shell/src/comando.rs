@@ -662,7 +662,7 @@ impl Comando {
                 let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 blocks.push((action_row("spark", &trf("Summarize {file}", &[("file", name)])).upcast(), Some(Item::Ask(trf("Summarize the file {path}", &[("path", p.display().to_string())])))));
                 blocks.push((action_row("pasta", tr("Open the folder")).upcast(), Some(Item::OpenFolder(p.parent().map(Path::to_path_buf).unwrap_or_default()))));
-                if has_mail_helper() {
+                if apps::can_email() {
                     blocks.push((action_row("enviar", tr("Send by email…")).upcast(), Some(Item::Email(p.clone()))));
                 }
             }
@@ -1166,9 +1166,7 @@ impl Comando {
                 }
             }
             Item::File(p) | Item::OpenFolder(p) => open_uri(&p.display().to_string()),
-            Item::Email(p) => {
-                let _ = crate::apps::program_command("email", "xdg-email").arg("--attach").arg(&p).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-            }
+            Item::Email(p) => apps::send_by_email(&[p]),
             Item::Setting(panel) => {
                 crate::configuracoes::abrir_painel(panel);
             }
@@ -1358,10 +1356,6 @@ fn cited_pages(text: &str) -> Vec<u32> {
         rest = &rest[i + 2..];
     }
     out
-}
-
-fn has_mail_helper() -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("xdg-email").is_file()))
 }
 
 fn local_model_label() -> String {

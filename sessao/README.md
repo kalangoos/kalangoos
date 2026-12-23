@@ -23,13 +23,14 @@
   | `share/applications/os.kalango.Agentes.desktop` (a Central de agentes) | `/usr/share/applications/` |
   | `convidado/kalango-convidado.conf` (a conta do convidado) | `/usr/lib/sysusers.d/` |
   | `convidado/greetd.pam` (o convidado entra sem senha só pela tela de entrada) | `/etc/pam.d/greetd` |
-  | `convidado/limpar-convidado` (a pasta do convidado volta vazia ao sair) | `/usr/libexec/kalango/` |
+  | `convidado/limpar-convidado` (o PAM pede a limpeza ao sair e antes de entrar) | `/usr/libexec/kalango/` |
+  | `convidado/kalango-convidado-limpar.service` (a limpeza, fora da sessão que termina: `kalangod convidado-limpar`) | `/usr/lib/systemd/system/` |
   | `wallpapers/sdrustos-16x9-4k.png`, `lunar-tall.png` e `lunar-wide.png` (o shell põe em cada tela a versão da proporção dela, com `swaybg`; a tela de bloqueio e as sobreposições desenham a mesma) | `/usr/share/kalango/papel-de-parede.png`, `papel-de-parede-alto.png`, `papel-de-parede-largo.png` |
 
 Tela de entrada: é o greeter do greetd. Escolher a pessoa, a senha (o PAM do greetd confere) e a sessão
 (`/usr/share/wayland-sessions`); quem já tem uma sessão aberta volta para ela (logind). O convidado aparece quando o
-sistema tem a conta `convidado` (`convidado/`: entra sem senha só pela tela de entrada e a pasta pessoal volta vazia
-ao sair). Os testes usam um greetd de mentira
+sistema tem a conta `convidado` (`convidado/`: entra sem senha só pela tela de entrada e nada do que ele deixou
+passa para o próximo). Os testes usam um greetd de mentira
 (`ferramentas/greetd-teste.py`), com uma senha de teste.
 
 Tela de bloqueio: usa o protocolo de bloqueio do compositor (ext-session-lock-v1), então enquanto ela está

@@ -187,7 +187,35 @@ pub fn read_changes() -> BTreeMap<String, String> {
 }
 
 pub fn read_custom() -> Vec<Custom> {
-    std::fs::read_to_string(config_dir().join("atalhos-proprios.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let mut all: Vec<Custom> = std::fs::read_to_string(config_dir().join("atalhos-proprios.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for c in &mut all {
+        if let Some(now) = current_command(&c.command) {
+            c.command = now;
+        }
+    }
+    all
+}
+
+/// The first versions wrote the shortcuts made by request with programs the image does not have (`gtk-launch 'APP'`,
+/// `cd 'FOLDER' && exec x-terminal-emulator`): the same thing with KalangoOS's own launcher and Terminal. Only those
+/// exact lines, one quoted word in each: a command of the person's stays as it is.
+fn current_command(command: &str) -> Option<String> {
+    let one_word = |w: &str| w.len() >= 2 && w.starts_with('\'') && w.ends_with('\'') && !w[1..w.len() - 1].replace("'\\''", "").contains('\'');
+    if let Some(app) = command.strip_prefix("gtk-launch ").filter(|a| one_word(a)) {
+        return Some(format!("kalango-shell abrir-app {app}"));
+    }
+    let folder = command.strip_prefix("cd ")?.strip_suffix(" && exec x-terminal-emulator").filter(|f| one_word(f))?;
+    Some(format!("kalango-shell terminal {folder}"))
+}
+
+/// Writes the binds again when a shortcut kept by an older version changed its command ([`current_command`]).
+pub fn renew() {
+    let kept = std::fs::read_to_string(config_dir().join("atalhos-proprios.json")).ok().and_then(|t| serde_json::from_str::<Vec<Custom>>(&t).ok()).unwrap_or_default();
+    if kept.iter().any(|c| current_command(&c.command).is_some()) {
+        if let Err(e) = save_custom(&read_custom()) {
+            eprintln!("kalango-shell: atalhos: {e}");
+        }
+    }
 }
 
 /// The keys a shortcut has now.
@@ -274,6 +302,16 @@ pub fn count() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortcut_of_an_older_version_opens_what_it_opened() {
+        assert_eq!(current_command("gtk-launch 'org.exemplo.App'").as_deref(), Some("kalango-shell abrir-app 'org.exemplo.App'"));
+        assert_eq!(current_command(r"cd '/home/ana/it'\''s' && exec x-terminal-emulator").as_deref(), Some(r"kalango-shell terminal '/home/ana/it'\''s'"));
+        // the person's own commands, and one that is more than the line we wrote
+        for own in ["gtk-launch org.exemplo.App", "gtk-launch 'a'; rm -rf 'b'", "cd '/x' && exec kgx", "cd '/x' && make && exec x-terminal-emulator", "kalango-shell terminal '/x'", "gtk-launch '"] {
+            assert_eq!(current_command(own), None, "{own}");
+        }
+    }
 
     #[test]
     fn a_pair_of_keys_is_two_binds_with_the_same_modifiers() {

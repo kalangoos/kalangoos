@@ -68,11 +68,21 @@ as licenças junto.
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | Executa os modelos locais | MIT |
 | [LFM3](https://huggingface.co/LiquidAI) (Liquid AI), em GGUF | Modelos locais padrão (texto, visão, áudio), baixados na primeira vez | LFM Open License v1.0 (licença própria, não OSI: conferir os termos antes de embutir os modelos na imagem) |
 | Kalango Remote (repositório próprio, na ISO) | Acesso remoto; derivado do [RustDesk](https://github.com/rustdesk/rustdesk) | AGPL-3.0 |
-| Kalango Audio (repositório próprio, na ISO) | Captura, tratamento e gravação de som | GPL-3.0-or-later |
+| [Kalango Audio](https://github.com/kalangoos/kalango-audio) (repositório próprio, na ISO) | Captura, tratamento e gravação de som | GPL-3.0-or-later |
+| [nnnoiseless](https://github.com/jneem/nnnoiseless) (dentro do Kalango Audio) | Redução de ruído; reescrita do [RNNoise](https://github.com/xiph/rnnoise) em Rust, com os pesos do modelo do RNNoise | BSD-3-Clause (código e pesos) |
 | [Moli](https://github.com/lexmount/moli) | Navegador sem tela dos agentes, isolado pelo `kalangod` | Apache-2.0 |
 | Programa eBPF `crates/kalangod/ebpf/guarda.bpf.c` | Regras no kernel | Declara `GPL` ao kernel (exigência dos ganchos LSM) |
 | Ubuntu LTS e o kernel Linux | Base do sistema | As de cada pacote; kernel GPL-2.0 |
 | Firmware e microcódigo (pacotes `linux-firmware-*`, `firmware-sof-signed`, `firmware-ath9k-htc`, `wireless-regdb`, `intel-microcode` e `amd64-microcode` do Ubuntu, na ISO) | Placas de vídeo, Wi-Fi, Bluetooth, rede e som; correções dos processadores | As de cada fabricante, quase todas de redistribuição sem código-fonte; os textos vão na imagem, em `/usr/share/doc/<pacote>/copyright` |
+
+Do Kalango Audio, a ISO leva só o programa. O recurso "isolar voz" dele usa dois itens que **não vão na ISO**, não são baixados na construção e só funcionam se a pessoa os instalar:
+
+| Projeto | Para quê | Licença |
+|---|---|---|
+| [audio.cpp](https://github.com/0xShug0/audio.cpp) | Servidor à parte que executa o modelo; o Kalango Audio só fala com ele | Apache-2.0 |
+| [Voice Isolator v1](https://huggingface.co/inworld/voice-isolator) (Copyright 2026 Inworld AI) | O modelo que separa a voz | Apache-2.0 (código e pesos). Treinado também com VocalSet (CC BY 4.0), IndicVoices-R (CC BY 4.0) e VCTK (ODC-By 1.0) |
+
+A origem de cada parte do Kalango Audio está em `docs/PROVENIENCIA.md` do repositório dele.
 
 ## Fontes
 

@@ -1081,7 +1081,7 @@ impl Arquivos {
         let copiar_fora = item(&cc, "copiar", "#E2E2E6", tr("Copy (to paste in another app)"), "Ctrl+C", "");
         let caminho_b = item(&cc, "codigo", "#E2E2E6", tr("Copy the path"), "", "");
         let email_b = item(&cc, "enviar", "#E2E2E6", tr("Send by email"), "", "");
-        email_b.set_visible(glib::find_program_in_path("xdg-email").is_some());
+        email_b.set_visible(crate::apps::can_email());
         let (s, f) = (sel.clone(), fechar.clone());
         copiar_fora.connect_clicked(move |b| {
             f();
@@ -1096,11 +1096,7 @@ impl Arquivos {
         let (s, f) = (sel.clone(), fechar.clone());
         email_b.connect_clicked(move |_| {
             f();
-            let mut c = crate::apps::program_command("email", "xdg-email");
-            for p in &s {
-                c.arg("--attach").arg(p);
-            }
-            let _ = c.spawn();
+            crate::apps::send_by_email(&s);
         });
         // Tags: each of the person's, marked when all the chosen files have it
         let ce = Self::submenu(&pilha, "etiquetas", tr("Tags"));

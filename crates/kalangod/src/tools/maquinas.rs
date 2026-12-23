@@ -113,6 +113,11 @@ fn forget_proof(p: &str) {
     PROOFS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x.0 != p);
 }
 
+/// The account starts again from nothing (the guest).
+pub fn forget_account(uid: u32) {
+    PROOFS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x.1 != uid);
+}
+
 /// VirtualDesk asks: did kalangod start this call (proof), for this person (the asking process's uid, by the kernel),
 /// of this tool? Yes once; then the proof is gone.
 pub fn redeem_proof(proof: &str, uid: u32, tool: &str) -> bool {

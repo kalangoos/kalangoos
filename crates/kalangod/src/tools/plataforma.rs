@@ -199,6 +199,12 @@ fn is_bound(name: &str) -> bool {
     name == "fluxos.concluir"
 }
 
+/// The account starts again from nothing (the guest): what it was shown and its drafts.
+pub fn forget_account(uid: u32) {
+    SHOWN.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _, _)| !k.starts_with(&format!("{uid}\n")));
+    DRAFTS.lock().unwrap_or_else(|e| e.into_inner()).forget_account(uid);
+}
+
 fn call_key(peer: &Peer, rule: &str, name: &str, args: &Value) -> String {
     if !is_bound(name) {
         return format!("{}\n{rule}\n{name}\n{args}", peer.uid);

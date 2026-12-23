@@ -1300,7 +1300,7 @@ impl Direita {
                 }))));
             }
             if let Some(b) = s.brilho {
-                c.append(&self.deslizador("sol", b, "ouro", |d, v| d.agir(move || sistema::brilho(v)), None));
+                c.append(&self.deslizador("sol", b, "ouro", |d, v| d.agir(move || drop(sistema::brilho(v))), None));
             }
             blocos.push(c.upcast());
         }

@@ -21,6 +21,9 @@ fn debug() -> bool {
     std::env::var_os("KALANGO_SHELL_DEBUG").is_some()
 }
 
+/// Without CUPS no printer ever shows, so nothing asks the person to connect one.
+pub const NO_PRINTING: &str = kalango_i18n::n_("This version has no printing yet. You can save as PDF.");
+
 fn lpstat() -> String {
     std::env::var("KALANGO_LPSTAT").unwrap_or_else(|_| "lpstat".into())
 }
@@ -237,7 +240,7 @@ pub fn ask(pdf: PathBuf, title: String, app: String, done: impl FnOnce(Outcome) 
     let pl = rotulo(tr("Printer"), "imp-nome");
     pl.set_xalign(0.0);
     right.append(&pl);
-    let names: Vec<String> = if list.is_empty() { vec![tr("No printer — connect one, or save as PDF").to_string()] } else { list.iter().map(|p| p.label()).collect() };
+    let names: Vec<String> = if list.is_empty() { vec![if glib::find_program_in_path(&lpstat()).is_some() { tr("No printer — connect one, or save as PDF") } else { tr(NO_PRINTING) }.to_string()] } else { list.iter().map(|p| p.label()).collect() };
     let printer = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
     printer.add_css_class("imp-impressora");
     crate::central::posicao_debug_sempre("imprimir impressora", printer.upcast_ref());

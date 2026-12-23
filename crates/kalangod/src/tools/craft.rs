@@ -323,6 +323,35 @@ fn gravar_atomico(p: &Path, texto: &str) -> Result<(), String> {
     })
 }
 
+/// Stops what is under way for an account: the preparations and the apps' servers. (What was starting does not come in
+/// after: the count of closings goes up, and stays, being only a count.)
+pub fn stop_account(uid: u32) {
+    for (_, a) in ANDAMENTO.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(k, _)| k.0 == uid) {
+        a.cancelar.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    let apps: std::collections::BTreeSet<String> = {
+        let g = tabela();
+        let t = g.as_ref().unwrap();
+        t.mapa.keys().chain(t.partida.keys()).filter(|k| k.0 == uid).map(|k| k.1.clone()).collect()
+    };
+    for id in apps {
+        fechar_do_app(uid, &id);
+    }
+}
+
+/// The account starts again from nothing (the guest): its choices, what was verified and downloaded for it, and its
+/// references in the repository.
+pub fn forget_account(cfg: &crate::policy::Config, uid: u32) -> Result<(), String> {
+    stop_account(uid);
+    tabela().as_mut().unwrap().partida.retain(|k, _| k.0 != uid);
+    let _g = ESTADO.lock().unwrap_or_else(|e| e.into_inner());
+    // (with the files a write that stopped in the middle left: `gravar_atomico`)
+    let theirs = |n: &str| ["json", "tmp"].iter().any(|x| n.starts_with(&format!("{uid}.{x}")) || n.starts_with(&format!("{uid}-verificados.{x}")));
+    crate::accounts::remove_named(&cfg.state_dir.join("craft"), theirs)?;
+    crate::accounts::remove(&pasta_de_download(cfg, uid))?;
+    kalango_craft::instalar::esquecer_pessoa(&repositorio(cfg), uid)
+}
+
 /// Lê os verificados, deixa `f` mudar e grava, tudo sob o cadeado: o que outra chamada gravou no meio tempo não se perde.
 fn alterar_verificados<R>(
     cfg: &crate::policy::Config,

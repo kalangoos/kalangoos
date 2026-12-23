@@ -499,22 +499,28 @@ impl Approvals {
     }
 
     fn save_refusing(&self, refusing: &BTreeMap<u32, u64>) {
-        if let Some(p) = self.store.as_ref().map(|p| p.with_file_name(REFUSING_FILE)) {
-            let tmp = p.with_extension("json.tmp");
-            let text = serde_json::to_string(refusing).unwrap_or_default();
-            if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &p)) {
-                eprintln!("kalangod: {}: {e}", p.display());
-            }
+        if let Err(e) = self.try_save_refusing(refusing) {
+            eprintln!("kalangod: {e}");
         }
     }
 
+    fn try_save_refusing(&self, refusing: &BTreeMap<u32, u64>) -> Result<(), String> {
+        let Some(p) = self.store.as_ref().map(|p| p.with_file_name(REFUSING_FILE)) else { return Ok(()) };
+        let tmp = p.with_extension("json.tmp");
+        let text = serde_json::to_string(refusing).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &p)).map_err(|e| format!("{}: {e}", p.display()))
+    }
+
     fn save(&self, standing: &[Standing]) {
-        if let Some(p) = &self.store {
-            let tmp = p.with_extension("json.tmp");
-            if std::fs::write(&tmp, serde_json::to_string_pretty(standing).unwrap_or_default()).is_ok() {
-                let _ = std::fs::rename(&tmp, p);
-            }
-        }
+        let _ = self.try_save(standing);
+    }
+
+    /// Called with the list still locked: two changes at once must not leave the older one on the disk.
+    fn try_save(&self, standing: &[Standing]) -> Result<(), String> {
+        let Some(p) = &self.store else { return Ok(()) };
+        let tmp = p.with_extension("json.tmp");
+        let text = serde_json::to_string_pretty(standing).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, p)).map_err(|e| format!("{}: {e}", p.display()))
     }
 
     /// The person already answered "always" to exactly this request.
@@ -535,10 +541,9 @@ impl Approvals {
         let mut g = self.inner.lock().unwrap();
         let had = g.standing.len();
         g.standing.retain(|s| !(s.uid == uid && s.exe == exe && s.tool == tool && s.args == a));
-        let (gone, all) = (g.standing.len() < had, g.standing.clone());
-        drop(g);
+        let gone = g.standing.len() < had;
         if gone {
-            self.save(&all);
+            self.save(&g.standing);
         }
         gone
     }
@@ -548,15 +553,34 @@ impl Approvals {
         self.inner.lock().unwrap().standing.iter().filter(|s| uid == 0 || s.uid == uid).cloned().collect()
     }
 
+    /// The account starts again from nothing (the guest): its requests, its grants and its "always" answers go.
+    pub fn forget_account(&self, uid: u32) -> Result<(), String> {
+        let mut g = self.inner.lock().unwrap();
+        let asked: Vec<u64> = g.pending.values().filter(|p| p.uid == uid).map(|p| p.id).collect();
+        for id in asked {
+            g.take(id);
+        }
+        g.total_grants.remove(&uid);
+        g.quiet.remove(&uid);
+        g.refusals.remove(&uid);
+        g.own_refusals.remove(&uid);
+        g.refusing.remove(&uid);
+        g.standing.retain(|s| s.uid != uid);
+        g.generation += 1;
+        // (always written, also when there was nothing: a list that could not be saved the last time still is on the disk)
+        let saved = (self.try_save_refusing(&g.refusing), self.try_save(&g.standing));
+        drop(g);
+        self.cv.notify_all();
+        saved.0.and(saved.1)
+    }
+
     /// Takes back an "always" answer (the n-th of the person's list). Taking one back only removes permission.
     pub fn revoke(&self, uid: u32, n: usize) -> Result<Standing, String> {
         let mut g = self.inner.lock().unwrap();
         let idx: Vec<usize> = g.standing.iter().enumerate().filter(|(_, s)| uid == 0 || s.uid == uid).map(|(i, _)| i).collect();
         let i = *idx.get(n).ok_or(tr("there is no such “always” answer"))?;
         let s = g.standing.remove(i);
-        let all = g.standing.clone();
-        drop(g);
-        self.save(&all);
+        self.save(&g.standing);
         Ok(s)
     }
 
@@ -791,7 +815,6 @@ impl Approvals {
             saved = Some(g.standing.clone());
         }
         self.cv.notify_all();
-        drop(g);
         if let Some(all) = saved {
             self.save(&all);
             return Ok(trf("#{id} approved, and from now on this same request is not asked again", &[("id", id.to_string())]));
@@ -1026,6 +1049,33 @@ mod decision_tests {
         let since = Instant::now();
         assert!(matches!(t.join().unwrap(), Outcome::Gone));
         assert!(since.elapsed() < Duration::from_secs(20) && a.list().is_empty());
+    }
+
+    /// The account of the guest always has the same uid: nothing of one may be there for the next, and nobody else loses theirs.
+    #[test]
+    fn an_account_that_is_forgotten_leaves_no_grant_and_no_request() {
+        let a = std::sync::Arc::new(Approvals::default());
+        let far = Instant::now() + Duration::from_secs(600);
+        {
+            let mut g = a.inner.lock().unwrap();
+            for uid in [1000, 1001] {
+                g.total_grants.insert(uid, vec![(1, far)]);
+                g.refusing.insert(uid, crate::timeline::now() + 300);
+                g.refusals.insert(uid, vec![Instant::now(); 2]);
+                g.own_refusals.insert(uid, vec![Instant::now(); 2]);
+                g.quiet.insert(uid, far);
+            }
+            g.refusing.remove(&1000);
+        }
+        let (t, _) = one_more(&a, Engine::Hers, 1, Duration::from_secs(60));
+        a.forget_account(1000).unwrap();
+        assert!(!matches!(t.join().unwrap(), Outcome::Approved) && a.list().is_empty());
+        let g = a.inner.lock().unwrap();
+        for map in [&g.refusals, &g.own_refusals] {
+            assert_eq!(map.keys().collect::<Vec<_>>(), [&1001]);
+        }
+        assert_eq!((g.total_grants.keys().collect::<Vec<_>>(), g.quiet.keys().collect::<Vec<_>>()), (vec![&1001], vec![&1001]));
+        assert!(g.refusing_until(1000).is_none() && g.refusing_until(1001).is_some());
     }
 
     /// A request of its own thread, made by a program from outside or by the engine; returns once it is on the list.

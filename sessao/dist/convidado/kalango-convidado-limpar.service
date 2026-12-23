@@ -1,0 +1,11 @@
+[Unit]
+Description=KalangoOS · tudo o que o convidado deixou sai
+Documentation=https://kalangoos.com
+# (one guest after another, or the closing of one and the opening of the next, must not run into a limit)
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kalango/kalangod convidado-limpar
+# (each wait inside has its own limit; this is more than all of them together)
+TimeoutStartSec=180

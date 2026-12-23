@@ -1833,7 +1833,7 @@ impl SystemPage {
         });
         self.defaults.append(&row(tr("Default agent"), Some(tr("the local model the agent runs on")), &ad));
         // the terminal: the one the system's shortcuts open (KALANGO_TERMINAL), shown as it is
-        let term = std::env::var("KALANGO_TERMINAL").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| "kgx".into());
+        let term = std::env::var("KALANGO_TERMINAL").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| "KalangoOS".into());
         self.defaults.append(&row(tr("Terminal"), Some(tr("the one Super+T opens")), &rotulo(&term, "cfg-valor-pequeno")));
         self.fill_installed();
         // the apps that start with the session (~/.config/autostart)
@@ -1969,7 +1969,7 @@ impl SystemPage {
         clear(&self.printer_panel);
         let Some(p) = ps.iter().find(|p| Some(&p.name) == chosen.as_ref()).cloned() else {
             if ps.is_empty() {
-                let l = left(tr("No printer yet. A printer on the network or plugged in shows here."), "cfg-sub");
+                let l = left(if glib::find_program_in_path("lpstat").is_some() { tr("No printer yet. A printer on the network or plugged in shows here.") } else { tr("This version has no printing yet.") }, "cfg-sub");
                 l.set_wrap(true);
                 l.set_max_width_chars(52);
                 self.printer_panel.append(&l);

@@ -858,7 +858,7 @@ fn record_startup_changes(c: &Ctx, prog: &str, before: &std::collections::BTreeM
         let inverse = match &old {
             // (a link, recorded by where it pointed, is not put back as a file)
             Some(o) if !o.starts_with('→') => {
-                let dir = c.cfg.state_dir.join("copias").join(c.peer.uid.to_string());
+                let dir = crate::tools::arquivos::copies_of(&c.cfg.state_dir, c.peer.uid);
                 static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 let copy = dir.join(format!("{}-inicio-{}-{}", crate::timeline::now(), std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
                 (std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&copy, o).is_ok())

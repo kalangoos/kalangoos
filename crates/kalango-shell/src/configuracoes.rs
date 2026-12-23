@@ -875,27 +875,6 @@ impl Configuracoes {
 
     pub fn pagina(self: &Rc<Self>, id: &str) {
         if self.paginas.child_by_name(id).is_none() {
-            // a section still on the desktop's own panel
-            let painel = match id {
-                "rede" => "wifi",
-                "tela" => "display",
-                "som" => "sound",
-                "energia" => "power",
-                "notificacoes" => "notifications",
-                "entrada" => "keyboard",
-                "aparencia" => "background",
-                "privacidade" => "privacy",
-                "acessibilidade" => "universal-access",
-                "sistema" => "system",
-                "agentes" => {
-                    if let Some(s) = self.shell() {
-                        s.abrir_central(Some("ajustes"));
-                    }
-                    return;
-                }
-                outro => outro,
-            };
-            let _ = crate::apps::app_command("org.gnome.Settings", "gnome-control-center").arg(painel).stdin(std::process::Stdio::null()).spawn();
             return;
         }
         self.paginas.set_visible_child_name(id);
@@ -1473,7 +1452,7 @@ impl Inicio {
         i.brilho.connect_value_changed(move |s| {
             if w.upgrade().is_some_and(|i| !i.lendo.get()) {
                 let v = s.value();
-                std::thread::spawn(move || sistema::brilho(v));
+                std::thread::spawn(move || drop(sistema::brilho(v)));
             }
         });
         let w = Rc::downgrade(&i);
