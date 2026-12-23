@@ -241,8 +241,10 @@ parado não gasta nada; com o VirtualDesk fechado, nenhum processo roda (as máq
 
 ## 3. O que não está feito, e o cgroup do Fluxos
 
-- Uma ISO com o VirtualDesk e o Fluxos montada pela CI ainda não existe: o workflow da seção 2.4 só roda numa tag, na `main` ou à
-  mão. As medidas e os testes da seção 2 são de ISOs montadas localmente, com commits anteriores aos que o workflow fixa.
+- **Uma ISO com o VirtualDesk e o Fluxos montada pela CI (feito em 23/12/2026):** a execução 51370054799, à mão na `main`
+  (`d1c85bee`), montou a ISO com os dois, instalou-a numa VM e passou nas 101 verificações. O registro e os artefatos dela
+  foram conferidos: nem o fonte do Fluxos, nem a ISO com ele, nem um segredo, e nenhum cache com o nome dele. As medidas e os
+  testes da seção 2 continuam sendo de ISOs montadas localmente, com commits anteriores aos que o workflow fixa.
 - **O cgroup do serviço dos Fluxos (era um bloqueio; corrigido).** O `kalango-fluxosd` sobe sob o gerenciador de usuário:
   `user.slice/user-UID.slice/user@UID.service/kalango.slice/kalango-agentes.slice/kalango-fluxos.service` (medido na VM).
   O que o `kalangod` já reconhecia por `contains("/kalango-agentes.slice")` (a aprovação, o `allowlist`, as ferramentas de
