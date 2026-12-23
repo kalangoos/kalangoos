@@ -217,6 +217,9 @@ somas em `SHA256SUMS-fontes.txt` (num arquivo só dele, para o `sha256sum -c SHA
 
 - não é uma peça com cache: o job da ISO o compila, só na `main` ou numa tag `v*` cujo commit está na `main`. Rodado à mão
   em outro ramo, o workflow faz a ISO sem ele;
+- depois que a chave entra no job, nada de terceiros nem compilado por nós roda fora da caixa da compilação, da raiz que o
+  `mmdebstrap` faz e da VM de teste, e nenhuma action de fora do GitHub é usada nele: `scripts/depois-da-chave.py` lê os passos
+  e reprova o PR que mudar isso;
 - o acesso é um token só de leitura, de um só repositório, do GitHub App "KalangoOS Release Reader"
   (`KALANGO_RELEASE_APP_ID`, `KALANGO_RELEASE_APP_KEY`), revogado logo depois de o fonte chegar e antes de qualquer compilação;
 - as mensagens do compilador não vão para o registro (numa falha saem só os códigos de erro), e o fonte é apagado no
@@ -238,9 +241,6 @@ parado não gasta nada; com o VirtualDesk fechado, nenhum processo roda (as máq
 
 ## 3. O que não está feito, e o cgroup do Fluxos
 
-- **Licenças do Remote e do Audio na imagem (pendente).** O `inventario()` (licença, lista das crates e commit em
-  `/usr/share/doc/kalango/<app>/`) só é chamado para o Mind, o VirtualDesk e o Fluxos. O Remote (AGPL-3.0) e o Audio
-  (GPL-3.0-or-later, com o `nnnoiseless` BSD-3-Clause, que pede o aviso junto do binário) entram sem esses arquivos.
 - Uma ISO com o VirtualDesk e o Fluxos montada pela CI ainda não existe: o workflow da seção 2.4 só roda numa tag, na `main` ou à
   mão. As medidas e os testes da seção 2 são de ISOs montadas localmente, com commits anteriores aos que o workflow fixa.
 - **O cgroup do serviço dos Fluxos (era um bloqueio; corrigido).** O `kalango-fluxosd` sobe sob o gerenciador de usuário:
@@ -288,11 +288,11 @@ parado não gasta nada; com o VirtualDesk fechado, nenhum processo roda (as máq
   N de M cgroups de agentes" (testes `a_hundred_users_all_get_the_guard_and_an_overflow_is_counted` e
   `the_plan_adds_the_new_ones_removes_the_gone_ones_and_ignores_zero_and_repeats`). **Ainda não provado numa VM**: o programa
   novo (hash + oito níveis) compila, mas o verificador do kernel só o vê numa VM; é o que o `agents_guard` confere.
-- **Unidade do Fluxos com sandbox** (repositório do Fluxos, branch `unidade-sandbox`, `fa091ac`): `PrivateTmp`,
-  `ProtectSystem=strict` com `ReadWritePaths` só do que o serviço guarda (`~/.local/share/kalango`, `~/.config/kalango`,
-  `~/.local/state/kalango` e a pasta de execução), `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `LockPersonality`,
-  `SystemCallFilter=@system-service`. Verificado: um serviço transitório com essas mesmas propriedades sobe, guarda um
-  fluxo, roda o fluxo (`done`, saída `ola`) e lista a execução; e a unidade com o sandbox subiu pela ativação do soquete na VM de 2026-11-26 (o serviço ficou no `kalango-agentes.slice` do gerenciador de usuário). **Pendente:** essa unidade só está na branch `unidade-sandbox`; o commit que o workflow fixa (`7b4fb31`) traz a unidade sem o sandbox (só `NoNewPrivileges` e `MemoryHigh`). É preciso integrá-la no repositório do Fluxos e subir o `FLUXOS_REF` antes de publicar uma ISO com ele.
+- **Unidade do Fluxos com sandbox (feito, kalango-fluxos#23, o commit que o workflow fixa):** `PrivateTmp`,
+  `ProtectSystem=strict` e `ProtectHome=read-only`, com escrita só em `~/.local/share/kalango` e na pasta de execução;
+  `RestrictNamespaces`, `RestrictAddressFamilies` (UNIX, IPv4, IPv6 e netlink), `LockPersonality` e
+  `SystemCallFilter=@system-service`. **Limite:** onde o kernel não deixa um serviço de usuário criar um espaço de nomes, a
+  parte de arquivos não vale e o systemd não avisa; o resto vale.
 
 ## 4. Modelos dentro da ISO: só uma opção local de desenvolvimento
 
