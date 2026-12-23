@@ -129,7 +129,10 @@ fn handle(st: Arc<State>, stream: UnixStream) -> std::io::Result<()> {
             continue;
         }
         let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => dispatch(&st, &peer, &msg),
+            Ok(msg) => {
+                let _working = crate::accounts::Working::begin(peer.uid);
+                dispatch(&st, &peer, &msg)
+            }
             Err(e) => Some(err(Value::Null, -32700, &kalango_i18n::trf("invalid JSON: {e}", &[("e", e.to_string())]))),
         };
         if let Some(r) = reply {
@@ -513,16 +516,10 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
         "kalango/convidado_saiu" => {
             let uid = params.get("uid").and_then(Value::as_u64).and_then(|u| u32::try_from(u).ok()).filter(|u| *u != 0);
             match uid {
-                Some(uid) if peer.uid == 0 => {
-                    st.approvals.forget_account(uid);
-                    st.folders.forget_account(uid);
-                    st.timeline.append(crate::timeline::Entry {
-                        id: 0, time: 0, caller: peer.exe.clone(), uid: 0, pid: peer.pid, tool: crate::timeline::STARTS_AGAIN.into(), level: "auditoria".into(),
-                        args: json!({"uid": uid}), status: "ok".into(), summary: kalango_i18n::tr("the guest left, and nothing of it stays").into(),
-                        inverse: None, restore_point: None, miniatura: None, startup: None, d1: None,
-                    });
-                    ok(id, json!({"esquecido": uid}))
-                }
+                Some(uid) if peer.uid == 0 => match crate::accounts::forget(st, uid, peer) {
+                    Ok(()) => ok(id, json!({"esquecido": uid})),
+                    Err(e) => err(id, -32004, &e),
+                },
                 _ => err(id, -32003, kalango_i18n::tr("only for root")),
             }
         }
@@ -650,7 +647,7 @@ fn startup_gate(st: &State, peer: &Peer, rule: &CallerRule, tool: &tools::Tool, 
     let paths = crate::startup::paths(&st.cfg, peer);
     let linked_only = !outside_only && g.startup.iter().all(|(_, b)| !paths.iter().any(|x| crate::policy::is_within(b, x) || crate::policy::is_within(x, b)));
     let roots: Vec<std::path::PathBuf> = rule.allowed_paths.iter().map(|a| crate::policy::expand(a, &peer.home)).collect();
-    let copies = st.cfg.state_dir.join("copias").join(peer.uid.to_string());
+    let copies = crate::tools::arquivos::copies_of(&st.cfg.state_dir, peer.uid);
     let mut detail = crate::startup::approval_detail(name, args, &hit, peer, &roots, &copies);
     if outside_only {
         detail["fora"] = json!(true);

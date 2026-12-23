@@ -24,6 +24,31 @@ pub enum Mode {
     Allow,
 }
 
+type Fingerprint = Vec<(PathBuf, Option<(i64, i64, u64, u64)>)>;
+type Kept<K, V> = std::sync::Mutex<Option<std::collections::HashMap<K, V>>>;
+/// What was read of each person's files, kept while it is still true (each function says when it is read again), and
+/// forgotten all together by `forget_account`: settings file → mode; (uid, /proc) → PATH of their processes; (uid, home) →
+/// PATH of their shell; (uid, home) → startup paths; the folders asked for → what is granted.
+static MODES: Kept<PathBuf, ((u64, u64, i64, i64, u64), Mode)> = std::sync::Mutex::new(None);
+static PROCESS_PATHS: Kept<(u32, PathBuf), (std::time::Instant, Vec<String>, bool)> = std::sync::Mutex::new(None);
+static SHELL_PATHS: Kept<(u32, PathBuf), (Fingerprint, String, bool)> = std::sync::Mutex::new(None);
+static RESOLVED: Kept<(u32, PathBuf), (std::time::Instant, Vec<(PathBuf, PathBuf)>)> = std::sync::Mutex::new(None);
+static CARVED: Kept<String, (Carved, Vec<(PathBuf, (i64, i64))>)> = std::sync::Mutex::new(None);
+
+/// The account starts again from nothing (the guest). (The two caches kept by path are emptied: they are read again.)
+pub fn forget_account(uid: u32) {
+    fn drop_of<V>(kept: &Kept<(u32, PathBuf), V>, uid: u32) {
+        if let Some(m) = kept.lock().unwrap().as_mut() {
+            m.retain(|k, _| k.0 != uid);
+        }
+    }
+    drop_of(&PROCESS_PATHS, uid);
+    drop_of(&SHELL_PATHS, uid);
+    drop_of(&RESOLVED, uid);
+    *MODES.lock().unwrap() = None;
+    *CARVED.lock().unwrap() = None;
+}
+
 /// The person's choice, from their settings file. Anything but an explicit "livre" asks: a missing, unreadable or
 /// broken file never opens the door.
 pub fn mode(cfg: &Config, peer: &Peer) -> Mode {
@@ -33,17 +58,15 @@ pub fn mode(cfg: &Config, peer: &Peer) -> Mode {
 pub fn mode_from_file(p: &Path) -> Mode {
     // (read again only when the file changed: every file tool call asks)
     use std::os::unix::fs::MetadataExt;
-    type Seen = std::collections::HashMap<PathBuf, ((u64, u64, i64, i64, u64), Mode)>;
-    static CACHE: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
     let key = std::fs::symlink_metadata(p).ok().map(|m| (m.dev(), m.ino(), m.mtime(), m.mtime_nsec(), m.len()));
     if let Some(k) = key {
-        if let Some((_, m)) = CACHE.lock().unwrap().as_ref().and_then(|c| c.get(p)).filter(|(kk, _)| *kk == k) {
+        if let Some((_, m)) = MODES.lock().unwrap().as_ref().and_then(|c| c.get(p)).filter(|(kk, _)| *kk == k) {
             return *m;
         }
     }
     let m = read_mode(p);
     if let Some(k) = key {
-        CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(p.to_path_buf(), (k, m));
+        MODES.lock().unwrap().get_or_insert_with(Default::default).insert(p.to_path_buf(), (k, m));
     }
     m
 }
@@ -122,11 +145,9 @@ pub fn dirs_in_home(path: &str, home: &Path) -> Vec<PathBuf> {
 /// (user@UID.service: the terminals and the apps they started, where nvm, conda and similar have added theirs) and
 /// their login sessions'. Read at most every ten seconds; what was once seen stays (only added to, until restart).
 pub fn processes_path(uid: u32, proc_root: &Path) -> String {
-    type Seen = std::collections::HashMap<(u32, PathBuf), (std::time::Instant, Vec<String>, bool)>;
-    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
     let key = (uid, proc_root.to_path_buf());
     let add = |key: &(u32, PathBuf), found: Vec<String>| {
-        let mut g = SEEN.lock().unwrap();
+        let mut g = PROCESS_PATHS.lock().unwrap();
         let e = g.get_or_insert_with(Default::default).entry(key.clone()).or_insert_with(|| (std::time::Instant::now(), vec![], false));
         for d in found {
             if !e.1.contains(&d) {
@@ -136,7 +157,7 @@ pub fn processes_path(uid: u32, proc_root: &Path) -> String {
         e.0 = std::time::Instant::now();
         e.2 = false;
     };
-    let state = SEEN.lock().unwrap().as_ref().and_then(|m| m.get(&key)).map(|(t, d, r)| (t.elapsed(), d.join(":"), *r));
+    let state = PROCESS_PATHS.lock().unwrap().as_ref().and_then(|m| m.get(&key)).map(|(t, d, r)| (t.elapsed(), d.join(":"), *r));
     match state {
         // the first time: read now
         None => {
@@ -144,7 +165,7 @@ pub fn processes_path(uid: u32, proc_root: &Path) -> String {
         }
         // read again in the background every ten seconds (a scan of /proc can take a while), the union meanwhile
         Some((age, _, false)) if age > std::time::Duration::from_secs(10) => {
-            if let Some(e) = SEEN.lock().unwrap().as_mut().and_then(|m| m.get_mut(&key)) {
+            if let Some(e) = PROCESS_PATHS.lock().unwrap().as_mut().and_then(|m| m.get_mut(&key)) {
                 e.2 = true;
             }
             let k = key.clone();
@@ -152,7 +173,7 @@ pub fn processes_path(uid: u32, proc_root: &Path) -> String {
         }
         _ => {}
     }
-    SEEN.lock().unwrap().as_ref().and_then(|m| m.get(&key)).map(|(_, d, _)| d.join(":")).unwrap_or_default()
+    PROCESS_PATHS.lock().unwrap().as_ref().and_then(|m| m.get(&key)).map(|(_, d, _)| d.join(":")).unwrap_or_default()
 }
 
 fn scan_processes_path(uid: u32, proc_root: &Path) -> Vec<String> {
@@ -211,9 +232,6 @@ fn rc_fingerprint(home: &Path) -> Vec<(PathBuf, Option<(i64, i64, u64, u64)>)> {
 /// until one of the rc files changes. (These files run at the person's every login anyway; a file that execs another
 /// shell or waits just gives nothing here, and the other sources still count.)
 pub fn shell_path(peer: &Peer) -> String {
-    type Fp = Vec<(PathBuf, Option<(i64, i64, u64, u64)>)>;
-    type Kept = std::collections::HashMap<(u32, PathBuf), (Fp, String, bool)>;
-    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
     let fp = rc_fingerprint(&peer.passwd_home);
     let evaluate = {
         let peer = peer.clone();
@@ -223,7 +241,7 @@ pub fn shell_path(peer: &Peer) -> String {
         }
     };
     let key = (peer.uid, peer.passwd_home.clone());
-    let mut g = KEPT.lock().unwrap();
+    let mut g = SHELL_PATHS.lock().unwrap();
     let k = g.get_or_insert_with(Default::default);
     match k.get_mut(&key) {
         Some((f, p, _)) if *f == fp => p.clone(),
@@ -235,7 +253,7 @@ pub fn shell_path(peer: &Peer) -> String {
                 let (key2, fp2) = (key.clone(), fp.clone());
                 std::thread::spawn(move || {
                     let new = evaluate();
-                    if let Some((f, p, r)) = KEPT.lock().unwrap().as_mut().and_then(|k| k.get_mut(&key2)) {
+                    if let Some((f, p, r)) = SHELL_PATHS.lock().unwrap().as_mut().and_then(|k| k.get_mut(&key2)) {
                         // (only added to: what a folder was stays)
                         *p = format!("{p}:{new}");
                         *f = fp2;
@@ -250,7 +268,7 @@ pub fn shell_path(peer: &Peer) -> String {
         None => {
             drop(g);
             let p = evaluate();
-            KEPT.lock().unwrap().get_or_insert_with(Default::default).insert(key, (fp, p.clone(), false));
+            SHELL_PATHS.lock().unwrap().get_or_insert_with(Default::default).insert(key, (fp, p.clone(), false));
             p
         }
     }
@@ -337,16 +355,14 @@ fn matches_pattern(p: &Path, pattern: &Path) -> bool {
 /// against all of them. (Only the person changes where they lead while agents are asked: the folders holding them are
 /// read-only for agents' commands, and the file tools ask before touching them.)
 fn resolved_paths(cfg: &Config, peer: &Peer) -> Vec<(PathBuf, PathBuf)> {
-    type Seen = std::collections::HashMap<(u32, PathBuf), (std::time::Instant, Vec<(PathBuf, PathBuf)>)>;
-    static CACHE: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
     let key = (peer.uid, peer.home.clone());
-    if let Some((t, v)) = CACHE.lock().unwrap().as_ref().and_then(|c| c.get(&key)) {
+    if let Some((t, v)) = RESOLVED.lock().unwrap().as_ref().and_then(|c| c.get(&key)) {
         if t.elapsed() < std::time::Duration::from_secs(5) {
             return v.clone();
         }
     }
     let v: Vec<(PathBuf, PathBuf)> = paths(cfg, peer).into_iter().map(|b| { let r = resolve_existing(&b); (b, r) }).collect();
-    CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(key, (std::time::Instant::now(), v.clone()));
+    RESOLVED.lock().unwrap().get_or_insert_with(Default::default).insert(key, (std::time::Instant::now(), v.clone()));
     v
 }
 
@@ -603,10 +619,8 @@ pub struct Carved {
 pub fn carve(roots: &[PathBuf], no_access: &[PathBuf], read_only: &[PathBuf]) -> Carved {
     // (kept while none of the folders it read changed: their mtime moves when an entry is added, removed or renamed,
     // so a new file at the top of the home is seen at once; file tools ask for it on every call)
-    type Entry = (Carved, Vec<(PathBuf, (i64, i64))>);
-    static CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, Entry>>> = std::sync::Mutex::new(None);
     let key = format!("{roots:?}{no_access:?}{read_only:?}");
-    if let Some((c, seen)) = CACHE.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
+    if let Some((c, seen)) = CARVED.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
         if seen.iter().all(|(d, t)| dir_mtime(d) == Some(*t)) {
             return c.clone();
         }
@@ -618,7 +632,7 @@ pub fn carve(roots: &[PathBuf], no_access: &[PathBuf], read_only: &[PathBuf]) ->
     for r in roots {
         visit(&resolve_existing(r), &none, &ro, &mut out, 0, &mut seen);
     }
-    CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(key, (out.clone(), seen));
+    CARVED.lock().unwrap().get_or_insert_with(Default::default).insert(key, (out.clone(), seen));
     out
 }
 

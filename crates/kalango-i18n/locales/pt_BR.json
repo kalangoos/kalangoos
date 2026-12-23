@@ -6520,5 +6520,12 @@
  "What you already allowed keeps working.": "O que você já permitiu continua valendo.",
  "Deny and stop the agent": "Negar e parar o agente",
  "Requests from outside programs refused until {time}.": "Pedidos de programas de fora recusados até {time}.",
- "Ask again": "Voltar a perguntar"
+ "Ask again": "Voltar a perguntar",
+ "a folder was moved while it was being cleaned: {name}": "uma pasta mudou de lugar enquanto era limpa: {name}",
+ "the system service is still finishing something the guest asked for": "o serviço do sistema ainda está terminando algo que o convidado pediu",
+ "a network of the guest is still saved ({uuid}): {e}": "uma rede do convidado ainda está salva ({uuid}): {e}",
+ "NetworkManager does not answer, and it may still have a network of the guest": "o NetworkManager não responde, e pode ainda ter uma rede do convidado",
+ "{file} has a network of the guest among others, and NetworkManager is off": "{file} tem uma rede do convidado entre outras, e o NetworkManager está desligado",
+ "a disk image of the guest is still attached ({device})": "uma imagem de disco do convidado ainda está ligada ({device})",
+ "keys of the guest are still in the kernel": "chaves do convidado ainda estão no kernel"
 }

@@ -30,6 +30,7 @@ static ENGLISH_FOR_TESTS: extern "C" fn() = {
     set
 };
 
+mod accounts;
 mod allowlist;
 mod approval;
 mod apt;
@@ -40,6 +41,7 @@ mod remoto;
 mod conector;
 mod guard;
 mod guest;
+mod guest_system;
 mod limits;
 mod peer;
 mod person_fs;
@@ -52,6 +54,7 @@ mod screen;
 mod screen_control;
 mod server;
 mod startup;
+mod sweep;
 mod timeline;
 mod tools;
 mod trusted;

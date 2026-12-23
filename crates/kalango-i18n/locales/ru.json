@@ -6520,5 +6520,12 @@
  "What you already allowed keeps working.": "То, что вы уже разрешили, продолжает действовать.",
  "Deny and stop the agent": "Отклонить и остановить агента",
  "Requests from outside programs refused until {time}.": "Запросы сторонних программ отклоняются до {time}.",
- "Ask again": "Снова спрашивать"
+ "Ask again": "Снова спрашивать",
+ "a folder was moved while it was being cleaned: {name}": "папка была перемещена во время очистки: {name}",
+ "the system service is still finishing something the guest asked for": "системная служба ещё завершает то, что запросил гость",
+ "a network of the guest is still saved ({uuid}): {e}": "сеть гостя всё ещё сохранена ({uuid}): {e}",
+ "NetworkManager does not answer, and it may still have a network of the guest": "NetworkManager не отвечает, и в нём ещё может быть сеть гостя",
+ "{file} has a network of the guest among others, and NetworkManager is off": "в {file} среди прочих есть сеть гостя, а NetworkManager выключен",
+ "a disk image of the guest is still attached ({device})": "образ диска гостя всё ещё подключён ({device})",
+ "keys of the guest are still in the kernel": "ключи гостя всё ещё в ядре"
 }

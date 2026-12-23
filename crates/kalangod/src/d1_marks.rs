@@ -18,6 +18,7 @@ const LIFE: Duration = Duration::from_secs(60);
 const MOST: usize = 32;
 
 struct Mark {
+    uid: u32,
     pid: i32,
     tool: String,
     args: String,
@@ -55,13 +56,19 @@ impl Marks {
         kalango_d1::asks_again(self.streak.lock().unwrap().get(&uid).copied().unwrap_or(0))
     }
 
-    fn put(&self, pid: i32, tool: &str, args: &Value, mark: Value) {
+    fn put(&self, uid: u32, pid: i32, tool: &str, args: &Value, mark: Value) {
         let mut g = self.marks.lock().unwrap();
         g.retain(|m| m.at.elapsed() < LIFE);
         if g.len() >= MOST {
             g.remove(0);
         }
-        g.push(Mark { pid, tool: tool.into(), args: args.to_string(), mark, at: Instant::now() });
+        g.push(Mark { uid, pid, tool: tool.into(), args: args.to_string(), mark, at: Instant::now() });
+    }
+
+    /// The account starts again from nothing (the guest).
+    pub fn forget_account(&self, uid: u32) {
+        self.marks.lock().unwrap().retain(|m| m.uid != uid);
+        self.streak.lock().unwrap().remove(&uid);
     }
 
     /// The mark for this call, once (taken, so it covers one call only).
@@ -116,7 +123,7 @@ pub fn announce(st: &State, peer: &Peer, name: &str, args: &Value, confidence: u
     };
     match validate(&setting(st, peer), &info, &home, confidence, reason) {
         Some(mark) => {
-            st.d1_marks.put(peer.pid, name, args, mark);
+            st.d1_marks.put(peer.uid, peer.pid, name, args, mark);
             true
         }
         None => false,
@@ -177,13 +184,13 @@ mod tests {
     fn a_mark_covers_one_call_of_one_process() {
         let m = Marks::default();
         let args = json!({"caminho": "~/a"});
-        m.put(10, "arquivos.lixeira", &args, json!({"confianca": 95}));
+        m.put(1000, 10, "arquivos.lixeira", &args, json!({"confianca": 95}));
         assert_eq!(m.take(11, "arquivos.lixeira", &args), None, "another process");
         assert_eq!(m.take(10, "arquivos.lixeira", &json!({"caminho": "~/b"})), None, "other arguments");
         assert_eq!(m.take(10, "arquivos.lixeira", &args), Some(json!({"confianca": 95})));
         assert_eq!(m.take(10, "arquivos.lixeira", &args), None, "once");
         for i in 0..100 {
-            m.put(i, "t", &json!(i), json!(i));
+            m.put(1000, i, "t", &json!(i), json!(i));
         }
         assert!(m.marks.lock().unwrap().len() <= MOST);
     }

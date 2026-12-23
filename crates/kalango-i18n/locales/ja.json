@@ -6520,5 +6520,12 @@
  "What you already allowed keeps working.": "すでに許可したものは引き続き有効です。",
  "Deny and stop the agent": "拒否してエージェントを停止",
  "Requests from outside programs refused until {time}.": "外部プログラムからの要求を {time} まで拒否しています。",
- "Ask again": "再び確認する"
+ "Ask again": "再び確認する",
+ "a folder was moved while it was being cleaned: {name}": "消去中にフォルダーが移動されました: {name}",
+ "the system service is still finishing something the guest asked for": "システムサービスは、ゲストが頼んだ処理をまだ終えていません",
+ "a network of the guest is still saved ({uuid}): {e}": "ゲストのネットワークがまだ保存されています ({uuid}): {e}",
+ "NetworkManager does not answer, and it may still have a network of the guest": "NetworkManager が応答せず、ゲストのネットワークがまだ残っている可能性があります",
+ "{file} has a network of the guest among others, and NetworkManager is off": "{file} にはほかのものと一緒にゲストのネットワークがあり、NetworkManager は停止しています",
+ "a disk image of the guest is still attached ({device})": "ゲストのディスクイメージがまだ接続されています ({device})",
+ "keys of the guest are still in the kernel": "ゲストの鍵がまだカーネルに残っています"
 }

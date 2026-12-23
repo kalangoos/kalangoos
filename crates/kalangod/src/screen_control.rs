@@ -301,6 +301,21 @@ impl ScreenControl {
         (crate::timeline::now().saturating_sub(*when) < 600 && matches!(why.as_str(), "pessoa" | "parada" | "bloqueio")).then(|| why.clone())
     }
 
+    /// The account starts again from nothing (the guest): its session ends, and nothing of what it was or showed stays.
+    pub fn forget_account(&self, uid: u32, rc: &crate::remote_control::RemoteControl) {
+        let _ = self.end(uid, EndReason::Stopped, rc);
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.remove(&uid);
+        g.snapshots.remove(&uid);
+        g.locked.remove(&uid);
+        g.injected.remove(&uid);
+        g.ended.remove(&uid);
+        g.stop_buttons.remove(&uid);
+        g.looks.remove(&uid);
+        g.started.remove(&uid);
+        self.bump(&mut g);
+    }
+
     /// Where the banner's Stop button is now (None: no banner).
     pub fn set_stop_button(&self, uid: u32, at: Option<(String, Rect)>) {
         let mut g = self.inner.lock().unwrap();

@@ -7,4 +7,5 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/kalango/kalangod convidado-limpar
-TimeoutStartSec=90
+# (each wait inside has its own limit; this is more than all of them together)
+TimeoutStartSec=180

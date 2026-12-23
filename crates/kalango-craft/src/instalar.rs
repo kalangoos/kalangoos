@@ -238,6 +238,27 @@ pub fn guardar_refs(repo: &Path, grupo: &str, uid: u32, id: &str, commits: &[Str
     rodar(&["build-update-repo", repo.to_str().unwrap_or_default()]).map(|_| ())
 }
 
+/// A pessoa `uid` recomeça do nada (o convidado): as referências dela, de todos os apps, saem.
+pub fn esquecer_pessoa(repo: &Path, uid: u32) -> Result<(), String> {
+    let _g = REPO.lock().unwrap_or_else(|e| e.into_inner());
+    let mut havia = false;
+    for grupo in ["kalango-anterior", "kalango-preparado"] {
+        let dir = repo.join("refs/heads").join(grupo).join(uid.to_string());
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => havia = true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        }
+    }
+    // (o resumo do repositório é refeito também no próximo preparo: se falhar agora, só guarda o nome de commits públicos)
+    if havia {
+        if let Err(e) = rodar(&["build-update-repo", repo.to_str().unwrap_or_default()]) {
+            eprintln!("kalangod: {}: {e}", repo.display());
+        }
+    }
+    Ok(())
+}
+
 /// Os pontos de restauração de `id` para `uid` (as duas versões anteriores).
 pub fn guardar_pontos(repo: &Path, uid: u32, id: &str, pontos: &[(String, String)]) -> Result<(), String> {
     let c: Vec<String> = pontos.iter().take(PONTOS).map(|p| p.0.clone()).collect();

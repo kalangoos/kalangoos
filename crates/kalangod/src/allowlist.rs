@@ -232,6 +232,12 @@ pub struct TaskGrant {
     pub ate: u64,
 }
 
+fn save_list<T: Serialize>(p: &Path, all: &[T]) -> Result<(), String> {
+    let tmp = p.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(all).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, p)).map_err(|e| format!("{}: {e}", p.display()))
+}
+
 #[derive(Default)]
 pub struct Store {
     file: Option<PathBuf>,
@@ -248,12 +254,13 @@ impl Store {
     }
 
     fn save(&self, all: &[Project]) {
-        if let Some(p) = &self.file {
-            let tmp = p.with_extension("json.tmp");
-            if std::fs::write(&tmp, serde_json::to_string_pretty(all).unwrap_or_default()).is_ok() {
-                let _ = std::fs::rename(&tmp, p);
-            }
-        }
+        let _ = self.try_save(all);
+    }
+
+    /// Called with the list still locked: two changes at once must not leave the older one on the disk.
+    fn try_save(&self, all: &[Project]) -> Result<(), String> {
+        let Some(p) = &self.file else { return Ok(()) };
+        save_list(p, all)
     }
 
     pub fn list(&self, uid: u32) -> Vec<Project> {
@@ -269,9 +276,7 @@ impl Store {
         }
         g.retain(|p| !(p.uid == uid && is_within(&p.caminho, &caminho)));
         g.push(Project { uid, caminho, origem: origem.into(), criado: crate::timeline::now(), dev: id.0, ino: id.1 });
-        let all = g.clone();
-        drop(g);
-        self.save(&all);
+        self.save(&g);
     }
 
     /// Takes a folder out — a project folder and the task grants for it (only removes permission): whether there
@@ -281,11 +286,10 @@ impl Store {
         let n = g.len();
         g.retain(|p| !(p.uid == uid && p.caminho == caminho));
         let changed = g.len() != n;
-        let all = g.clone();
-        drop(g);
         if changed {
-            self.save(&all);
+            self.save(&g);
         }
+        drop(g);
         let mut t = self.grants.lock().unwrap();
         let m = t.len();
         t.retain(|x| !(x.uid == uid && x.caminho == caminho));
@@ -293,13 +297,11 @@ impl Store {
     }
 
     /// The account starts again from nothing (the guest): its folders and the grants of its tasks go.
-    pub fn forget_account(&self, uid: u32) {
+    pub fn forget_account(&self, uid: u32) -> Result<(), String> {
+        self.grants.lock().unwrap().retain(|t| t.uid != uid);
         let mut g = self.projects.lock().unwrap();
         g.retain(|p| p.uid != uid);
-        let all = g.clone();
-        drop(g);
-        self.save(&all);
-        self.grants.lock().unwrap().retain(|t| t.uid != uid);
+        self.try_save(&g)
     }
 
     pub fn grant_task(&self, peer: &Peer, caminho: PathBuf, id: (u64, u64)) {
@@ -784,12 +786,13 @@ impl CacheIndex {
     }
 
     fn save(&self, all: &[CacheEntry]) {
-        if let Some(p) = &self.file {
-            let tmp = p.with_extension("json.tmp");
-            if std::fs::write(&tmp, serde_json::to_string_pretty(all).unwrap_or_default()).is_ok() {
-                let _ = std::fs::rename(&tmp, p);
-            }
-        }
+        let _ = self.try_save(all);
+    }
+
+    /// Called with the list still locked: two changes at once must not leave the older one on the disk.
+    fn try_save(&self, all: &[CacheEntry]) -> Result<(), String> {
+        let Some(p) = &self.file else { return Ok(()) };
+        save_list(p, all)
     }
 
     /// A command used this grant's cache now.
@@ -800,9 +803,7 @@ impl CacheIndex {
             Some(e) => e.last = now,
             None => g.push(CacheEntry { uid, home: home.to_path_buf(), scope: scope.into(), roots: roots.to_vec(), last: now }),
         }
-        let all = g.clone();
-        drop(g);
-        self.save(&all);
+        self.save(&g);
     }
 
     pub fn entries(&self) -> Vec<CacheEntry> {
@@ -812,9 +813,14 @@ impl CacheIndex {
     fn forget(&self, gone: &[CacheEntry]) {
         let mut g = self.entries.lock().unwrap();
         g.retain(|e| !gone.contains(e));
-        let all = g.clone();
-        drop(g);
-        self.save(&all);
+        self.save(&g);
+    }
+
+    /// The account starts again from nothing (the guest): the caches themselves go with its home.
+    pub fn forget_account(&self, uid: u32) -> Result<(), String> {
+        let mut g = self.entries.lock().unwrap();
+        g.retain(|e| e.uid != uid);
+        self.try_save(&g)
     }
 }
 

@@ -199,6 +199,11 @@ fn status_file(uid: u32) -> PathBuf {
     base.join(format!("importar-{uid}.json"))
 }
 
+/// The account starts again from nothing (the guest).
+pub fn forget_account(uid: u32) -> Result<(), String> {
+    crate::accounts::remove(&status_file(uid))
+}
+
 fn write_status(uid: u32, v: &Value) {
     let f = status_file(uid);
     if let Some(d) = f.parent() {
@@ -315,7 +320,9 @@ fn copy(c: &Ctx, a: &Value) -> Result<Out, String> {
     let total_plan = plan.clone();
     let skipped_out = skipped.clone();
     write_status(uid, &json!({"fase": "medindo", "feito": 0, "total": 0}));
+    let working = crate::accounts::Working::begin(uid);
     std::thread::spawn(move || {
+        let _working = working;
         let total: u64 = total_plan.iter().map(|(f, _)| exec("du", &["-sb", &f.display().to_string()]).ok()
             .and_then(|o| o.split_whitespace().next().and_then(|n| n.parse().ok())).unwrap_or(0)).sum();
         let mut done = 0u64;

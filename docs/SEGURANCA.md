@@ -669,19 +669,47 @@ faz com a resposta) e o que só aparece com o modelo real escolhendo as ferramen
 
 A conta `convidado` tem sempre o mesmo uid: o que um convidado deixasse seria do próximo. Quando a sessão dele termina, e de
 novo antes de outra abrir, o PAM do greetd pede a limpeza a um serviço (`kalangod convidado-limpar`, fora da sessão que
-termina, que senão levaria a limpeza junto). Nesta ordem:
+termina, que senão levaria a limpeza junto). Nesta ordem (`guest.rs`):
 
 1. sai o que começaria programas de novo: a permanência sem sessão (`loginctl enable-linger`, que qualquer conta pode pedir
    para si) e o que está agendado;
 2. terminam todos os processos da conta, com qualquer dos quatro uids. O logind sozinho não faz isso (`KillUserProcesses` é
    `no`). Se depois de 20 s ainda houver um, a limpeza falha;
-3. saem as montagens dela, a pasta pessoal (recriada vazia), o que é dela em `/tmp`, `/var/tmp`, `/dev/shm`, `/dev/mqueue`,
-   `/run/lock`, `/var/crash` e `/var/spool`, a foto da conta e a memória compartilhada (System V);
-4. o `kalangod` esquece as respostas "Sempre", o acesso total aberto, os pedidos em espera e as pastas liberadas da conta, e o que está na linha do tempo deixa de ser
-   dela: o próximo convidado não vê nem desfaz. O registro continua lá, para o root.
+3. o `kalangod` para o que ainda fazia para a conta e esquece tudo dela, por um caminho só (`accounts.rs`). No disco: as
+   respostas "Sempre", a recusa do que vem de fora, as pastas de projeto, os caches dos agentes, as redes sem agentes, as
+   versões anteriores dos arquivos mudados, as miniaturas da tela, as escolhas, os downloads e as referências dos Apps
+   criativos e o andamento de uma importação. Na memória: o acesso total aberto, os pedidos em espera, as pastas liberadas para uma tarefa,
+   as marcas e a contagem do "Aprovar sozinho", o controle da tela e as permissões do Remote, os dois navegadores ao vivo,
+   os rascunhos de fluxo e o que foi aprovado e ainda não rodou, a contagem de chamadas a outras máquinas e o que se leu
+   dos arquivos de início dela. O que está na linha do tempo deixa de ser dela: o próximo convidado não vê nem desfaz. O registro
+   continua lá, para o root. Os processos são procurados outra vez depois disso;
+4. saem as montagens dela e as imagens de disco que ela ligou (dispositivos de loop, e o disco cifrado dentro de uma);
+5. saem a pasta pessoal (recriada vazia) e o que é dela em `/tmp`, `/var/tmp`, `/dev/shm`, `/dev/mqueue`, `/run/lock`,
+   `/var/crash`, `/var/spool` e `/run/user/UID`; a memória compartilhada (System V) e as chaves que o kernel guarda para o
+   uid mesmo sem processo nenhum;
+6. saem as redes que só ela podia usar, com a senha: pelo NetworkManager ou, com ele desligado, dos arquivos dele e do netplan.
+   Uma rede que cita também outra pessoa fica, só para essa pessoa: quem a fez foi um administrador (o NetworkManager não deixa
+   o convidado citar outra conta);
+7. saem a foto e as escolhas da conta no AccountsService, e os documentos que ela mandou imprimir (a fila e os já
+   impressos que o CUPS guarda), quando esses serviços existem.
 
-Se algo falha antes de uma sessão abrir, ela não abre. Fora do alcance: arquivos que o convidado pôs num disco externo ou
-num lugar que outra conta deixou aberto para ele.
+Tudo é tentado, mesmo depois de uma falha. Se alguma coisa falha antes de uma sessão abrir, ela não abre.
+
+A varredura das pastas de todos (`sweep.rs`) roda como root com outras pessoas usando o computador. Ela não usa caminhos
+abaixo da primeira pasta: abre cada uma a partir da de cima, sem seguir link e sem entrar em outra montagem, confere o dono do que abriu
+e apaga pelo mesmo descritor. Trocar uma pasta por um link no meio não leva a limpeza aos arquivos de outra pessoa. O que é de
+outra conta nunca é apagado, nem dentro de uma pasta do convidado: nesse caso a pasta passa a ser do root (na pasta
+pessoal, ela vai inteira para `/home/convidado-…`, ao lado). Na pasta pessoal, o que o root fez lá sai também.
+
+Fora do alcance:
+
+- arquivos que o convidado pôs num disco externo, num lugar que outra conta deixou aberto para ele fora das pastas do item 5, ou
+  num servidor;
+- um disco externo cifrado que ele abriu: fica aberto até ser tirado ou o computador reiniciar;
+- pareamentos de Bluetooth. O BlueZ os guarda para o computador, sem dizer quem pareou: um aparelho que o convidado pareou
+  continua pareado para todos, até alguém o esquecer em Configurações › Bluetooth;
+- um trabalho de impressão mandado com o nome de outra pessoa (o CUPS aceita o nome que o programa diz);
+- os registros do sistema (o diário, a linha do tempo, os do CUPS), que só o root e os administradores leem.
 
 ## Um pedido só vale enquanto quem pediu está lá
 

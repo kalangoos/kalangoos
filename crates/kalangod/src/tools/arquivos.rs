@@ -95,8 +95,13 @@ fn read(c: &Ctx, a: &Value) -> Result<Out, String> {
     Ok(Out::read(v, trf("read {path}", &[("path", p.display().to_string())])))
 }
 
+/// Where the earlier versions of what an account's agents changed are kept.
+pub fn copies_of(state_dir: &std::path::Path, uid: u32) -> PathBuf {
+    state_dir.join("copias").join(uid.to_string())
+}
+
 fn backup_dir(c: &Ctx) -> PathBuf {
-    c.cfg.state_dir.join("copias").join(c.peer.uid.to_string())
+    copies_of(&c.cfg.state_dir, c.peer.uid)
 }
 
 fn write(c: &Ctx, a: &Value) -> Result<Out, String> {

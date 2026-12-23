@@ -49,12 +49,16 @@ pub const STARTS_AGAIN: &str = "convidado.saiu";
 const NOBODY: u32 = u32::MAX;
 
 /// What an account did before it started again is not the next person's: not to be seen, and not to be undone.
+/// (From the last record to the first, once: the accounts that started again after the record being looked at.)
 fn disown(mut all: Vec<Entry>) -> Vec<Entry> {
-    for i in 0..all.len() {
-        if all[i].tool == STARTS_AGAIN && all[i].uid == 0 {
-            if let Some(uid) = all[i].args["uid"].as_u64() {
-                all[..i].iter_mut().filter(|e| e.uid != 0 && u64::from(e.uid) == uid).for_each(|e| e.uid = NOBODY);
+    let mut again = std::collections::HashSet::new();
+    for e in all.iter_mut().rev() {
+        if e.uid == 0 {
+            if e.tool == STARTS_AGAIN {
+                again.extend(e.args["uid"].as_u64());
             }
+        } else if again.contains(&u64::from(e.uid)) {
+            e.uid = NOBODY;
         }
     }
     all
@@ -77,15 +81,24 @@ impl Timeline {
         BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect()
     }
 
-    pub fn append(&self, mut e: Entry) -> u64 {
+    pub fn append(&self, e: Entry) -> u64 {
+        self.write(e).0
+    }
+
+    /// As `append`, for a record that others depend on: says when it could not be written.
+    pub fn append_checked(&self, e: Entry) -> std::io::Result<u64> {
+        let (id, written) = self.write(e);
+        written.map(|()| id)
+    }
+
+    fn write(&self, mut e: Entry) -> (u64, std::io::Result<()>) {
         let mut last = self.lock.lock().unwrap();
         *last += 1;
         e.id = *last;
         e.time = now();
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&self.path) {
-            let _ = writeln!(f, "{}", serde_json::to_string(&e).unwrap_or_default());
-        }
-        e.id
+        let line = serde_json::to_string(&e).unwrap_or_default();
+        let written = OpenOptions::new().create(true).append(true).open(&self.path).and_then(|mut f| writeln!(f, "{line}"));
+        (e.id, written)
     }
 
     pub fn all(&self) -> Vec<Entry> {
@@ -125,6 +138,11 @@ mod tests {
         assert_eq!(t.get(person).unwrap().uid, 1000);
         add(0, STARTS_AGAIN, serde_json::json!({"uid": 997}));
         let second = add(997, "arquivos.mover", Value::Null);
-        assert_eq!((t.get(first).unwrap().uid, t.get(person).unwrap().uid, t.get(second).unwrap().uid), (NOBODY, 1000, 997));
+        let whose = |id| t.get(id).unwrap().uid;
+        assert_eq!((whose(first), whose(person), whose(second)), (NOBODY, 1000, 997));
+        // (and again: the second is nobody's now, the third is the account's)
+        add(0, STARTS_AGAIN, serde_json::json!({"uid": 997}));
+        let third = add(997, "arquivos.mover", Value::Null);
+        assert_eq!((whose(first), whose(person), whose(second), whose(third)), (NOBODY, 1000, NOBODY, 997));
     }
 }
