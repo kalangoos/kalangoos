@@ -560,7 +560,7 @@ impl Agora {
                      }))
                 }
                 None => (String::new(), tr("Open calendar").to_string(), Rc::new(|| {
-                    let _ = crate::apps::app_command("org.gnome.Calendar", "gnome-calendar").spawn();
+                    let _ = std::env::current_exe().map(|e| kalango_proc::command(e).arg("calendario").spawn());
                 })),
             };
             out.push(Suggestion { key: format!("agenda:{}:{start}", e.title), title, detail, action, run });

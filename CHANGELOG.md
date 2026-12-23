@@ -5,6 +5,43 @@ Todas as mudanças relevantes do KalangoOS ficam aqui. O formato segue o
 [kalangoos/kalangoos](https://github.com/kalangoos/kalangoos/pulls?q=is%3Apr+is%3Amerged). As versões 0.x são
 prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
 
+## [0.1.3] — ainda não publicada
+
+Prévia técnica. A ISO passa a levar o Kalango Mind, o Kalango VirtualDesk e o serviço do Kalango Fluxos. Não inicia com o
+Secure Boot ligado ([notas](docs/NOTAS-0.1.3.md)).
+
+### Adicionado
+
+- Kalango Mind na ISO, com as ferramentas `conhecimento.buscar`, `ver` e `propor` para os agentes (#70, #77, #78, #79, #81).
+- Kalango VirtualDesk e o serviço dos Fluxos na ISO (#67, #94, #95), e as licenças e os fontes do Remote e do Audio (#101).
+- Kalango Cast na barra, no dock e na barra lateral, e o agente que ajuda a dirigir a gravação (#74, #75).
+- Suporte remoto só de leitura pelo Kalango Remote (#72, #76).
+- Rastros do agente para o Kalango Train, com apagador de segredos (#69, #84, #90, #97).
+- Firmware, microcódigo e Wi-Fi de computadores de verdade (#107), e os programas que o nosso código inicia (#112).
+- O instalador pede para deixar o Secure Boot desligado (#113).
+
+### Mudado
+
+- A pessoa aprova o que o apt vai fazer, arquivo por arquivo, e só isso roda; voltar a um ponto diz antes o que volta (#98, #109).
+- Um pedido de aprovação só vale enquanto quem pediu está lá (#103), e um programa que insiste não prende a pessoa (#108).
+- Cada tecla de brilho muda ao menos um nível, sem programa externo (#112).
+
+### Corrigido
+
+- Nada de um convidado passa para o próximo (#111).
+- Ditado: a área de transferência volta, fica fora do histórico, e não há Enter no terminal suspenso (#86, #93, #110).
+- Ajustes trocados de uma vez, e o lado seguro quando não dá para ler (#87); o modelo local não perde o arquivo de pid (#91).
+
+### Segurança
+
+- Como root, o `kalangod` só executa programas que só o root pode trocar (#92), e não grava por pastas e links que outra
+  pessoa controla (#100, #102).
+- Processos iniciados não herdam descritores alheios (#85); isolamento dos conectores (#71).
+
+### Esteira
+
+- Jobs paralelos com cache por peça (#68), testes de GTK numa tela virtual (#88, #89) e a lista de licenças inteira (#104 a #106).
+
 ## [0.1.2] — 2026-11-26
 
 Prévia técnica, como a 0.1.0 e a 0.1.1. Traz a interface em nove idiomas, os Apps criativos instaláveis a pedido, o

@@ -37,6 +37,7 @@ mod apt;
 mod cofre;
 mod d1_marks;
 mod deb822;
+mod deb_files;
 mod remoto;
 mod conector;
 mod guard;

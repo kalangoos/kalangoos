@@ -2084,7 +2084,7 @@ impl Arquivos {
         let copiar_b = Self::item_menu(&c, "copiar", "#E2E2E6", tr("Copy (to paste in another app)"), "Ctrl+C", "");
         let caminho_b = Self::item_menu(&c, "codigo", "#E2E2E6", tr("Copy the path"), "", "");
         let email_b = Self::item_menu(&c, "enviar", "#E2E2E6", tr("Send by email"), "", "");
-        email_b.set_visible(glib::find_program_in_path("xdg-email").is_some());
+        email_b.set_visible(crate::apps::can_email());
         pop.set_child(Some(&c));
         let fechar = {
             let pw = pop.downgrade();
@@ -2104,11 +2104,7 @@ impl Arquivos {
         let (s, f) = (sel.to_vec(), fechar);
         email_b.connect_clicked(move |_| {
             f();
-            let mut c = crate::apps::program_command("email", "xdg-email");
-            for p in &s {
-                c.arg("--attach").arg(p);
-            }
-            let _ = c.spawn();
+            crate::apps::send_by_email(&s);
         });
         pop.popup();
     }

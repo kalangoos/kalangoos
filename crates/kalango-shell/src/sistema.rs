@@ -6,6 +6,8 @@
 //! upower); a troca por D-Bus direto não muda a interface deste módulo.
 
 use gtk::glib;
+use gtk::glib::variant::ToVariant;
+use std::path::Path;
 use std::process::Command;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -198,14 +200,7 @@ pub fn ler() -> Sistema {
         (pids.len(), paused)
     };
     // brilho
-    if let Some(d) = std::fs::read_dir("/sys/class/backlight").ok().and_then(|mut r| r.next()).and_then(|e| e.ok()) {
-        let ler = |f: &str| std::fs::read_to_string(d.path().join(f)).ok().and_then(|t| t.trim().parse::<f64>().ok());
-        if let (Some(b), Some(m)) = (ler("brightness"), ler("max_brightness")) {
-            if m > 0.0 && tem("brightnessctl") {
-                s.brilho = Some(b / m);
-            }
-        }
-    }
+    s.brilho = backlight(Path::new(BACKLIGHTS)).map(|l| f64::from(l.value) / f64::from(l.max));
     s
 }
 
@@ -238,8 +233,71 @@ pub fn perfil(p: &str) {
     let _ = sh("powerprofilesctl", &["set", p]);
 }
 
-pub fn brilho(v: f64) {
-    let _ = sh("brightnessctl", &["set", &format!("{}%", (v.clamp(0.05, 1.0) * 100.0).round())]);
+const BACKLIGHTS: &str = "/sys/class/backlight";
+
+/// The light behind this computer's own screen.
+#[derive(Debug, PartialEq)]
+struct Backlight {
+    name: String,
+    value: u32,
+    max: u32,
+}
+
+/// The one to use when there are several (a laptop with two graphics cards): the kernel asks for the firmware's first, then
+/// the platform's, and the card's own last.
+fn backlight(dir: &Path) -> Option<Backlight> {
+    let one = |p: std::path::PathBuf| {
+        let read = |f: &str| std::fs::read_to_string(p.join(f)).ok().map(|t| t.trim().to_string());
+        let order = ["firmware", "platform"].iter().position(|k| read("type").as_deref() == Some(*k)).unwrap_or(2);
+        let light = Backlight { name: p.file_name()?.to_str()?.into(), value: read("brightness")?.parse().ok()?, max: read("max_brightness")?.parse().ok().filter(|m| *m > 0)? };
+        Some((order, light))
+    };
+    std::fs::read_dir(dir).ok()?.flatten().filter_map(|e| one(e.path())).min_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name))).map(|(_, l)| l)
+}
+
+/// Asks logind, which lets the person of the session in front change it: the file itself is root's.
+fn set_light(kind: &str, name: &str, value: u32) -> Result<(), String> {
+    let bus = gtk::gio::bus_get_sync(gtk::gio::BusType::System, gtk::gio::Cancellable::NONE).map_err(|e| e.to_string())?;
+    bus.call_sync(Some("org.freedesktop.login1"), "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness",
+        Some(&(kind, name, value).to_variant()), None, gtk::gio::DBusCallFlags::NONE, 2000, gtk::gio::Cancellable::NONE).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// The level of a light for `v` (0 to 1): never off, nor so low that the screen cannot be read.
+fn light_level(v: f64, max: u32) -> u32 {
+    ((v.clamp(0.05, 1.0) * f64::from(max)).round() as u32).clamp(1, max.max(1))
+}
+
+/// The level so many points (of a hundred) from this one: at least one level away (a light of 7 levels has none 5 points
+/// away), and never off.
+fn light_step(value: u32, max: u32, points: f64) -> u32 {
+    let by = ((points.abs() / 100.0 * f64::from(max)).round() as u32).max(1);
+    if points > 0.0 {
+        value.saturating_add(by).min(max.max(1))
+    } else if points < 0.0 {
+        // (one already below the lowest we give does not go up when it is asked to go down)
+        value.saturating_sub(by).max(light_level(0.0, max).min(value)).max(1)
+    } else {
+        value
+    }
+}
+
+/// Sets the light to what `level` says, and what it is then (0 to 1): None when this screen has no light of the
+/// computer's to change, an error when it has one and it did not change.
+fn change_light(level: impl Fn(&Backlight) -> u32) -> Result<Option<f64>, String> {
+    let Some(l) = backlight(Path::new(BACKLIGHTS)) else { return Ok(None) };
+    let to = level(&l);
+    set_light("backlight", &l.name, to).inspect_err(|e| eprintln!("kalango-shell: brilho: {e}"))?;
+    Ok(Some(f64::from(to) / f64::from(l.max)))
+}
+
+/// The screen's light at `v` (0 to 1).
+pub fn brilho(v: f64) -> Result<Option<f64>, String> {
+    change_light(|l| light_level(v, l.max))
+}
+
+/// The brightness keys: so many points (of a hundred) more or less.
+pub fn brighten(points: f64) -> Result<Option<f64>, String> {
+    change_light(|l| light_step(l.value, l.max, points))
 }
 
 // ------------------------------------------------------------------ luz noturna
@@ -401,6 +459,39 @@ pub fn gpu() -> Option<(u8, u8, String)> {
 
 #[cfg(test)]
 mod tests {
+    use super::{light_level, light_step};
+
+    #[test]
+    fn a_brightness_key_always_moves_the_light_and_never_puts_it_out() {
+        for max in (2..=24).chain([100, 255, 937, 19200]) {
+            let mut at = max;
+            let mut seen = vec![at];
+            loop {
+                let next = light_step(at, max, -5.0);
+                assert!(next >= 1, "{max}: off");
+                if next == at {
+                    break;
+                }
+                assert!(next < at, "{max}: {at} went to {next}");
+                at = next;
+                seen.push(at);
+            }
+            assert_eq!(at, light_level(0.0, max), "{max}: the lowest");
+            assert!(seen.len() <= 24, "{max}: {} keys to go down", seen.len());
+            while at < max {
+                let next = light_step(at, max, 5.0);
+                assert!(next > at && next <= max, "{max}: {at} went to {next}");
+                at = next;
+            }
+            assert_eq!(light_step(max, max, 5.0), max);
+        }
+        // a light that something else left lower than we do, or off
+        assert_eq!(light_step(3, 100, -5.0), 3);
+        assert_eq!(light_step(0, 100, -5.0), 1);
+        assert_eq!(light_step(0, 7, 5.0), 1);
+        assert_eq!(light_step(50, 100, 0.0), 50);
+        assert_eq!((light_level(0.0, 7), light_level(0.5, 7), light_level(1.0, 7), light_level(0.0, 100)), (1, 4, 7, 5));
+    }
     #[test]
     fn pausing_freezes_only_agent_engines_and_resumes_them() {
         // a stand-in engine: a process whose name and arguments look like `kalango-agente --json`
@@ -459,6 +550,23 @@ mod tests {
 mod timeout_tests {
     use super::output_timeout;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_light_of_the_screen_is_the_one_the_kernel_prefers() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(super::backlight(d.path()), None);
+        for (name, kind, value, max) in [("amdgpu_bl1", "raw", "10", "255"), ("nvidia_0", "raw", "5", "100"), ("ideapad", "platform", "7", "15"), ("broken", "firmware", "7", "0")] {
+            let p = d.path().join(name);
+            std::fs::create_dir(&p).unwrap();
+            for (f, t) in [("type", kind), ("brightness", value), ("max_brightness", max)] {
+                std::fs::write(p.join(f), format!("{t}\n")).unwrap();
+            }
+        }
+        let name = || super::backlight(d.path()).map(|l| (l.name, l.value, l.max));
+        assert_eq!(name(), Some(("ideapad".into(), 7, 15)));
+        std::fs::remove_dir_all(d.path().join("ideapad")).unwrap();
+        assert_eq!(name(), Some(("amdgpu_bl1".into(), 10, 255)));
+    }
 
     #[test]
     fn a_command_that_never_answers_is_given_up() {

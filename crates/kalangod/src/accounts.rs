@@ -170,15 +170,17 @@ pub fn remove_named(dir: &Path, theirs: impl Fn(&str) -> bool) -> Result<(), Str
 /// The account starts again from nothing. Everything is tried; what could not be forgotten is an error, and then the next
 /// guest does not get in.
 pub fn forget(st: &State, uid: u32, asked_by: &Peer) -> Result<(), String> {
-    let State { cfg, timeline, approvals, folders, caches, remote_control, screen, d1_marks } = st;
+    let State { cfg, timeline, approvals, folders, caches, remote_control, screen, d1_marks, later } = st;
     // nothing more is asked in its name, and what is waiting or running for it ends first
     let hung_up = end_connections(uid, &cfg.socket);
+    later.forget_account(uid);
     let _ = approvals.forget_account(uid);
     screen.forget_account(uid, remote_control);
     crate::tools::craft::stop_account(uid);
     let ended = if finished(uid, FINISH) { Ok(()) } else { Err(kalango_i18n::tr("the system service is still finishing something the guest asked for").to_string()) };
 
-    // in memory
+    // in memory (what was still running may have left one more question)
+    later.forget_account(uid);
     screen.forget_account(uid, remote_control);
     remote_control.forget_account(uid);
     d1_marks.forget_account(uid);
@@ -223,6 +225,8 @@ mod tests {
         ("approval.rs FROM_OUTSIDE", "one request's"),
         ("approval.rs ASKER", "one request's"),
         ("apt.rs ONE_AT_A_TIME", "a lock"),
+        ("apt.rs FOUND_OUT", "the packages of the machine that take files of others: nobody's"),
+        ("apt.rs format!(\"{FOUND_OUT}.novo\"", "the same, while it is written"),
         ("guard.rs ESTADO", "the guard's own state"),
         ("peer.rs SPAWN_LOCK", "a lock"),
         ("policy.rs BASE", "a folder of the system"),
@@ -319,6 +323,7 @@ mod tests {
             remote_control: crate::remote_control::RemoteControl::new(d.join("rc"), vec![]),
             screen: Default::default(),
             d1_marks: Default::default(),
+            later: Default::default(),
             cfg,
         }
     }

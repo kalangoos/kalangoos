@@ -212,6 +212,7 @@ impl Instalador {
         dir.append(&titulo);
         let sub = rotulo("", "inst-sub");
         sub.set_margin_top(4);
+        sub.set_wrap(true);
         dir.append(&sub);
         let palco = caixa(Orientation::Vertical, 0, "");
         palco.set_vexpand(true);
@@ -496,6 +497,7 @@ impl Instalador {
             sp.set_spinning(true);
             marca.add_named(&sp, Some("fazendo"));
             marca.add_named(&icone("object-select-symbolic", 14), Some("feito"));
+            marca.add_named(&rotulo("—", "inst-etapa-espera"), Some("pulado"));
             r.append(&marca);
             let n = rotulo(nome_e, "inst-texto");
             n.set_hexpand(true);
@@ -1204,7 +1206,8 @@ impl Instalador {
             self.barra_valor.set((self.barra_valor.get().0, 1.0));
             self.progresso_pct.set_text("100%");
             self.titulo.set_text(tr("KalangoOS is installed"));
-            self.sub.set_text(tr("Restart the computer and take the USB stick out when it goes dark."));
+            // (the boot loader is not signed: with Secure Boot on, neither the stick nor the disk starts)
+            self.sub.set_text(&format!("{}\n{}", tr("Restart the computer and take the USB stick out when it goes dark."), tr("Keep Secure Boot off in the computer’s settings: this version does not start with it on.")));
             self.progresso_txt.set_text(tr("done"));
             self.rodape();
             return;
@@ -1224,7 +1227,9 @@ impl Instalador {
             if falta >= 1.0 { trf("about {n} min left", &[("n", format!("{falta:.0}"))]) } else { tr("almost there").to_string() }));
         for (j, (r, marca, n, val)) in self.etapas.iter().enumerate() {
             if j < k || (j == k && (estado == "feito" || estado == "pulado")) {
-                marca.set_visible_child_name("feito");
+                // (a step that was left out never gets the mark of one that was done)
+                let skipped = if j == k { estado == "pulado" } else { marca.visible_child_name().as_deref() == Some("pulado") };
+                marca.set_visible_child_name(if skipped { "pulado" } else { "feito" });
                 r.remove_css_class("atual");
                 n.remove_css_class("atual");
             } else if j == k {

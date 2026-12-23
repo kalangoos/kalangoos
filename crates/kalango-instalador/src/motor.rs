@@ -350,6 +350,11 @@ fn live_home() -> String {
     std::env::var("SUDO_HOME").or_else(|_| std::env::var("HOME")).unwrap_or_default()
 }
 
+/// Whether a graphics card of `lspci` is NVIDIA's (a computer may have only its sound or USB part in view).
+pub fn has_nvidia(lspci: &str) -> bool {
+    lspci.lines().any(|l| l.contains("NVIDIA") && ["VGA", "3D controller", "Display controller"].iter().any(|k| l.contains(k)))
+}
+
 pub fn run(plan_path: &str) -> i32 {
     let mut p: Plan = match std::fs::read_to_string(plan_path).ok().and_then(|t| serde_json::from_str(&t).ok()) {
         Some(p) => p,
@@ -390,14 +395,15 @@ pub fn run(plan_path: &str) -> i32 {
         step("copiar", "fazendo", 0.0, "");
         copy_system(&c)?;
         step("copiar", "feito", 1.0, "");
-        // graphics: NVIDIA's driver when the card is there (Ubuntu's own tool chooses the version)
+        // graphics: the drivers are the kernel's, already in the system. NVIDIA's own is never put here: it is built for this
+        // kernel on the spot, and one that fails leaves the packages half done in a system nobody has started yet
         step("drivers", "fazendo", 0.0, "");
-        let nvidia = Command::new("lspci").output().map(|o| String::from_utf8_lossy(&o.stdout).contains("NVIDIA")).unwrap_or(false);
-        if nvidia {
-            let _ = c.chroot(&["ubuntu-drivers", "install"], None);
-        }
+        let lspci = Command::new("lspci").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
         c.pause(1500);
-        step("drivers", "feito", 1.0, if nvidia { tr("NVIDIA driver") } else { tr("none needed") });
+        match has_nvidia(&lspci) {
+            true => step("drivers", "pulado", 1.0, tr("NVIDIA: the open driver, nouveau")),
+            false => step("drivers", "feito", 1.0, tr("in the system")),
+        }
         // the local model: the live session's, when it has one (else it can come later)
         step("modelo", "fazendo", 0.0, "");
         let home = live_home();
@@ -435,6 +441,13 @@ pub fn run(plan_path: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_graphics_card_of_nvidia_counts() {
+        assert!(super::has_nvidia("00:02.0 VGA compatible controller: Intel Corporation UHD\n01:00.0 3D controller: NVIDIA Corporation AD107M [GeForce RTX 4060 Max-Q / Mobile] (rev a1)"));
+        assert!(super::has_nvidia("0c:00.0 VGA compatible controller: NVIDIA Corporation GA102 [GeForce RTX 3090] (rev a1)"));
+        assert!(!super::has_nvidia("0c:00.1 Audio device: NVIDIA Corporation GA102 High Definition Audio Controller (rev a1)\n00:02.0 VGA compatible controller: Red Hat, Inc. Virtio 1.0 GPU"));
+    }
 
     #[test]
     fn the_models_source_is_written_without_any_token() {

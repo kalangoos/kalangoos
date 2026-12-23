@@ -104,6 +104,11 @@ impl FromOutside {
     pub fn during(read: bool) -> FromOutside {
         FromOutside(FROM_OUTSIDE.replace(read))
     }
+
+    /// Whether this thread's request is of such a conversation: what asks on another thread takes it along.
+    pub fn now() -> bool {
+        FROM_OUTSIDE.get()
+    }
 }
 
 impl Drop for FromOutside {
@@ -127,12 +132,14 @@ pub enum Engine {
     Hers,
     /// The person's interface itself: what she does in Settings or in the Timeline. Its card offers no way to stop it.
     Interface,
+    /// kalangod itself, about something it has to tell her: never refused for her, whatever she refuses from outside.
+    Kalangod,
 }
 
 impl Engine {
     /// The person is behind the request, not a program from outside.
     fn hers(self) -> bool {
-        matches!(self, Engine::Hers | Engine::Interface)
+        matches!(self, Engine::Hers | Engine::Interface | Engine::Kalangod)
     }
 
     /// The card may offer to stop who asks.
@@ -297,6 +304,12 @@ impl Asker {
         })))
     }
 
+    /// kalangod itself, for the one thing it asks on its own: whether to undo what went beyond what was approved. That is
+    /// for the person to say whether or not the agent that did it is still there, and approving it gives the agent nothing.
+    pub fn kalangod() -> Asker {
+        Asker(std::sync::Arc::new(|| Presence::There))
+    }
+
     #[cfg(test)]
     pub fn new(there: impl Fn() -> bool + Send + Sync + 'static) -> Asker {
         Asker(std::sync::Arc::new(move || if there() { Presence::There } else { Presence::Gone }))
@@ -401,7 +414,7 @@ impl Inner {
     /// One more card on the screen for nothing: refused, or taken back by who asked. Our engine, started by her, does not count.
     fn insisted(&mut self, id: u64, uid: u32) {
         let of = match self.engines.get(&id) {
-            Some(Engine::Hers) => return,
+            Some(Engine::Hers | Engine::Kalangod) => return,
             Some(Engine::Interface) => &mut self.own_refusals,
             _ => &mut self.refusals,
         };
@@ -1088,6 +1101,22 @@ mod decision_tests {
 
     fn refuse(a: &Approvals, id: u64, second: Option<SecondAction>) -> Result<String, String> {
         a.decide_with(id, false, false, second, &peer(5000, 1000), false, &[], Duration::from_secs(60))
+    }
+
+    /// What kalangod itself has to tell her (a package that left without being on the card) shows also while she refuses
+    /// everything from outside.
+    #[test]
+    fn kalangods_own_question_shows_while_programs_from_outside_are_refused() {
+        let a = std::sync::Arc::new(Approvals::default());
+        let long = Duration::from_secs(60);
+        let (t1, first) = one_more(&a, Engine::No, 1, long);
+        refuse(&a, first, Some(SecondAction::RefuseOutside)).unwrap();
+        assert!(matches!(t1.join().unwrap(), Outcome::Denied));
+        let (t2, own) = one_more(&a, Engine::Kalangod, 2, long);
+        assert_eq!(cards(&a), [own]);
+        assert!(!a.inner.lock().unwrap().engines[&own].stops());
+        refuse(&a, own, None).unwrap();
+        assert!(matches!(t2.join().unwrap(), Outcome::Denied));
     }
 
     /// The screen is free for a moment after a refusal: what programs from outside ask waits, in order, and the wait does
