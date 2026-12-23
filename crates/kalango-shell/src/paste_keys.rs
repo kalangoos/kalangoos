@@ -158,10 +158,10 @@ fn shell_terminal_in_use() -> bool {
     shell_panel_in_use().is_some_and(|w| in_a_terminal(&w))
 }
 
-/// (With nothing in focus, a panel that has a terminal counts as one.)
+/// (With anything but a text field in focus, or nothing, a panel that has a terminal counts as one.)
 fn in_a_terminal(w: &gtk::Window) -> bool {
     use gtk::prelude::*;
-    GtkWindowExt::focus(w).map_or_else(|| has_a_terminal(w.upcast_ref()), |f| f.is::<vte4::Terminal>())
+    !GtkWindowExt::focus(w).is_some_and(|f| f.is::<gtk::Text>() || f.is::<gtk::TextView>()) && has_a_terminal(w.upcast_ref())
 }
 
 fn has_a_terminal(w: &gtk::Widget) -> bool {
@@ -321,7 +321,9 @@ mod tests {
             return;
         }
         let (outer, inner, field, terminal) = (gtk::Box::default(), gtk::Overlay::new(), gtk::Entry::new(), vte4::Terminal::new());
+        let button = gtk::Button::new();
         outer.append(&field);
+        outer.append(&button);
         outer.append(&inner);
         let w = gtk::Window::builder().child(&outer).build();
         assert!(!in_a_terminal(&w));
@@ -329,6 +331,8 @@ mod tests {
         assert!(in_a_terminal(&w), "nothing in focus");
         GtkWindowExt::set_focus(&w, Some(&terminal));
         assert!(in_a_terminal(&w));
+        button.grab_focus();
+        assert!(in_a_terminal(&w), "a button of the panel");
         field.grab_focus();
         assert!(!in_a_terminal(&w), "the field to ask for a command, in the same panel");
     }
