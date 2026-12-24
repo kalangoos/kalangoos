@@ -30,8 +30,8 @@ name: Release
 # in the file's name, and never publishes it.
 #
 # What this file cannot do: whoever can write to this repository can use the key, with a branch whose copy of this file is
-# different. Only a GitHub environment restricted to main and the v* tags, holding the key, closes that; it is the owner's
-# decision (the line is ready in the job "imagem").
+# different. The GitHub environment "iso", restricted to main and the v* tags, closes that once the key lives only in it
+# and no longer among the repository's secrets.
 on:
   push:
     tags: ["v*"]
@@ -690,9 +690,8 @@ jobs:
     if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || inputs.somente-kernel || github.event.schedule == '40 3 * * 0,2-6' && needs.escopo.outputs.completo != 'sim') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    # (to keep the App's key for main and the v* tags only: create the environment, move the key into it, and uncomment.
-    # Not before: a run that names an environment that does not exist creates it, open to every branch)
-    # environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'iso' || '' }}
+    # (the App's key belongs to this environment, which only opens to main and the v* tags)
+    environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'iso' || '' }}
     outputs:
       com-fluxos: ${{ steps.fluxos.outputs.incluir }}
     steps:
