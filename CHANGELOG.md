@@ -5,7 +5,7 @@ Todas as mudanças relevantes do KalangoOS ficam aqui. O formato segue o
 [kalangoos/kalangoos](https://github.com/kalangoos/kalangoos/pulls?q=is%3Apr+is%3Amerged). As versões 0.x são
 prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
 
-## [0.1.3] — ainda não publicada
+## [0.1.3] — 2026-12-23
 
 Prévia técnica. A ISO passa a levar o Kalango Mind, o Kalango VirtualDesk e o serviço do Kalango Fluxos. Não inicia com o
 Secure Boot ligado ([notas](docs/NOTAS-0.1.3.md)).
