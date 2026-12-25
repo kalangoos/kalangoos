@@ -1202,6 +1202,8 @@ impl Terminal {
         let term = x.active();
         match a {
             "aba" => self.new_tab(None),
+            // (with nothing selected it would empty the clipboard)
+            "copiar" if !term.has_selection() => {}
             "copiar" => term.copy_clipboard_format(vte4::Format::Text),
             "colar" => term.paste_clipboard(),
             "limpar" => {

@@ -524,6 +524,13 @@ impl Direita {
         self.conversa.ask(request);
     }
 
+    /// Opens the Agent mode with a request in the composer, marked as not hers: any program can run
+    /// `kalango-shell pedir`, and only she sends it.
+    pub fn leave_request(self: &Rc<Self>, request: &str) {
+        self.abrir(Modo::Agente);
+        self.conversa.leave(&[(request, false)]);
+    }
+
     /// Opens the Agent mode and sends a request in pieces, each with whether she typed it (`Conversa::ask_pieces`).
     pub fn ask_agent_pieces(self: &Rc<Self>, pieces: &[(&str, bool)]) {
         self.abrir(Modo::Agente);
