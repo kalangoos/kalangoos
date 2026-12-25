@@ -1752,7 +1752,6 @@ clique_arq "menu pasta organizar"
 for _ in $(seq 30); do grep -aq "debug usando: Arquivos (0/" "$T/shell.log" && break; sleep 0.3; done
 sleep 0.6
 [ -n "${KALANGO_TESTE_CAPTURA:-}" ] && "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-arquivos-agente.png" >/dev/null
-<<<<<<< HEAD
 # (one card with the whole list, on the approval screen; a file that arrives while it is up is not in what was approved)
 for _ in $(seq 240); do grep -aq "debug aprovação: organizar" "$T/aprovacao.log" && break; grep -aq "debug usando: terminou" "$T/shell.log" && break; sleep 0.5; done
 PEDIDOS=$(KALANGOD_SOCKET="$T/mcp.sock" "$BIN/kalangod" pendentes 2>/dev/null)
@@ -1768,13 +1767,6 @@ ok "Arquivos: \"Organizar esta pasta\" — o agente (LFM3) faz um pedido só, co
 ok "Arquivos: só os da lista vão para as subpastas, com a faixa e o contorno enquanto trabalha; o que chegou depois fica" \
   'grep -aq "debug arquivos: agente usando ($LISTADOS/" "$T/shell.log" && grep -aq "debug usando: terminou" "$T/shell.log" && [ "$(find "$A" -maxdepth 1 -type f ! -name ".*" | wc -l)" = $((ANTES - LISTADOS + 1)) ] && [ -f "$A/chegou-depois.txt" ]'
 rm -f "$A/chegou-depois.txt"
-=======
-for _ in $(seq 480); do grep -aq "debug usando: terminou" "$T/shell.log" && break; sleep 0.5; done
-SOLTOS=$(find "$A" -maxdepth 1 -type f | wc -l)
-EM_PASTAS=$(find "$A" -mindepth 2 -type f | wc -l)
-ok "Arquivos: \"Organizar esta pasta\" — o agente (LFM3) põe os arquivos em subpastas, com a faixa e o contorno enquanto trabalha" \
-  'grep -aq "debug arquivos: agente usando (1/" "$T/shell.log" && grep -aq "debug usando: terminou" "$T/shell.log" && [ "$SOLTOS" -le 3 ] && [ "$EM_PASTAS" -ge 5 ]'
->>>>>>> 3b896d61430961bdea211669ed7ba9aaa45b34d0
 # stopped by the banner's button, and by Esc in the window
 for como in botao esc; do
   N0=$(grep -ac "debug usando: parado pela pessoa" "$T/shell.log")
