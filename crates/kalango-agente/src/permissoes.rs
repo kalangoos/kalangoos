@@ -226,11 +226,13 @@ impl Settings {
     /// What a column shows: the most open permission among its tools (never safer than the truth), or the
     /// column's own setting when it has no tool yet.
     /// A system or full-level change left at its default is free here only because kalangod asks the person on the
-    /// system approval screen: for the person it asks, and the column shows that.
+    /// system approval screen: for the person it asks, and the column shows that. So does deleting or turning off a
+    /// virtual machine, which kalangod always asks for.
     pub fn column(&self, tools: &[Tool], c: Category) -> Perm {
         let open = |p: Perm| match p { Perm::Free => 2, Perm::Ask => 1, Perm::Never => 0 };
         let shown = |t: &Tool| self.tools.get(&t.name).or_else(|| self.categories.get(category(t).id())).copied().unwrap_or_else(|| {
-            if !t.read_only && matches!(t.level.as_str(), "sistema" | "total") { Perm::Ask } else { default_for(t) }
+            let kalangod_asks = matches!(t.level.as_str(), "sistema" | "total") || (t.destructive && t.name.starts_with("vm."));
+            if !t.read_only && kalangod_asks { Perm::Ask } else { default_for(t) }
         });
         tools.iter().filter(|t| !INTERNAL.contains(&t.name.as_str()) && category(t) == c).map(shown).max_by_key(|p| open(*p))
             .unwrap_or_else(|| self.categories.get(c.id()).copied().unwrap_or(c.default_empty()))
@@ -710,6 +712,19 @@ mod tests {
         assert_eq!(s.tools.get("arquivos.mover"), Some(&Perm::Never));
         assert_eq!(s.hours, "sempre");
         assert_eq!(Settings::parse(&s.to_json()), s);
+    }
+
+    #[test]
+    fn deleting_a_machine_does_not_make_the_column_look_free() {
+        let mut t = tools();
+        let mut vm = t.iter().find(|x| x.name == "arquivos.lixeira").unwrap().clone();
+        (vm.name, vm.destructive, vm.read_only) = ("vm.apagar".into(), true, false);
+        t.push(vm);
+        let mut s = Settings::default();
+        assert_eq!(s.column(&t, Category::Delete), Perm::Ask, "kalangod always asks for it");
+        // what the person set is shown as it is
+        s.tools.insert("vm.apagar".into(), Perm::Free);
+        assert_eq!(s.column(&t, Category::Delete), Perm::Free);
     }
 
     #[test]

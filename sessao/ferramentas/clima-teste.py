@@ -4,8 +4,8 @@
 Answers /v1/search (one city) and /v1/forecast (clear sky, 19 °C now, the next hours and today's high and low); /search,
 a results page in Bing's markup (the first result's address through Bing's counter, as the real one); /js, a page whose
 text exists only after its script runs — and the script also tries another name for this machine (localhost), which
-the browser's proxy must refuse. Each request's path goes to the log, so a test can check what was asked."""
-import json, sys, datetime
+the browser's proxy must refuse; /mini.gguf, the test model of loja-teste.py (a model comes over HTTP, never from file://). Each request's path goes to the log, so a test can check what was asked."""
+import json, os, sys, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 PORT = int(sys.argv[1])
@@ -17,6 +17,9 @@ class H(BaseHTTPRequestHandler):
         if LOG:
             with open(LOG, "a") as f:
                 f.write(self.path + "\n")
+            if self.path == "/mini.gguf":
+                with open(os.path.join(os.path.dirname(LOG), "loja", "mini.gguf"), "rb") as f:
+                    return self.answer(f.read(), "application/octet-stream")
         if self.path.startswith("/search") and any(w in __import__("urllib.parse").parse.unquote_plus(self.path).lower()
                                                    for w in ("resultado", "placar", "ontem", "último", "ultimo", "venceu", "result")):
             # a result question: the team page first, its summary generic (the score is only inside the page)

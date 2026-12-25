@@ -92,7 +92,7 @@ pub(crate) fn posicao_debug_sempre(nome: &str, w: &gtk::Widget) {
     }
 }
 
-fn medir_depois(nome: &str, w: &gtk::Widget, tentativa: u32) {
+pub(crate) fn medir_depois(nome: &str, w: &gtk::Widget, tentativa: u32) {
     let (nome, w) = (nome.to_string(), w.downgrade());
     glib::timeout_add_local_once(Duration::from_millis(400), move || {
         let Some(w) = w.upgrade() else { return };
@@ -275,6 +275,7 @@ impl Central {
             // (the star is drawn smaller than the glyphs: a 16 px box keeps the names in one column)
             let g = caixa(Orientation::Horizontal, 0, "");
             g.set_size_request(16, 16);
+            g.set_valign(Align::Center);
             let gl: gtk::Widget = if *glifo == "spark" { estrela(12, "#8E8F99").upcast() } else { ui_icon(glifo, "#8E8F99", 16).upcast() };
             gl.set_halign(Align::Center);
             gl.set_valign(Align::Center);

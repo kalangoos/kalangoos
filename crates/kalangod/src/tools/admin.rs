@@ -673,6 +673,18 @@ fn install_reason(what: &str, writes: &[String]) -> String {
     trf("{what}: writes in {folders}", &[("what", what.to_string()), ("folders", writes.iter().map(|w| kalango_i18n::safe_text(w)).collect::<Vec<_>>().join(", "))])
 }
 
+/// The folders of an install that hold a protected path (`~/.local/bin` has VirtualDesk's program): what is in them can
+/// change and nothing new can be made there (`startup::carve`), so she is told before she allows it.
+fn holding_protected(writes: &[std::path::PathBuf], protected: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    writes.iter().filter(|w| protected.iter().any(|p| crate::policy::is_within(p, w))).cloned().collect()
+}
+
+/// Why an allowed install was refused a new file there: the command itself only says "Permission denied".
+fn new_file_refused(only_existing: &[String], errors: &str) -> Option<String> {
+    (!only_existing.is_empty() && errors.contains("Permission denied"))
+        .then(|| trf("In {folder} it can only change the programs already there: creating a new one is refused, because that folder holds a protected program.", &[("folder", only_existing.join(", "))]))
+}
+
 /// The system folders a command or a connector reads, as listed (for what the person is shown). The grants themselves
 /// only come from `agent_landlock`.
 #[cfg(test)]
@@ -770,7 +782,9 @@ fn task_run(c: &Ctx, a: &Value) -> Result<Out, String> {
     let scope = crate::allowlist::cache_scope(&c.rule.name, &write_roots);
     let grant_roots = write_roots.clone();
     let mut unset: &[&str] = &[];
+    let mut only_existing: Vec<String> = Vec::new();
     if let Some(i) = crate::allowlist::installs_for_user(prog, &args, &rh) {
+        only_existing = holding_protected(&i.writes, &protected).iter().map(|w| crate::startup::tilde(w, &rh)).collect();
         let st = c.state.ok_or(tr("not available here"))?;
         let program_folder = |s: &std::path::Path, w: &std::path::Path| s == w || (crate::policy::is_within(s, w) && s.ends_with("bin"));
         let on_path = i.writes.iter().filter(|w| startup.iter().any(|s| program_folder(s, w))).map(|w| crate::startup::tilde(w, &rh)).collect::<Vec<_>>();
@@ -780,7 +794,7 @@ fn task_run(c: &Ctx, a: &Value) -> Result<Out, String> {
             reason: install_reason(i.what, &writes),
             descricao: tr("Runs a command that installs for your user, outside the work folders").into(), efeito: "escreve".into(), reversivel: false,
             criado: 0, prazo_s: 0, exe: c.peer.exe.clone(), decision: None, startup: None, de_fora: false, second_action: None, no_always: true,
-            cartao: Some(json!({"comando": std::iter::once(prog.to_string()).chain(args.iter().cloned()).collect::<Vec<_>>().join(" "), "escreve": writes, "no_path": on_path, "o_que": i.what})),
+            cartao: Some(json!({"comando": std::iter::once(prog.to_string()).chain(args.iter().cloned()).collect::<Vec<_>>().join(" "), "escreve": writes, "no_path": on_path, "so_existentes": only_existing, "o_que": i.what})),
         };
         match st.approvals.request(p, std::time::Duration::from_secs(c.cfg.approval_timeout_s)) {
             crate::approval::Outcome::Approved => {}
@@ -843,6 +857,9 @@ fn task_run(c: &Ctx, a: &Value) -> Result<Out, String> {
     }
     if !limits::private_shm() && (erros.contains("SemLock") || erros.contains("/dev/shm")) {
         v["nota"] = json!(tr("this system runs kalangod without root, so commands get no shared memory (/dev/shm): Python's multiprocessing locks and process pools fail here; use threads, or run it as the person"));
+    }
+    if let Some(n) = new_file_refused(&only_existing, &erros) {
+        v["nota"] = json!(n);
     }
     let resumo = if v["estourou_memoria"] == true { tr("stopped: over the memory limit").to_string() }
         else if v["estourou_tempo"] == true { tr("stopped: over the time limit").to_string() }
@@ -923,6 +940,19 @@ fn points_restore(c: &Ctx, a: &Value) -> Result<Out, String> {
 #[cfg(test)]
 mod install_reason_tests {
     use super::*;
+
+    /// The real protected list has a program in ~/.local/bin: an install there is told that new programs are refused.
+    #[test]
+    fn an_install_says_where_new_programs_are_refused() {
+        let (bin, lib) = (std::path::PathBuf::from("/home/ana/.local/bin"), std::path::PathBuf::from("/home/ana/.local/lib/python3"));
+        let protected = [bin.join("kalango-virtualdesk")];
+        assert_eq!(holding_protected(&[lib.clone(), bin.clone()], &protected), [bin]);
+        assert!(holding_protected(&[lib], &protected).is_empty());
+        let there = ["~/.local/bin".to_string()];
+        assert!(new_file_refused(&there, "ERROR: [Errno 13] Permission denied: 'x'").is_some_and(|n| n.contains("~/.local/bin")));
+        assert_eq!(new_file_refused(&there, "no matching distribution"), None);
+        assert_eq!(new_file_refused(&[], "Permission denied"), None);
+    }
 
     /// The folders an install writes in are written safe on the approval screen.
     #[test]

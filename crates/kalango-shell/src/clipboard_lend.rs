@@ -7,7 +7,8 @@
 //! given back in part: an html without its picture is not what she copied.
 //!
 //! Whether the window took the text is seen by who asks for it, never guessed from the keys: when nobody asks (a program that
-//! pastes with other keys, no field in use) what was there comes back too, and the caller keeps the text.
+//! pastes with other keys, no field in use) what was there comes back too, and the caller keeps the text. But a window that is
+//! stalled pastes when it goes on, and then it must find the text: while it is in use and behind, nothing comes back.
 //!
 //! A Wayland connection and a thread of its own for each paste (ext-data-control-v1, as `clipboard_watch`): nothing here waits
 //! on the thread of the screens.
@@ -34,6 +35,8 @@ const SETTLE: Duration = Duration::from_millis(100);
 const ASKED_WITHIN: Duration = Duration::from_secs(2);
 /// How long without another question until the paste is taken as done (a program may ask more than once).
 const QUIET: Duration = Duration::from_millis(500);
+/// How often it is seen whether the window is stalled.
+const LOOK: Duration = Duration::from_millis(200);
 /// How long what is on the clipboard may take to be read (the program that copied writes it when it can: a picture may be
 /// compressed only then).
 const READ_WITHIN: Duration = Duration::from_secs(3);
@@ -80,15 +83,17 @@ enum Next {
     Done(Lent),
 }
 
-/// From when it was put there (`since`), when it was last asked for, and whether another copy took its place.
-fn next(since: Instant, asked: Option<Instant>, replaced: bool, now: Instant) -> Next {
+/// From when it was put there (`since`), when it was last asked for, when the window was last seen stalled (`behind`), and
+/// whether another copy took its place.
+fn next(since: Instant, asked: Option<Instant>, behind: Option<Instant>, replaced: bool, now: Instant) -> Next {
     if replaced {
         // (read and then replaced: it was pasted; not read: the keys found the other copy)
         return Next::Done(if asked.is_some() { Lent::Pasted } else { Lent::Not(Why::Copied) });
     }
     let (until, then) = match asked {
         Some(t) => (t + QUIET, Lent::Pasted),
-        None => (since + ASKED_WITHIN, Lent::Not(Why::NoTaker)),
+        // (one that goes on has the keys to take first)
+        None => (behind.map_or(since, |b| b + QUIET).max(since + ASKED_WITHIN), Lent::Not(Why::NoTaker)),
     };
     match until.checked_duration_since(now) {
         Some(d) if !d.is_zero() => Next::Wait(d),
@@ -234,14 +239,17 @@ fn read_kind(mut from: impl Read + AsRawFd, until: Instant, left: &AtomicUsize) 
 }
 
 /// Puts `text` in the window in use with `keys` (what presses the paste keys, or says why not), as the head of this file says.
-/// `done` is told once, from another thread, as soon as it is known. The thread goes on for as long as what it put back is on
-/// the clipboard.
-pub fn lend(text: &str, keys: impl FnOnce() -> Result<(), Why> + Send + 'static, done: impl FnOnce(Lent) + Send + 'static) {
+/// `behind` says whether that window is still in use and has yet to take the keys, pressed that long ago. `done` is told once,
+/// from another thread, as soon as it is known. The thread goes on for as long as what it put back is on the clipboard.
+pub fn lend(
+    text: &str, keys: impl FnOnce() -> Result<(), Why> + Send + 'static, behind: impl Fn(Duration) -> bool + Send + 'static,
+    done: impl FnOnce(Lent) + Send + 'static,
+) {
     let text = text.to_string();
     std::thread::spawn(move || {
         let alone = one();
         let (c, l) = match Clipboard::open() {
-            Ok(c) => c.lend(&text, keys, room()),
+            Ok(c) => c.lend(&text, keys, behind, room()),
             Err(e) => (None, Lent::Not(Why::Failed(e))),
         };
         drop(alone);
@@ -294,12 +302,12 @@ impl Clipboard {
     }
 
     /// What became of the text, and who serves what went back (until something else is copied).
-    fn lend(mut self, text: &str, keys: impl FnOnce() -> Result<(), Why>, room: usize) -> (Option<Clipboard>, Lent) {
+    fn lend(mut self, text: &str, keys: impl FnOnce() -> Result<(), Why>, behind: impl Fn(Duration) -> bool, room: usize) -> (Option<Clipboard>, Lent) {
         let was = match self.read(room) {
             Ok(was) => was,
             Err(why) => return (None, Lent::Not(why)),
         };
-        let l = self.paste(text, keys).unwrap_or_else(|e| Lent::Not(Why::Failed(e)));
+        let l = self.paste(text, keys, behind).unwrap_or_else(|e| Lent::Not(Why::Failed(e)));
         match self.give_back(&was) {
             Ok(()) => (Some(self), l),
             // (this connection ended, and took the text with it: another one gives hers back, unless something was copied)
@@ -316,7 +324,7 @@ impl Clipboard {
     }
 
     /// The text on the clipboard and the keys, until it is known whether the window took it.
-    fn paste(&mut self, text: &str, keys: impl FnOnce() -> Result<(), Why>) -> Result<Lent, String> {
+    fn paste(&mut self, text: &str, keys: impl FnOnce() -> Result<(), Why>, behind: impl Fn(Duration) -> bool) -> Result<Lent, String> {
         self.put(lent(text))?;
         let settled = Instant::now() + SETTLE;
         while let Some(d) = settled.checked_duration_since(Instant::now()) {
@@ -332,10 +340,14 @@ impl Clipboard {
         if let Err(why) = keys() {
             return Ok(Lent::Not(why));
         }
+        let mut stalled = None;
         loop {
-            match next(since, self.s.asked, self.s.replaced, Instant::now()) {
+            if self.s.asked.is_none() && !self.s.replaced && behind(since.elapsed()) {
+                stalled = Some(Instant::now());
+            }
+            match next(since, self.s.asked, stalled, self.s.replaced, Instant::now()) {
                 Next::Done(l) => return Ok(l),
-                Next::Wait(d) => self.dispatch(Some(d))?,
+                Next::Wait(d) => self.dispatch(Some(if self.s.asked.is_none() { d.min(LOOK) } else { d }))?,
             }
         }
     }
@@ -451,6 +463,7 @@ mod tests {
     fn what_was_there_comes_back_only_after_the_text_was_read() {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let next = |since, asked, replaced, now| super::next(since, asked, None, replaced, now);
         assert_eq!(next(t0, None, false, at(100)), Next::Wait(Duration::from_millis(1900)));
         assert_eq!(next(t0, None, false, at(2000)), Next::Done(Lent::Not(Why::NoTaker)), "nobody read it");
         // read at 300 ms: back once nobody asked again for a while, and a second question counts again
@@ -462,6 +475,12 @@ mod tests {
         // she copied something meanwhile: it is hers, and nothing is put over it
         assert_eq!(next(t0, Some(at(300)), true, at(400)), Next::Done(Lent::Pasted));
         assert_eq!(next(t0, None, true, at(5000)), Next::Done(Lent::Not(Why::Copied)), "and the window never got the text");
+        // a stalled window: not while it is, nor right after, when it has the keys to take
+        let stalled = |behind, asked, now| super::next(t0, asked, Some(at(behind)), false, at(now));
+        assert_eq!(stalled(4900, None, 5000), Next::Wait(Duration::from_millis(400)));
+        assert_eq!(stalled(4900, None, 5400), Next::Done(Lent::Not(Why::NoTaker)), "it went on, and no field took it");
+        assert_eq!(stalled(4900, Some(at(5000)), 5500), Next::Done(Lent::Pasted));
+        assert_eq!(stalled(100, None, 700), Next::Wait(Duration::from_millis(1300)), "never sooner than the others");
     }
 
     #[test]
@@ -541,7 +560,7 @@ mod with_a_compositor {
 
     fn lend_to(text: &str, keys: impl FnOnce() -> Result<(), Why> + Send + 'static) -> Lent {
         let (tx, rx) = mpsc::channel();
-        lend(text, keys, move |l| tx.send(l).unwrap());
+        lend(text, keys, |_| false, move |l| tx.send(l).unwrap());
         rx.recv_timeout(Duration::from_secs(30)).unwrap()
     }
 
@@ -559,7 +578,9 @@ mod with_a_compositor {
     #[test]
     fn lent_for_real() {
         if std::env::var_os("KALANGO_TESTE_NIRI").is_none() {
-            eprintln!("(sem KALANGO_TESTE_NIRI e um compositor de teste: pulado)");
+            // (straight to the output: the tests' own is shown only for one that fails, and a skipped one passes)
+            let how = if std::env::var_os("GITHUB_ACTIONS").is_some() { "::warning title=Teste pulado::" } else { "" };
+            let _ = writeln!(std::io::stdout(), "{how}lent_for_real (o ditado colado, num compositor de verdade) foi pulado: sem KALANGO_TESTE_NIRI");
             return;
         }
         let now = Duration::ZERO;
@@ -579,11 +600,28 @@ mod with_a_compositor {
         copy(word("dela"), now);
         assert_eq!(lend_unpressed("ninguém cola"), (Lent::Not(Why::NoTaker), true));
         assert_eq!(there(), word("dela"));
+        // a stalled window pastes only when it goes on: the text, and hers is back after that
+        let (tx, rx) = mpsc::channel();
+        let (went_on, seen) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (l, w) = (mpsc::channel(), went_on.clone());
+        let keys = move || {
+            std::thread::spawn(move || {
+                std::thread::sleep(ASKED_WITHIN + Duration::from_secs(2));
+                w.store(true, Ordering::Relaxed);
+                window(tx)().unwrap();
+            });
+            Ok(())
+        };
+        let s = seen.clone();
+        lend("janela travada", keys, move |_| !went_on.load(Ordering::Relaxed) && { s.store(true, Ordering::Relaxed); true }, move |x| l.0.send(x).unwrap());
+        assert_eq!(l.1.recv_timeout(Duration::from_secs(30)).unwrap(), Lent::Pasted);
+        assert!(seen.load(Ordering::Relaxed) && rx.recv_timeout(Duration::from_secs(10)).unwrap() == "janela travada");
+        assert_eq!(there(), word("dela"));
         // another window is in use when the keys were to be pressed
         assert_eq!(lend_to("outra janela", || Err(Why::Elsewhere)), Lent::Not(Why::Elsewhere));
         assert_eq!(there(), word("dela"));
         // it does not fit in what may be held: never touched
-        let (c, l) = Clipboard::open().unwrap().lend("sem lugar", || panic!("keys"), 3);
+        let (c, l) = Clipboard::open().unwrap().lend("sem lugar", || panic!("keys"), |_| false, 3);
         assert!(c.is_none() && l == Lent::Not(Why::Unreadable));
         assert_eq!(there(), word("dela"));
         // the program that copied takes longer than is waited: never touched

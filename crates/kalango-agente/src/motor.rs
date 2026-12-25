@@ -1020,6 +1020,15 @@ fn nothing_to_do_tool() -> Value {
     }})
 }
 
+/// The answer, opening with why what she asked to keep was not kept, unless it already says so: the small model wandered
+/// off (it answered with the date) and she would believe it was kept.
+fn with_keep_failure(answer: String, why: Option<&str>) -> String {
+    match why.map(str::trim).filter(|w| !w.is_empty() && !answer.contains(w)) {
+        Some(w) => format!("{w}.\n\n{answer}"),
+        None => answer,
+    }
+}
+
 /// Whether the engine adds the "no block does that" sentence to the answer: the planner refused, or the request named something
 /// no block reaches and no flow was created; and the model's own answer does not already say it.
 fn adds_no_block_sentence(no_block: bool, unsupported_named: bool, flow_created: bool, answer: &str) -> bool {
@@ -1228,6 +1237,8 @@ pub struct Agent {
     force_conclude: bool,
     /// the person asked to keep something ("lembre que…"): the next turn must call conhecimento.propor
     force_propose: bool,
+    /// why what she asked to keep was not (no Kalango Mind, the memory off): the answer says it, whatever the model wrote
+    keep_failed: Option<String>,
     no_block: bool,
     /// the request named a flow and a service no block reaches, and no flow was created: the answer must say so
     unsupported_named: bool,
@@ -1622,7 +1633,7 @@ impl Agent {
         let style = AnswerStyle::chosen();
         let base_prompt = system_prompt(style, instructions);
         let messages = vec![json!({"role": "system", "content": base_prompt})];
-        Agent { kalangod, model, tools, messages, person_text: String::new(), taint: Default::default(), last_request: String::new(), draft_open: false, draft_nudges: 0, unkept: Default::default(), force_act: false, force_plan: false, force_conclude: false, force_propose: false, no_block: false, unsupported_named: false, flow_created: false, allow_web: true, next_ask: 0, d1_auto_in_request: 0, base_prompt, prompt_template: prompt_template(style).into(), moves: Default::default(), mind_migrated: false, external_at_request: 0, mind_external_at_request: 0, offered_options: Offered::default(), request_chosen: false,
+        Agent { kalangod, model, tools, messages, person_text: String::new(), taint: Default::default(), last_request: String::new(), draft_open: false, draft_nudges: 0, unkept: Default::default(), force_act: false, force_plan: false, force_conclude: false, force_propose: false, keep_failed: None, no_block: false, unsupported_named: false, flow_created: false, allow_web: true, next_ask: 0, d1_auto_in_request: 0, base_prompt, prompt_template: prompt_template(style).into(), moves: Default::default(), mind_migrated: false, external_at_request: 0, mind_external_at_request: 0, offered_options: Offered::default(), request_chosen: false,
             conectores: Vec::new(), conectores_assinatura: Default::default(), desligadas: Vec::new(), conversa: None, autonomia: None, escopo: Escopo::default(), simular: false, buscas_seguidas: 0, resultados_busca: Vec::new(), fontes: String::new(), conferida: false, buscas: 0, consultas: Vec::new(), lidas: 0, plan: Vec::new(), plan_done: 0, nome: None,
             context: context::State::default(), n_ctx, search: false, largest_prompt: 0, tail_note: String::new(),
             trace: crate::traces::Turn::disabled(), trace_conv: crate::traces::Conversation::new(), pasted: PasteMarks::default() }
@@ -2288,6 +2299,7 @@ impl Agent {
         self.force_plan = false;
         self.force_conclude = false;
         self.force_propose = false;
+        self.keep_failed = None;
         self.no_block = false;
         self.unsupported_named = false;
         self.flow_created = false;
@@ -2383,6 +2395,14 @@ impl Agent {
                         let nota = if ok {
                             trf_model("The engine already proposed “{text}” to the person's review queue in Kalango Mind: it is not confirmed. Tell them it waits for their confirmation there; do not propose it again.", &[("text", text)])
                         } else {
+                            // (these two are refused here, in the model's words; the rest is kalangod's answer, for her already)
+                            self.keep_failed = Some(if memoria::anonimo() {
+                                tr("nothing was kept: anonymous mode is on").to_string() // ui
+                            } else if memoria::carregar().is_ok_and(|m| !m.ajustes.ligada) {
+                                tr("nothing was kept: the memory is turned off. Turn it on in Agents center › Memory, then ask again").to_string() // ui
+                            } else {
+                                out.clone()
+                            });
                             trf_model("Proposing “{text}” to Kalango Mind did not work: {error}. Tell the person.", &[("text", text), ("error", out)])
                         };
                         self.messages[0]["content"] = json!(format!("{}\n\n{nota}", self.messages[0]["content"].as_str().unwrap_or("")));
@@ -2543,6 +2563,7 @@ impl Agent {
                 // asked for the call once more)
                 let may_act = !cut && !self.no_block && !self.draft_open && offered.iter().any(|t| acts(&t.name));
                 let unkept = if may_act { self.unkept.at_answer(crate::unkept::promises(request, &answer)) } else { crate::unkept::Next::Answer };
+                answer = with_keep_failure(answer, self.keep_failed.as_deref());
                 self.messages.push(json!({"role": "assistant", "content": answer}));
                 if unkept == crate::unkept::Next::Ask {
                     self.force_act = true;
@@ -3045,6 +3066,15 @@ pub fn screen_text(raw: &str, described: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_answer_says_what_was_not_kept() {
+        let why = "O Kalango Mind não está rodando: nada foi proposto";
+        assert_eq!(super::with_keep_failure("Hoje é sábado.".into(), Some(why)), format!("{why}.\n\nHoje é sábado."));
+        let said = format!("Não deu: {why}.");
+        assert_eq!(super::with_keep_failure(said.clone(), Some(why)), said, "not twice");
+        assert_eq!(super::with_keep_failure("Hoje é sábado.".into(), None), "Hoje é sábado.");
+    }
+
     #[test]
     fn every_changing_tool_asks_kalangod_whether_it_will_ask_and_reading_ones_do_not() {
         assert!(super::may_be_asked_by_kalangod(false), "vm.pastas, vm.copiar_arquivo and arquivos.* all change something");

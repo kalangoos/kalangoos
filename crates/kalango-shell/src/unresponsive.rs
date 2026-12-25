@@ -622,6 +622,10 @@ impl Dialog {
                 eprintln!("debug travado: diagnóstico «{text}»");
             }
             d.diag.set_text(&text);
+            // (the text has its own height: the dialog, centred, moves its buttons)
+            if debug() {
+                crate::central::medir_depois("travado primeiro", d.first.upcast_ref(), 0);
+            }
         });
     }
 

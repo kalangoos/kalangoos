@@ -414,16 +414,17 @@ fn advanced(p: &AgentPrefs) -> Tab {
         let filtros = vec![crate::arquivos::seletor::Filtro::de(tr("Agents' configuration"), &["*.json"])];
         crate::arquivos::seletor::abrir_arquivo(tr("Agents"), tr("Import the agents' configuration"), None, filtros, None, move |path| {
             r.set_visible(true);
-            let v = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).unwrap_or_default();
-            match agent_prefs::import_bundle(&v) {
+            let (from, shown) = (path.to_path_buf(), path.to_path_buf());
+            let r = r.clone();
+            agent_prefs::import_file(from, move |result| match result {
                 Ok(parts) => {
                     r.set_text(tr("Imported: the new configuration counts from the next request (reopen this window to see the settings)."));
                     if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
-                        eprintln!("debug agente-ajustes: importado de {} ({})", path.display(), parts.join(", "));
+                        eprintln!("debug agente-ajustes: importado de {} ({})", shown.display(), parts.join(", "));
                     }
                 }
                 Err(e) => r.set_text(&e),
-            }
+            });
         });
     });
     Tab { body, side }

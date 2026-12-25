@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """KalangoOS · what the Central de Apps reads, for tests (nothing of the person's, nothing from the network):
-usage: loja-teste.py DIR — writes DIR/appstream (a Flatpak remote's catalog, laid out as flatpak's, with icons),
-DIR/dados (the essentials' shelf and a models catalog whose test model is a local file, DIR/mini.gguf).
+usage: loja-teste.py DIR PORT — writes DIR/appstream (a Flatpak remote's catalog, laid out as flatpak's, with icons),
+DIR/dados (the essentials' shelf and a models catalog whose test model is DIR/mini.gguf, served by clima-teste.py at PORT).
 The shell reads them with KALANGO_LOJA_APPSTREAM=DIR/appstream and KALANGO_LOJA_DADOS=DIR/dados; installs go to the
 flatpak stand-in (flatpak-teste, which already has org.exemplo.Fotos)."""
 import json
@@ -53,7 +53,7 @@ models = [
     {"id": "lfm3-1.7b", "nome": "LFM3 1.7B", "descricao": "conversa, ferramentas e código", "tipo": "texto",
      "arquivos": [{"url": "file:///nao/baixar", "nome": "LFM3-1.7B-Q4_K_M.gguf", "bytes": 1099627808}]},
     {"id": "teste-mini", "nome": "Teste Mini", "descricao": "modelo de teste (local)", "tipo": "texto",
-     "arquivos": [{"url": "file://" + mini, "nome": "teste-mini.gguf", "bytes": os.path.getsize(mini)}]},
+     "arquivos": [{"url": f"http://127.0.0.1:{sys.argv[2]}/mini.gguf", "nome": "teste-mini.gguf", "bytes": os.path.getsize(mini)}]},
     {"id": "teste-grande", "nome": "Teste Grande", "descricao": "maior que qualquer GPU", "tipo": "texto",
      "arquivos": [{"url": "file:///nao/baixar", "nome": "teste-grande.gguf", "bytes": 900_000_000_000}]},
 ]

@@ -17,6 +17,8 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
 - **`kalango-shell pedir`:** deixa o pedido escrito, e só a pessoa envia.
 - **Terminal:** copiar sem nada selecionado não esvazia a área de transferência.
 - **Pacotes:** um pacote mantido na versão aparece como instalado.
+- **Ditado:** uma janela travada não perde as palavras ditas nem cola o texto errado.
+- **Conectores:** um nome reservado é recusado com o motivo.
 - **Instalador:** "Instalar no espaço livre" usa só o trecho do disco sem partição, com uma partição de inicialização
   própria; as que já existem ficam como estão. É a escolha inicial quando há espaço livre. E "ao lado de outro sistema"
   não erra mais a partição nova num disco com a numeração incompleta, o que podia formatar uma da pessoa.
