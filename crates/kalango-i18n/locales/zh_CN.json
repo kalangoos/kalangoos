@@ -6586,5 +6586,6 @@
  "{size} free · the partitions there stay as they are": "{size} 可用 · 现有分区保持不变",
  "the free space on this disk changed: go back and choose again": "此磁盘的可用空间已改变：请返回并重新选择",
  "using the free space on the {disk}": "正在使用 {disk} 的可用空间",
- "the new partition {partition} did not appear where it should: nothing was formatted": "新分区 {partition} 没有出现在应有的位置：未格式化任何内容"
+ "the new partition {partition} did not appear where it should: nothing was formatted": "新分区 {partition} 没有出现在应有的位置：未格式化任何内容",
+ "data · {size} free": "数据 · {size} 可用"
 }

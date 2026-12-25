@@ -6586,5 +6586,6 @@
  "{size} free · the partitions there stay as they are": "{size} livres · as partições que já existem ficam como estão",
  "the free space on this disk changed: go back and choose again": "o espaço livre deste disco mudou: volte e escolha de novo",
  "using the free space on the {disk}": "usando o espaço livre do {disk}",
- "the new partition {partition} did not appear where it should: nothing was formatted": "a partição nova {partition} não apareceu onde devia: nada foi formatado"
+ "the new partition {partition} did not appear where it should: nothing was formatted": "a partição nova {partition} não apareceu onde devia: nada foi formatado",
+ "data · {size} free": "dados · {size} livres"
 }

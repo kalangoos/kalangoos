@@ -856,7 +856,10 @@ impl Instalador {
             let s = match &d.system {
                 Some(sys) => trf("has {system}", &[("system", sys.clone())]),
                 None if d.partitions.is_empty() => tr("empty").to_string(),
-                None => tr("data · will not be touched").to_string(),
+                None => match d.room() {
+                    Some(f) => trf("data · {size} free", &[("size", discos::human(f.bytes()))]),
+                    None => tr("data · will not be touched").to_string(),
+                },
             };
             col.append(&rotulo(&s, "inst-sub"));
             c.append(&col);
@@ -895,7 +898,9 @@ impl Instalador {
             s.set_text(&trf("removes everything on the {disk}", &[("disk", d.title())]));
         }
         let livre = d.room();
-        self.modo_livre.parent().map(|p| p.set_visible(livre.is_some()));
+        if let Some(row) = self.modo_livre.parent() {
+            row.set_visible(livre.is_some());
+        }
         if let (Some(f), Some(s)) = (livre, self.modo_livre.next_sibling().and_downcast::<gtk::Label>()) {
             s.set_text(&trf("{size} free · the partitions there stay as they are", &[("size", discos::human(f.bytes()))]));
         }
