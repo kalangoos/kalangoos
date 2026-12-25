@@ -6581,5 +6581,10 @@
  "Nothing has been done yet.": "Es wurde noch nichts getan.",
  "Do it now": "Jetzt ausführen",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "Auf dem Computer wurde nichts getan: Ich habe keine Aktion für diese Anfrage gefunden. Formulieren Sie sie anders.",
- "There is nothing left to do from that answer. Ask again.": "Aus dieser Antwort ist nichts mehr zu tun. Fragen Sie erneut."
+ "There is nothing left to do from that answer. Ask again.": "Aus dieser Antwort ist nichts mehr zu tun. Fragen Sie erneut.",
+ "Install in the free space": "Im freien Speicherplatz installieren",
+ "{size} free · the partitions there stay as they are": "{size} frei · die vorhandenen Partitionen bleiben, wie sie sind",
+ "the free space on this disk changed: go back and choose again": "der freie Platz auf diesem Datenträger hat sich geändert: Gehen Sie zurück und wählen Sie erneut",
+ "using the free space on the {disk}": "freier Platz auf {disk} wird verwendet",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "die neue Partition {partition} ist nicht an der erwarteten Stelle erschienen: Es wurde nichts formatiert"
 }

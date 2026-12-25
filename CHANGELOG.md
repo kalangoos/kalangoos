@@ -13,6 +13,9 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
   Em Configurações › Sistema › Sobre, a placa mostra o driver em uso e tem o botão de instalar.
 - **Kalango Remote:** sai o `default_net`, que não tem licença.
 - **Agente:** quando a resposta só promete fazer algo e nada foi feito, a conversa diz isso e oferece "Fazer agora".
+- **Instalador:** "Instalar no espaço livre" usa só o trecho do disco sem partição, com uma partição de inicialização
+  própria; as que já existem ficam como estão. É a escolha inicial quando há espaço livre. E "ao lado de outro sistema"
+  não erra mais a partição nova num disco com a numeração incompleta, o que podia formatar uma da pessoa.
 
 ## [0.1.3] — 2026-12-23
 
