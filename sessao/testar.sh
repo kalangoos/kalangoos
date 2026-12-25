@@ -22,7 +22,11 @@ set -u
 ulimit -c unlimited
 cd "$(dirname "$0")/.."
 ROOT=$PWD
+# the programs the checks call are the ones of the session (rodar.sh builds them with this profile)
+BIN="$ROOT/target/${KALANGO_PERFIL:-sessao}"
 DISP=:${KALANGO_TESTE_DISPLAY:-77}
+# the local stand-in for the weather and the web pages (another one for each session at the same time)
+PORTA=${KALANGO_TESTE_PORTA:-18766}
 OUT=$(mktemp -d /tmp/kalango-teste-XXXX)
 N="${KALANGO_NIRI:-$ROOT/poc/.deps/src/niri/target/release/niri}"
 fail=0
@@ -97,17 +101,20 @@ PY
 mkdir -p "$X/pam"
 printf '#!/bin/sh\nread -r senha\n[ "$senha" = "kalango-teste" ]\n' > "$X/pam/confere.sh"; chmod +x "$X/pam/confere.sh"
 printf 'auth required pam_exec.so expose_authtok quiet %s\naccount required pam_permit.so\n' "$X/pam/confere.sh" > "$X/pam/kalango-bloqueio"
-/usr/bin/python3 "$ROOT/sessao/ferramentas/clima-teste.py" 18766 "$OUT/clima.log" &
+/usr/bin/python3 "$ROOT/sessao/ferramentas/clima-teste.py" $PORTA "$OUT/clima.log" &
 CLIMA=$!
 mkdir -p "$X/area"
 # the App Center's catalog, shelf and models (§104): the test's own, nothing from the network
-/usr/bin/python3 "$ROOT/sessao/ferramentas/loja-teste.py" "$OUT/loja" >/dev/null
+/usr/bin/python3 "$ROOT/sessao/ferramentas/loja-teste.py" "$OUT/loja" "$PORTA" >/dev/null
 # another system "on the disk" for the first use: an Ubuntu with this person's folders and a Firefox profile
 OUTRO="$OUT/outro-sistema"; EU=$(id -un)
 mkdir -p "$OUTRO/etc" "$OUTRO/home/$EU/Documentos" "$OUTRO/home/$EU/Imagens" "$OUTRO/home/$EU/.mozilla/firefox"
 printf 'NAME="Ubuntu"\nVERSION="24.04"\n' > "$OUTRO/etc/os-release"; echo "carta" > "$OUTRO/home/$EU/Documentos/carta.txt"
 printf '[Profile0]\nPath=abc.default\n' > "$OUTRO/home/$EU/.mozilla/firefox/profiles.ini"
-env KALANGO_POLKIT_BUS=session KALANGO_POLKIT_HELPER="$ROOT/sessao/ferramentas/polkit-helper-teste" KALANGO_POLKIT_LOG="$OUT/polkit/polkit.log" KALANGO_SELETOR_INICIO="$OUT/seletor" XDG_CURRENT_DESKTOP=KalangoOS XDG_DESKTOP_PORTAL_DIR="$ROOT/sessao/dist/share/xdg-desktop-portal/portals" XDG_CONFIG_DIRS="$ROOT/sessao/dist/etc/xdg:/etc/xdg" GDK_DEBUG=portals GTK_USE_PORTAL=1 KALANGO_MIDIA_TESTE="$OUT/midia" KALANGO_MIDIA_DESTINO="$X/area/Imagens" KALANGO_BLUEZ_BUS=session KALANGO_NM_BUS=session KALANGO_DISCO_TESTE="$OUT/disco-livre" KALANGO_FLATPAK="$ROOT/sessao/ferramentas/flatpak-teste" KALANGO_FLATPAK_ESTADO="$OUT/flatpak.json" KALANGO_FLATPAK_LOG="$OUT/flatpak.log" KALANGO_LOJA_APPSTREAM="$OUT/loja/appstream" KALANGO_LOJA_DADOS="$OUT/loja/dados" KALANGOD_IMPORTAR_RAIZ="$OUTRO" KALANGO_PACTL="$ROOT/sessao/ferramentas/pactl-teste" KALANGO_PACTL_LOG="$OUT/pactl.log" KALANGO_PACTL_ESTADO="$OUT/pactl.estado" DISPLAY="$DISP" WAYLAND_DISPLAY= XMODIFIERS=@im=none KALANGO_SHELL_DEBUG=1 KALANGO_TESTE_COPIA_LENTA=8000000 KALANGO_MEMORIA_CHAVEIRO=nao KALANGO_COFRE=arquivo KALANGO_AREA_TESTE="$X/area" KALANGO_PACKAGEKIT_BUS=session KALANGO_NMCLI="$ROOT/sessao/ferramentas/nmcli-teste.py" KALANGO_NMCLI_ESTADO="$OUT/nmcli.json" KALANGO_BLUETOOTHCTL="$ROOT/sessao/ferramentas/bluetoothctl-teste.py" KALANGO_BLUETOOTHCTL_ESTADO="$OUT/bluetoothctl.json" KALANGO_GST="$ROOT/sessao/ferramentas/gst-teste" KALANGO_GST_LOG="$OUT/gst.log" KALANGO_CAPTURA_DESTINO="$OUT/capturas" KALANGO_PW_DUMP="$ROOT/sessao/ferramentas/pw-dump-teste" KALANGO_WPCTL="$ROOT/sessao/ferramentas/wpctl-teste" KALANGO_PW_CLI="$ROOT/sessao/ferramentas/pw-cli-teste" KALANGO_PW_RECORD="$ROOT/sessao/ferramentas/pw-record-teste" KALANGO_PW_ESTADO="$OUT/pipewire.json" KALANGO_PW_FILTRO="$ROOT/sessao/ferramentas/pipewire-teste" KALANGO_SONS=nao KALANGO_POWERPROFILESCTL="$ROOT/sessao/ferramentas/powerprofilesctl-teste" KALANGO_UPOWER="$ROOT/sessao/ferramentas/upower-teste" KALANGO_ENERGIA_ESTADO="$OUT/energia.json" KALANGO_POWER_SUPPLY="$OUT/power_supply" KALANGO_ACPI_LID="$OUT/lid" KALANGO_MINUTO_MS=4000 KALANGO_CLIMA_URL=http://127.0.0.1:18766 KALANGOD_BUSCA_URL=http://127.0.0.1:18766/search KALANGO_MUSICA="$X/area/Música" KALANGO_DISCOS_TESTE="$OUT/discos.json" KALANGO_DISCOS_LOG="$OUT/discos.log" KALANGO_DISCOS_TESTE_STATS="$OUT/discos.stats" KALANGO_LPSTAT="$ROOT/sessao/ferramentas/lpstat-teste" KALANGO_LP="$ROOT/sessao/ferramentas/lp-teste" KALANGO_LP_LOG="$OUT/impressao.log" KALANGO_PAM_DIR="$X/pam" \
+# (the installer and the login screen are not part of the session: rodar.sh does not build them)
+PKG_CONFIG_PATH="$ROOT/poc/.deps/root/usr/lib/x86_64-linux-gnu/pkgconfig" cargo build --profile "${KALANGO_PERFIL:-sessao}" -q -p kalango-instalador -p kalango-entrada || exit 1
+# (KALANGO_TECLADO=us: the keyboard Xvfb has; with another one "/" typed by xdotool arrives as ";")
+env KALANGO_TECLADO=us KALANGO_POLKIT_BUS=session KALANGO_POLKIT_HELPER="$ROOT/sessao/ferramentas/polkit-helper-teste" KALANGO_POLKIT_LOG="$OUT/polkit/polkit.log" KALANGO_SELETOR_INICIO="$OUT/seletor" XDG_CURRENT_DESKTOP=KalangoOS XDG_DESKTOP_PORTAL_DIR="$ROOT/sessao/dist/share/xdg-desktop-portal/portals" XDG_CONFIG_DIRS="$ROOT/sessao/dist/etc/xdg:/etc/xdg" GDK_DEBUG=portals GTK_USE_PORTAL=1 KALANGO_MIDIA_TESTE="$OUT/midia" KALANGO_MIDIA_DESTINO="$X/area/Imagens" KALANGO_BLUEZ_BUS=session KALANGO_NM_BUS=session KALANGO_DISCO_TESTE="$OUT/disco-livre" KALANGO_FLATPAK="$ROOT/sessao/ferramentas/flatpak-teste" KALANGO_FLATPAK_ESTADO="$OUT/flatpak.json" KALANGO_FLATPAK_LOG="$OUT/flatpak.log" KALANGO_LOJA_APPSTREAM="$OUT/loja/appstream" KALANGO_LOJA_DADOS="$OUT/loja/dados" KALANGOD_IMPORTAR_RAIZ="$OUTRO" KALANGO_PACTL="$ROOT/sessao/ferramentas/pactl-teste" KALANGO_PACTL_LOG="$OUT/pactl.log" KALANGO_PACTL_ESTADO="$OUT/pactl.estado" DISPLAY="$DISP" WAYLAND_DISPLAY= XMODIFIERS=@im=none KALANGO_SHELL_DEBUG=1 KALANGO_TESTE_COPIA_LENTA=8000000 KALANGO_MEMORIA_CHAVEIRO=nao KALANGO_COFRE=arquivo KALANGO_AREA_TESTE="$X/area" KALANGO_PACKAGEKIT_BUS=session KALANGO_NMCLI="$ROOT/sessao/ferramentas/nmcli-teste.py" KALANGO_NMCLI_ESTADO="$OUT/nmcli.json" KALANGO_BLUETOOTHCTL="$ROOT/sessao/ferramentas/bluetoothctl-teste.py" KALANGO_BLUETOOTHCTL_ESTADO="$OUT/bluetoothctl.json" KALANGO_GST="$ROOT/sessao/ferramentas/gst-teste" KALANGO_GST_LOG="$OUT/gst.log" KALANGO_CAPTURA_DESTINO="$OUT/capturas" KALANGO_PW_DUMP="$ROOT/sessao/ferramentas/pw-dump-teste" KALANGO_WPCTL="$ROOT/sessao/ferramentas/wpctl-teste" KALANGO_PW_CLI="$ROOT/sessao/ferramentas/pw-cli-teste" KALANGO_PW_RECORD="$ROOT/sessao/ferramentas/pw-record-teste" KALANGO_PW_ESTADO="$OUT/pipewire.json" KALANGO_PW_FILTRO="$ROOT/sessao/ferramentas/pipewire-teste" KALANGO_SONS=nao KALANGO_POWERPROFILESCTL="$ROOT/sessao/ferramentas/powerprofilesctl-teste" KALANGO_UPOWER="$ROOT/sessao/ferramentas/upower-teste" KALANGO_ENERGIA_ESTADO="$OUT/energia.json" KALANGO_POWER_SUPPLY="$OUT/power_supply" KALANGO_ACPI_LID="$OUT/lid" KALANGO_MINUTO_MS=4000 KALANGO_CLIMA_URL=http://127.0.0.1:$PORTA KALANGOD_BUSCA_URL=http://127.0.0.1:$PORTA/search KALANGO_MUSICA="$X/area/Música" KALANGO_DISCOS_TESTE="$OUT/discos.json" KALANGO_DISCOS_LOG="$OUT/discos.log" KALANGO_DISCOS_TESTE_STATS="$OUT/discos.stats" KALANGO_LPSTAT="$ROOT/sessao/ferramentas/lpstat-teste" KALANGO_LP="$ROOT/sessao/ferramentas/lp-teste" KALANGO_LP_LOG="$OUT/impressao.log" KALANGO_PAM_DIR="$X/pam" \
     XDG_DATA_HOME="$X/data" XDG_CONFIG_HOME="$X/config" XDG_STATE_HOME="$X/state" XDG_CACHE_HOME="$X/cache" \
     KALANGO_MODELO="$MODELO" KALANGO_MODELOS="$MODELOS" KALANGO_GRAVADOR="$ROOT/sessao/ferramentas/gravador-teste.sh" KALANGO_TESTE_FALA="$FALA" \
     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json LIBGL_ALWAYS_SOFTWARE=1 \
@@ -118,6 +125,8 @@ for _ in $(seq 90); do grep -q pronto "$T/shell.log" 2>/dev/null && break; sleep
 SOCK=$(grep -ao "niri.wayland-[0-9]*\.[0-9]*\.sock" "$T/niri.log" | head -1)
 export NIRI_SOCKET="$XDG_RUNTIME_DIR/$SOCK" DISPLAY="$DISP"
 W=$(xdotool search --name "^niri$" | head -1)
+# (its size, for every section: one run by itself does not go through the one that first asked)
+read -r OW OH < <(xdotool getwindowgeometry "$W" | awk '/Geometry/ {split($2, a, "x"); print a[1], a[2]}')
 xdotool windowfocus --sync "$W"
 xdotool mousemove --window "$W" 640 400
 sleep 0.5
@@ -127,6 +136,14 @@ if [ -n "${KALANGO_TESTE_CAPTURA:-}" ]; then
   sleep 25
   "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-area.png" >/dev/null
   sleep 0.5
+fi
+
+# only some sections (KALANGO_TESTE_PARTES="26 27"; `sessao/ferramentas/partes-teste.py sessao/testar.sh` lists them)
+if [ -n "${KALANGO_TESTE_PARTES:-}" ]; then
+  python3 sessao/ferramentas/partes-teste.py sessao/testar.sh "$KALANGO_TESTE_PARTES" > "$OUT/partes.sh" || exit 2
+  . "$OUT/partes.sh"
+  terminou=1
+  exit $fail
 fi
 
 # 1. typing in the command bar (Alt is Mod in a nested niri)
@@ -148,6 +165,48 @@ abrir_ed() { "$N" msg action spawn -- "$T/kalango-shell" editor "$@"; }
 # where an app's window is on the screen, and where a widget is in its window (the shell logs it)
 janela_app() { "$N" msg -j windows | python3 -c 'import json,sys; l=[w for w in json.load(sys.stdin) if w["app_id"]==sys.argv[1]][0]["layout"]; print(int(l["tile_pos_in_workspace_view"][0]+l["window_offset_in_tile"][0]), int(l["tile_pos_in_workspace_view"][1]+l["window_offset_in_tile"][1]))' "$1"; }
 lugar() { grep -a "debug central: $1 em" "$T/shell.log" | tail -1 | awk '{print $(NF-1), $NF}'; }
+janela_central() { "$N" msg -j windows | python3 -c 'import json,sys; l=[w for w in json.load(sys.stdin) if w["app_id"]=="os.kalango.Agentes"][0]["layout"]; print(int(l["tile_pos_in_workspace_view"][0]+l["window_offset_in_tile"][0]), int(l["tile_pos_in_workspace_view"][1]+l["window_offset_in_tile"][1]))'; }
+# Waits for something while she answers "Permitir uma vez" to each question of the conversation that shows up (opening what a
+# search found is asked one by one: SEGURANCA.md, #78). permitir_ate <seconds> <condition>
+permitir_ate() {
+  local seen end jx jy x y n
+  seen=${PERMITIDOS:-0}; end=$(($(date +%s) + $1))
+  until eval "$2"; do
+    [ "$(date +%s)" -ge "$end" ] && return 1
+    n=$(grep -ac "debug central: pedido uma-vez em" "$T/shell.log")
+    if [ "$n" -gt "$seen" ]; then
+      seen=$n; sleep 0.5
+      read -r jx jy < <(janela_central); read -r x y < <(lugar "pedido uma-vez")
+      [ -n "$x" ] && xdotool mousemove --window "$W" $((jx + x)) $((jy + y)) click 1
+    fi
+    sleep 0.5
+  done
+}
+# A request typed by the person in a new conversation of the agents center. What `pedir` and `conversar` hand over is
+# another program's text, not hers (since #78): every action it names is asked, even in a column set to "livre".
+digitar_pedido() {
+  local before seen jx jy x y
+  before=$(grep -ac "debug central: conversa começou" "$T/shell.log")
+  seen=$(grep -ac "debug central: nova conversa texto em" "$T/shell.log")
+  "$N" msg action spawn -- "$T/kalango-shell" central conversas
+  for _ in $(seq 10); do [ "$(grep -ac "debug central: nova conversa texto em" "$T/shell.log")" -gt "$seen" ] && break; sleep 0.3; done
+  sleep 0.8
+  read -r jx jy < <(janela_central)
+  # (opened on the last conversation: its button starts a new one)
+  if [ "$(grep -ac "debug central: nova conversa texto em" "$T/shell.log")" -le "$seen" ]; then
+    read -r x y < <(lugar "nova conversa botao")
+    xdotool mousemove --window "$W" $((jx + x)) $((jy + y)) click 1
+    for _ in $(seq 20); do [ "$(grep -ac "debug central: nova conversa texto em" "$T/shell.log")" -gt "$seen" ] && break; sleep 0.3; done
+    sleep 0.5
+  fi
+  read -r x y < <(lugar "nova conversa texto")
+  xdotool mousemove --window "$W" $((jx + x)) $((jy + y)) click 1
+  sleep 0.4
+  xdotool type --window "$W" --delay 30 "$1"
+  xdotool key --window "$W" Return
+  for _ in $(seq 20); do [ "$(grep -ac "debug central: conversa começou" "$T/shell.log")" -gt "$before" ] && return; sleep 0.3; done
+  echo "  (digitar_pedido: a conversa não começou)"
+}
 # a banner (niri's "Screenshot captured" after each capture) lies over the top of the window for 6 s: wait it out
 sem_avisos() { for _ in $(seq 40); do [ "$(grep -a "debug aviso: [0-9]* na tela" "$T/shell.log" | tail -1 | grep -o "[0-9]* na tela")" = "0 na tela" ] && return 0
   grep -aq "debug aviso: [0-9]* na tela" "$T/shell.log" || return 0; sleep 0.25; done; }
@@ -353,6 +412,7 @@ ok "o seletor sugere o arranjo mais usado com estes apps e \"Aplicar\" o refaz" 
 
 # 9. dictation: the microphone records, the second click stops it, the local voice model writes the
 #    sentence in the composer (the side bar from item 4 is still open in Agent mode)
+# (needs 4)
 xdotool key --window "$W" alt+g
 sleep 1.5
 xdotool key --window "$W" alt+g
@@ -366,6 +426,7 @@ grep -a "debug voz" "$T/shell.log" | tail -2 | sed 's/^/  (/; s/$/)/'
 ok "o microfone grava e o modelo de voz local escreve a fala no compositor" 'grep -a "debug voz" "$T/shell.log" | tail -1 | grep -i "livre" | grep -qi "disco principal"'
 
 # 10. opening the agent permissions (settings button) changes nothing by itself
+# (needs 4)
 # 4b. the power menu shows the agent at work while it runs
 # 4c. with "wait for it to finish" on, shutting down waits for the agent and happens when it ends
 # 11. the command bar takes the focused window as context ("Janela: <app>") and searches files by name
@@ -827,6 +888,7 @@ sleep 0.5
 
 # 25. agents center: opens as the Agents app (its own app id, the dock and Alt+Tab know it), with the tasks that ended
 #     in this session (the agent requests of the checks above)
+# (needs 4)
 "$N" msg action spawn -- "$T/kalango-shell" central
 for _ in $(seq 20); do grep -aq "debug central: aberta" "$T/shell.log" && break; sleep 0.3; done
 sleep 1.5
@@ -849,7 +911,7 @@ read -r PX PY < <(lugar pausar)
 xdotool mousemove --window "$W" $((JX + PX)) $((JY + PY)) click 1
 for _ in $(seq 30); do ultima_perm | grep -q "pausado true" && break; sleep 0.3; done
 RECUSA=$(echo '"Quanto espaço livre tem no disco?"' | env LANGUAGE=pt_BR XDG_CONFIG_HOME="$X/config" XDG_STATE_HOME="$X/state" XDG_DATA_HOME="$X/data" \
-    KALANGOD_SOCKET="$T/mcp.sock" KALANGO_MODELO="$MODELO" KALANGO_MODELOS="$MODELOS" timeout 120 "$ROOT/target/release/kalango-agente" --json 2>/dev/null | grep '"tipo":"erro"')
+    KALANGOD_SOCKET="$T/mcp.sock" KALANGO_MODELO="$MODELO" KALANGO_MODELOS="$MODELOS" timeout 120 "$BIN/kalango-agente" --json 2>/dev/null | grep '"tipo":"erro"')
 ok "Permissões: pausado, o agente recusa trabalho novo dizendo por quê" 'ultima_perm | grep -q "pausado true" && echo "$RECUSA" | grep -q "pausado"'
 # resumes (the same button)
 xdotool mousemove --window "$W" $((JX + PX)) $((JY + PY)) click 1
@@ -857,8 +919,11 @@ for _ in $(seq 30); do ultima_perm | grep -q "pausado false" && break; sleep 0.3
 "$N" msg action close-window
 sleep 0.8
 
-# 27. agents center › memory: a request typed in its field ("lembre que…") makes the agent remember it (what the person
-#     said), the list shows it at once, and the trash button forgets it
+# 27. agents center › memory: without Kalango Mind running, "lembre que…" keeps nothing and the answer says so and how to
+#     turn it on (since the Mind, the agent no longer writes memoria.json: it proposes to the Mind's review queue); a
+#     memory kept before the Mind is still listed, and the trash button forgets it
+mkdir -p "$X/data/kalango"
+printf '{"proximo": 2, "lembrancas": [{"id": 1, "texto": "Prefere café sem açúcar", "categoria": "preferencias", "origem": "voce", "criado": 1, "atualizado": 1}]}' > "$X/data/kalango/memoria.json"
 "$N" msg action spawn -- "$T/kalango-shell" central memoria
 for _ in $(seq 40); do grep -aq "debug central: busca em" "$T/shell.log" && break; sleep 0.3; done
 sleep 0.8
@@ -869,15 +934,18 @@ xdotool mousemove --window "$W" $((JX + BX)) $((JY + BY)) click 1
 sleep 0.4
 xdotool type --window "$W" --delay 40 "lembre que eu prefiro respostas curtas"
 xdotool key --window "$W" Return
-for _ in $(seq 150); do ultima_mem | grep -q "(1 lembranças" && break; sleep 0.5; done
-ok "Memória: o pedido no campo vira uma lembrança (você disse) e aparece na lista" 'ultima_mem | grep -q "(1 lembranças" && python3 -c "import json,sys; l=json.load(open(sys.argv[1]))[\"lembrancas\"]; sys.exit(not (len(l)==1 and l[0][\"origem\"]==\"voce\" and \"curt\" in l[0][\"texto\"].lower()))" "$X/data/kalango/memoria.json"'
+resposta_da_memoria() { grep -hs '"tipo":"resposta"' "$X"/data/kalango/conversas/*/eventos.jsonl | grep -a "nada foi guardado" | grep -q "Abrir o Kalango Mind"; }
+for _ in $(seq 150); do resposta_da_memoria && break; sleep 0.5; done
+ok "Memória: sem o Kalango Mind, “lembre que…” diz que nada foi guardado e como ligá-lo" 'resposta_da_memoria && ! grep -qi "curt" "$X/data/kalango/memoria.json"'
+ok "Memória: uma lembrança de antes do Kalango Mind aparece na lista" 'ultima_mem | grep -q "(1 lembranças"'
 # the agent bar opened for the request: closed, so nothing covers the list
 "$N" msg action spawn -- "$T/kalango-shell" lateral agente
 sleep 1.2
+read -r JX JY < <(janela_central)
 read -r AX AY < <(grep -a "debug central: apagar lembrança" "$T/shell.log" | tail -1 | awk '{print $(NF-1), $NF}')
 xdotool mousemove --window "$W" $((JX + AX)) $((JY + AY)) click 1
 for _ in $(seq 30); do ultima_mem | grep -q "(0 lembranças" && break; sleep 0.3; done
-ok "Memória: a lixeira esquece a lembrança" 'ultima_mem | grep -q "(0 lembranças" && ! grep -qi "curt" "$X/data/kalango/memoria.json"'
+ok "Memória: a lixeira esquece a lembrança" 'ultima_mem | grep -q "(0 lembranças" && ! grep -qi "café" "$X/data/kalango/memoria.json"'
 "$N" msg action close-window
 sleep 0.8
 
@@ -919,11 +987,12 @@ sleep 0.8
 # 29. agents center › timeline: the agent moves a file (in the test area; writing set to "free" for it), the timeline
 #     shows the move as reversible, and its "Desfazer" (approved like any system change) puts the file back
 AG() { env LANGUAGE=pt_BR XDG_CONFIG_HOME="$X/config" XDG_STATE_HOME="$X/state" XDG_DATA_HOME="$X/data" KALANGOD_SOCKET="$T/mcp.sock" \
-    KALANGO_MODELO="$MODELO" KALANGO_MODELOS="$MODELOS" KALANGO_MEMORIA_CHAVEIRO=nao "$ROOT/target/release/kalango-agente" "$@"; }
+    KALANGO_MODELO="$MODELO" KALANGO_MODELOS="$MODELOS" KALANGO_MEMORIA_CHAVEIRO=nao "$BIN/kalango-agente" "$@"; }
 AG coluna escrever livre
-mkdir -p "$X/area/pasta"; echo "relatório" > "$X/area/relatorio.txt"
-"$N" msg action spawn -- "$T/kalango-shell" pedir Mova o arquivo "$X/area/relatorio.txt" para "$X/area/pasta/relatorio.txt"
-for _ in $(seq 120); do [ -e "$X/area/pasta/relatorio.txt" ] && break; sleep 1; done
+# (in a folder where the agents work: kalangod asks by itself for a change anywhere else in the home)
+mkdir -p "$X/area/Documentos/pasta"; echo "relatório" > "$X/area/Documentos/relatorio.txt"
+digitar_pedido "Mova o arquivo $X/area/Documentos/relatorio.txt para $X/area/Documentos/pasta/relatorio.txt"
+for _ in $(seq 120); do [ -e "$X/area/Documentos/pasta/relatorio.txt" ] && break; sleep 1; done
 "$N" msg action spawn -- "$T/kalango-shell" central linha
 for _ in $(seq 40); do grep -aq "debug central: desfazer registro" "$T/shell.log" && break; sleep 0.3; done
 sleep 0.8
@@ -931,10 +1000,10 @@ read -r JX JY < <("$N" msg -j windows | python3 -c 'import json,sys; l=[w for w 
 read -r DX DY < <(grep -a "debug central: desfazer registro" "$T/shell.log" | tail -1 | awk '{print $(NF-1), $NF}')
 xdotool mousemove --window "$W" $((JX + DX)) $((JY + DY)) click 1
 # the undo waits for approval: approved from here (another process, as on the approval screen)
-for _ in $(seq 40); do PID_AP=$(KALANGOD_SOCKET="$T/mcp.sock" "$ROOT/target/release/kalangod" pendentes 2>/dev/null | grep "linha_do_tempo.desfazer" | head -1 | grep -o "^#[0-9]*" | tr -d '#'); [ -n "$PID_AP" ] && break; sleep 0.3; done
-[ -n "$PID_AP" ] && KALANGOD_SOCKET="$T/mcp.sock" "$ROOT/target/release/kalangod" aprovar "$PID_AP" >/dev/null 2>&1
+for _ in $(seq 40); do PID_AP=$(KALANGOD_SOCKET="$T/mcp.sock" "$BIN/kalangod" pendentes 2>/dev/null | grep "linha_do_tempo.desfazer" | head -1 | grep -o "^#[0-9]*" | tr -d '#'); [ -n "$PID_AP" ] && break; sleep 0.3; done
+[ -n "$PID_AP" ] && KALANGOD_SOCKET="$T/mcp.sock" "$BIN/kalangod" aprovar "$PID_AP" >/dev/null 2>&1
 for _ in $(seq 40); do grep -a "debug central: linha do tempo (" "$T/shell.log" | tail -1 | grep -q "1 desfeitas" && break; sleep 0.5; done
-ok "Linha do tempo: o Desfazer da ação do agente devolve o arquivo (com aprovação)" '[ -e "$X/area/relatorio.txt" ] && [ ! -e "$X/area/pasta/relatorio.txt" ] && grep -a "debug central: linha do tempo (" "$T/shell.log" | tail -1 | grep -q "1 desfeitas"'
+ok "Linha do tempo: o Desfazer da ação do agente devolve o arquivo (com aprovação)" '[ -e "$X/area/Documentos/relatorio.txt" ] && [ ! -e "$X/area/Documentos/pasta/relatorio.txt" ] && grep -a "debug central: linha do tempo (" "$T/shell.log" | tail -1 | grep -q "1 desfeitas"'
 ok "Sons: o Desfazer feito toca kalango-undo" 'grep -aq "debug som: tocaria kalango-undo " "$T/shell.log"'
 "$N" msg action close-window
 sleep 0.8
@@ -956,26 +1025,33 @@ sleep 0.8
 #     shows up connected after a real handshake (kalangod runs it isolated), and the agent uses its tool when a
 #     request names it — the call is in kalangod's record of the connector
 mkdir -p "$X/config/kalango/conectores"
-printf 'nome = "relogio"\ncomando = "/usr/bin/python3"\nargumentos = ["-I", "%s/sessao/ferramentas/relogio-mcp.py"]\npasta = "%s/sessao/ferramentas"\n' "$ROOT" "$ROOT" > "$X/config/kalango/conectores/relogio.toml"
+printf 'nome = "fusos"\ncomando = "/usr/bin/python3"\nargumentos = ["-I", "%s/sessao/ferramentas/relogio-mcp.py"]\npasta = "%s/sessao/ferramentas"\n' "$ROOT" "$ROOT" > "$X/config/kalango/conectores/fusos.toml"
 "$N" msg action spawn -- "$T/kalango-shell" central ajustes
-for _ in $(seq 60); do grep -a "debug central: ajustes (" "$T/shell.log" | tail -1 | grep -q "relogio=ok" && break; sleep 0.5; done
-ok "Ajustes: o conector MCP adicionado aparece conectado (aperto de mão de verdade, isolado)" 'grep -a "debug central: ajustes (" "$T/shell.log" | tail -1 | grep -q "relogio=ok:1"'
+for _ in $(seq 60); do grep -a "debug central: ajustes (" "$T/shell.log" | tail -1 | grep -q "fusos=ok" && break; sleep 0.5; done
+ok "Ajustes: o conector MCP adicionado aparece conectado (aperto de mão de verdade, isolado)" 'grep -a "debug central: ajustes (" "$T/shell.log" | tail -1 | grep -q "fusos=ok:1"'
 "$N" msg action close-window
 sleep 0.5
 AG coluna ler livre
 # (check 30 set a daily token limit on purpose: off again, so this request is not refused for it)
 AG limite tokens 0
-"$N" msg action spawn -- "$T/kalango-shell" pedir Use o relogio para me dizer que horas são em Tóquio agora
-for _ in $(seq 120); do grep -qs "hora_em" "$X/state/kalango/conectores/relogio.jsonl" && break; sleep 1; done
-ok "Ajustes: o agente usa a ferramenta do conector quando o pedido o nomeia" 'grep -qs "hora_em" "$X/state/kalango/conectores/relogio.jsonl"'
-"$N" msg action spawn -- "$T/kalango-shell" lateral agente
+# (a connector's tools are its own words in the prompt: a conversation offered them asks every time, SEGURANCA.md, #78)
+P0=$(grep -ac "debug central: pedido uma-vez em" "$T/shell.log")
+digitar_pedido "Use o conector fusos para me dizer que horas sao em Lisboa agora"
+for _ in $(seq 120); do [ "$(grep -ac "debug central: pedido uma-vez em" "$T/shell.log")" -gt "$P0" ] && break; sleep 1; done
+read -r JX JY < <(janela_central)
+read -r PX PY < <(lugar "pedido uma-vez")
+[ -n "$PX" ] && xdotool mousemove --window "$W" $((JX + PX)) $((JY + PY)) click 1
+for _ in $(seq 120); do grep -qs "hora_em" "$X/state/kalango/conectores/fusos.jsonl" && break; sleep 1; done
+ok "Ajustes: o agente usa a ferramenta do conector quando o pedido o nomeia" 'grep -qs "hora_em" "$X/state/kalango/conectores/fusos.jsonl"'
+"$N" msg action close-window
 sleep 0.8
 
 # 32. connectors that fail and adding one: a connector whose command is missing opens in diagnosis ("Node.js is
 #     missing") and its fix installs Node.js through kalangod (approved like any system change); "Adicionar conector"
 #     picks the world clock from the catalog, tests it isolated and adds it
+mkdir -p "$X/config/kalango/conectores"
 printf 'nome = "quebrado"\ncomando = "/usr/local/bin/npx"\nargumentos = ["-y", "@modelcontextprotocol/server-postgres"]\n' > "$X/config/kalango/conectores/quebrado.toml"
-rm -f "$X/config/kalango/conectores/relogio.toml"
+rm -f "$X/config/kalango/conectores/fusos.toml"
 "$N" msg action spawn -- "$T/kalango-shell" central ajustes
 for _ in $(seq 60); do grep -aq "debug central: diagnóstico quebrado" "$T/shell.log" && break; sleep 0.5; done
 sleep 1
@@ -983,8 +1059,8 @@ read -r JX JY < <("$N" msg -j windows | python3 -c 'import json,sys; l=[w for w 
 ok "Conector com falha: o diagnóstico diz em palavras simples que falta o Node.js" 'grep -a "debug central: diagnóstico quebrado" "$T/shell.log" | tail -1 | grep -q "Node.js"'
 read -r CX CY < <(lugar correcao)
 xdotool mousemove --window "$W" $((JX + CX)) $((JY + CY)) click 1
-for _ in $(seq 40); do PID_AP=$(KALANGOD_SOCKET="$T/mcp.sock" "$ROOT/target/release/kalangod" pendentes 2>/dev/null | grep "pacotes.instalar" | head -1 | grep -o "^#[0-9]*" | tr -d '#'); [ -n "$PID_AP" ] && break; sleep 0.3; done
-[ -n "$PID_AP" ] && KALANGOD_SOCKET="$T/mcp.sock" "$ROOT/target/release/kalangod" aprovar "$PID_AP" >/dev/null 2>&1
+for _ in $(seq 40); do PID_AP=$(KALANGOD_SOCKET="$T/mcp.sock" "$BIN/kalangod" pendentes 2>/dev/null | grep "pacotes.instalar" | head -1 | grep -o "^#[0-9]*" | tr -d '#'); [ -n "$PID_AP" ] && break; sleep 0.3; done
+[ -n "$PID_AP" ] && KALANGOD_SOCKET="$T/mcp.sock" "$BIN/kalangod" aprovar "$PID_AP" >/dev/null 2>&1
 for _ in $(seq 30); do grep -q '"tool":"pacotes.instalar".*nodejs' "$T/estado/linha-do-tempo.jsonl" 2>/dev/null && break; sleep 0.5; done
 ok "Conector com falha: “Instalar Node.js” instala pelo kalangod, com aprovação" 'grep -q "\"tool\":\"pacotes.instalar\".*nodejs" "$T/estado/linha-do-tempo.jsonl"'
 # the approval opened the agent bar: the Central again (in front, floating bars closed)
@@ -1000,10 +1076,11 @@ read -r KX KY < <(lugar "catalogo primeiro")
 xdotool mousemove --window "$W" $((JX + KX)) $((JY + KY)) click 1
 for _ in $(seq 60); do grep -aq "debug central: novo conector testado" "$T/shell.log" && break; sleep 0.5; done
 sleep 0.6
+read -r JX JY < <(janela_central)
 read -r BX BY < <(lugar "adicionar conector")
 xdotool mousemove --window "$W" $((JX + BX)) $((JY + BY)) click 1
-for _ in $(seq 30); do grep -aq "debug central: conector adicionado relogio" "$T/shell.log" && break; sleep 0.3; done
-ok "Adicionar conector: do catálogo, testado isolado antes, e adicionado" 'grep -aq "debug central: conector adicionado relogio" "$T/shell.log" && grep -q "sob_demanda" "$X/config/kalango/conectores/relogio.toml"'
+for _ in $(seq 30); do grep -aq "debug central: conector adicionado fusos" "$T/shell.log" && break; sleep 0.3; done
+ok "Adicionar conector: do catálogo, testado isolado antes, e adicionado" 'grep -aq "debug central: conector adicionado fusos" "$T/shell.log" && grep -q "sob_demanda" "$X/config/kalango/conectores/fusos.toml"'
 "$N" msg action close-window
 sleep 0.8
 
@@ -1037,7 +1114,6 @@ ok "Conversas: a lista abre a conversa guardada, refeita pelos eventos" 'grep -a
 # 93. The fluid chat (design "Chat · fluido"): a medium window (1000–1400 px) has the rail and the context folded into
 #     its tabs; a tab opens the context on it. Narrower than 1000 px it is one column: the side bar and the context
 #     open as sheets over it (Esc closes them)
-janela_central() { "$N" msg -j windows | python3 -c 'import json,sys; l=[w for w in json.load(sys.stdin) if w["app_id"]=="os.kalango.Agentes"][0]["layout"]; print(int(l["tile_pos_in_workspace_view"][0]+l["window_offset_in_tile"][0]), int(l["tile_pos_in_workspace_view"][1]+l["window_offset_in_tile"][1]))'; }
 sleep 1
 echo "  ($(grep -a "debug central: conversas em" "$T/shell.log" | tail -1))"
 read -r FX FY < <(lugar "conversas faixa 1")
@@ -1074,7 +1150,6 @@ sleep 0.8
 # 34. the agent's failures, one card each with a real fix (in the agents center's conversation): past today's token limit
 #     the card "Orçamento atingido" raises it only for today and the request goes on; outside the agent's folders the
 #     card "Ação bloqueada" allows that folder and the request goes on
-janela_central() { "$N" msg -j windows | python3 -c 'import json,sys; l=[w for w in json.load(sys.stdin) if w["app_id"]=="os.kalango.Agentes"][0]["layout"]; print(int(l["tile_pos_in_workspace_view"][0]+l["window_offset_in_tile"][0]), int(l["tile_pos_in_workspace_view"][1]+l["window_offset_in_tile"][1]))'; }
 conversa_atual() { grep -a "debug central: conversa começou" "$T/shell.log" | tail -1 | awk '{print $NF}'; }
 AG limite tokens 1000
 F0=$(grep -ac "debug conversa: falha" "$T/shell.log")
@@ -1093,7 +1168,8 @@ AG limite tokens 0
 mkdir -p "$X/area/Arquivo" "$X/area/fora"; echo "um" > "$X/area/fora/um.txt"
 AG pasta "$X/area/Arquivo" adicionar
 AG pasta "~" desativada
-"$N" msg action spawn -- "$T/kalango-shell" conversar Liste os arquivos da pasta "$X/area/fora"
+# (typed: a folder only another program named has no "Permitir" on its card, since #78)
+digitar_pedido "Liste os arquivos da pasta $X/area/fora"
 # (the button's place once the turn ended: the answer after the card moves it)
 for _ in $(seq 120); do grep -aq "debug central: liberar final em" "$T/shell.log" && break; sleep 0.5; done
 sleep 0.8
@@ -1116,9 +1192,10 @@ sleep 0.8
 AG coluna escrever perguntar
 # (check 34 left the agent's folders as a list: the test area goes in it, so this is a request, not a block)
 AG pasta "$X/area" adicionar
-echo "nota" > "$X/area/nota-aviso.txt"
+mkdir -p "$X/area/Documentos"; echo "nota" > "$X/area/Documentos/nota-aviso.txt"
 # (in the agents center's conversation; its window closed right after: the conversation goes on off screen)
-"$N" msg action spawn -- "$T/kalango-shell" conversar Mova o arquivo "$X/area/nota-aviso.txt" para "$X/area/pasta/nota-aviso.txt"
+# (typed: a request with a warning has no "Permitir" outside the conversation, since #78)
+digitar_pedido "Mova o arquivo $X/area/Documentos/nota-aviso.txt para $X/area/Documentos/pasta/nota-aviso.txt"
 for _ in $(seq 20); do "$N" msg -j focused-window | grep -q "os.kalango.Agentes" && break; sleep 0.3; done
 "$N" msg action close-window
 for _ in $(seq 120); do grep -aq "debug aviso pedido: mostrado" "$T/shell.log" && grep -aq "debug central: pedido permitir em" "$T/shell.log" && break; sleep 0.5; done
@@ -1126,8 +1203,8 @@ sleep 0.6
 [ -n "${KALANGO_TESTE_CAPTURA:-}" ] && "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-aviso-pedido.png" >/dev/null
 read -r PPX PPY < <(lugar "pedido permitir")
 xdotool mousemove --window "$W" "$PPX" "$PPY" click 1
-for _ in $(seq 60); do [ -e "$X/area/pasta/nota-aviso.txt" ] && break; sleep 0.5; done
-ok "Notificação de aprovação: com a conversa fora da tela, a ilha pede e o Permitir dela responde" 'grep -aq "debug aviso pedido: permitido" "$T/shell.log" && [ -e "$X/area/pasta/nota-aviso.txt" ] && [ ! -e "$X/area/nota-aviso.txt" ]'
+for _ in $(seq 60); do [ -e "$X/area/Documentos/pasta/nota-aviso.txt" ] && break; sleep 0.5; done
+ok "Notificação de aprovação: com a conversa fora da tela, a ilha pede e o Permitir dela responde" 'grep -aq "debug aviso pedido: permitido" "$T/shell.log" && [ -e "$X/area/Documentos/pasta/nota-aviso.txt" ] && [ ! -e "$X/area/Documentos/nota-aviso.txt" ]'
 ok "Sons: o pedido de aprovação toca kalango-agent-approval e o Permitir, kalango-agent-approved" 'grep -aq "debug som: tocaria kalango-agent-approval " "$T/shell.log" && grep -aq "debug som: tocaria kalango-agent-approved " "$T/shell.log"'
 AG coluna escrever livre
 
@@ -1145,7 +1222,7 @@ sleep 0.8
 AG coluna terminal livre
 mkdir -p "$X/area/codigo"
 # (a request only a program answers: for a folder's list the agent rightly uses its own file tool)
-"$N" msg action spawn -- "$T/kalango-shell" conversar Use o terminal para rodar o programa echo com o argumento ola-do-terminal e me diga o que saiu
+digitar_pedido "Use o terminal para rodar o programa echo com o argumento ola-do-terminal e me diga o que saiu"
 for _ in $(seq 120); do grep -aq "debug codigo: terminal «echo" "$T/shell.log" && break; sleep 1; done
 echo "  ($(grep -a "debug codigo: terminal «" "$T/shell.log" | tail -1))"
 ok "Chat: um programa que o agente roda aparece como o bloco do terminal, com a saída e o exit" 'grep -a "debug codigo: terminal «echo ola-do-terminal»" "$T/shell.log" | tail -1 | grep -q "(exit 0, 1 linhas)"'
@@ -1154,15 +1231,29 @@ sleep 0.8
 AG coluna terminal perguntar
 AG coluna escrever perguntar
 # (in a git repository of the test's own: the conversation becomes code mode)
-REPO="$X/area/projeto"
+REPO="$X/area/Documentos/projeto"
 mkdir -p "$REPO"
 printf 'linha um\nlinha dois\nlinha tres\n' > "$REPO/notas.txt"
 git -C "$REPO" init -q -b main
 git -C "$REPO" config user.name Teste
 git -C "$REPO" config user.email teste@exemplo.invalid
 git -C "$REPO" add notas.txt && git -C "$REPO" commit -q -m inicio
-"$N" msg action spawn -- "$T/kalango-shell" conversar No arquivo "$REPO/notas.txt", troque a linha "linha dois" por "linha 2" e mantenha as outras linhas
-for _ in $(seq 150); do grep -aq "debug codigo: diff de " "$T/shell.log" && break; sleep 1; done
+# (the small model sometimes says what it will do and ends without doing it: that is its own check, on the first request,
+#  and the diff's checks go with the first of three requests that brings one; how many were needed is always said)
+TENTATIVAS=0
+for _ in 1 2 3; do
+  TENTATIVAS=$((TENTATIVAS + 1))
+  digitar_pedido "No arquivo $REPO/notas.txt, troque a linha 'linha dois' por 'linha 2' e mantenha as outras linhas"
+  CD=$(conversa_atual)
+  for _ in $(seq 150); do
+    grep -aq "debug codigo: diff de " "$T/shell.log" && break 2
+    grep -q '"tipo":"fim"' "$X/data/kalango/conversas/$CD/eventos.jsonl" 2>/dev/null && break
+    sleep 1
+  done
+  [ "$TENTATIVAS" -lt 3 ] && "$N" msg action close-window && sleep 0.8
+done
+echo "  (pedidos ao modelo local até vir um diff: $TENTATIVAS de 3)"
+ok "Chat: o modelo local faz a mudança pedida no primeiro pedido (depende do modelo)" '[ "$TENTATIVAS" = 1 ] && grep -aq "debug codigo: diff de " "$T/shell.log"'
 echo "  ($(grep -a "debug codigo: diff de " "$T/shell.log" | tail -1))"
 ok "Chat: escrever um arquivo mostra o diff antes (o que sai e o que entra)" 'grep -a "debug codigo: diff de " "$T/shell.log" | tail -1 | grep -q "notas.txt (+[1-9][0-9]* −[1-9]"'
 for _ in $(seq 20); do grep -aq "debug central: diff aceitar em" "$T/shell.log" && break; sleep 0.3; done
@@ -1247,13 +1338,15 @@ echo "  ($(grep -a "debug diagrama: fluxograma" "$T/shell.log" | tail -1))"
 ok "Chat: um fluxograma em mermaid vira o diagrama desenhado" 'grep -a "debug diagrama: fluxograma" "$T/shell.log" | tail -1 | grep -Eq "fluxograma [2-9] nós, [1-9]"'
 "$N" msg action close-window
 sleep 0.8
-"$N" msg action spawn -- "$T/kalango-shell" conversar Escreva a formula de Bhaskara em LaTeX entre cifroes duplos
+# (typed, as the next one: a tool the model calls on a text that is not hers waits for an answer, #78)
+digitar_pedido 'Escreva a formula de Bhaskara em LaTeX entre cifroes duplos'
 for _ in $(seq 150); do grep -aq "debug formulas: " "$T/shell.log" && break; sleep 1; done
 echo "  ($(grep -a "debug formulas: " "$T/shell.log" | tail -1))"
 [ -n "${KALANGO_TESTE_CAPTURA:-}" ] && sleep 1.5 && "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-chat-formula.png" >/dev/null
 ok "Chat: a fórmula em LaTeX aparece composta, numerada" 'grep -aq "debug formulas: [1-9] equações" "$T/shell.log"'
 "$N" msg action close-window
 sleep 0.8
+mkdir -p "$X/area/codigo"
 python3 - "$X/area/codigo" <<'PYEOF'
 import math, struct, sys, wave, zlib
 d = sys.argv[1]
@@ -1285,7 +1378,7 @@ sleep 0.8
 # 100. A voice message (design "Chat · mídia"): with nothing written, the microphone records a message (the test
 #      recorder, no microphone); the local voice model writes its words and the recording goes with them — the
 #      person's bubble shows it as audio, kept with the conversation; the agent gets the words, not the file
-"$N" msg action spawn -- "$T/kalango-shell" conversar Responda so com a palavra pronto
+digitar_pedido "Responda so com a palavra pronto"
 for _ in $(seq 150); do grep -aq "debug central: conversa microfone em" "$T/shell.log" && break; sleep 0.5; done
 # (the answer first: the agent starts, then ends)
 for _ in $(seq 60); do agente_desta_sessao && break; sleep 0.5; done
@@ -1460,9 +1553,8 @@ sleep 0.8
 fechar_apps
 # 36. Files (designs "Arquivos" and its menu; the agent at work in it: "Agente usando a tela"), on a folder of the
 #     test area: copies found by their content, the page's preview from the system's thumbnailer (in the shared
-#     thumbnail cache), the trash and Ctrl+Z, a tag by dropping a file on it, the agent organising the folder (the
-#     banner, the window outlined, the island's progress) and stopped by the banner's button and by Esc
-A="$X/area/baixados"
+#     thumbnail cache), the trash and Ctrl+Z, a tag by dropping a file on it. (The agent organising it: 36b)
+A="$X/area/Downloads"
 mkdir -p "$A/PDFs"
 python3 - "$A" <<'PYEOF'
 import os, shutil, struct, sys, time, zlib
@@ -1495,6 +1587,7 @@ pdf(d + '/PDFs/extrato.pdf', ['Extrato'])
 PYEOF
 janela_arq() { "$N" msg -j windows | python3 -c 'import json,sys; l=[w for w in json.load(sys.stdin) if w["app_id"]=="os.kalango.Arquivos"][0]["layout"]; print(int(l["tile_pos_in_workspace_view"][0]+l["window_offset_in_tile"][0]), int(l["tile_pos_in_workspace_view"][1]+l["window_offset_in_tile"][1]))'; }
 clique_arq() { sem_avisos; read -r JX JY < <(janela_arq); read -r CX CY < <(lugar "$1"); apontar $((JX + CX)) $((JY + CY)); sleep 0.2; xdotool click "${2:-1}"; }
+foco_arq() { read -r FX FY < <("$N" msg -j windows | python3 -c 'import json,sys; l=[w for w in json.load(sys.stdin) if w["app_id"]=="os.kalango.Arquivos"][0]["layout"]; x=l["tile_pos_in_workspace_view"][0]+l["window_offset_in_tile"][0]; y=l["tile_pos_in_workspace_view"][1]+l["window_offset_in_tile"][1]; w,h=l["window_size"]; print(int(x+w*0.5), int(y+h-80))'); xdotool mousemove --window "$W" "$FX" "$FY" click 1; sleep 0.4; }
 "$N" msg action spawn -- "$T/kalango-shell" arquivos "$A"
 for _ in $(seq 60); do grep -aq "debug arquivos: $A (7 itens" "$T/shell.log" && grep -aq "debug arquivos: miniatura fatura" "$T/shell.log" && break; sleep 0.5; done
 sleep 1
@@ -1590,7 +1683,65 @@ sleep 2
 "$N" msg action set-window-width 1232
 "$N" msg action set-window-height 684
 for _ in $(seq 30); do [ "$(grep -ac "debug arquivos: compacto" "$T/shell.log")" -ge 2 ] && break; sleep 0.3; done
-# the agent organises the folder: the banner and the outline while it works, the files in subfolders at the end
+# 37. a long copy (design "Operação de arquivos (cópia em andamento)"): it goes to the island, whose card has the
+#     speed and the time left, Pause and Cancel (nothing half written stays); when it ends, a notice opens the folder
+#     it went to. (The session's disk is made slow for this: KALANGO_TESTE_COPIA_LENTA, 8 MB/s — about 15 s here.)
+# (needs 36)
+head -c 120M /dev/zero > "$A/grande.bin"
+mkdir -p "$A/destino"
+sleep 1.5
+clique_arq "arquivo grande.bin"
+sleep 0.4
+xdotool key --window "$W" ctrl+c
+read -r JX JY < <(janela_arq); read -r DX DY < <(lugar "arquivo destino")
+xdotool mousemove --window "$W" $((JX + DX)) $((JY + DY)); sleep 0.2; xdotool click --repeat 2 --delay 90 1
+for _ in $(seq 30); do grep -aq "debug arquivos: $A/destino (" "$T/shell.log" && break; sleep 0.3; done
+sleep 0.5
+xdotool key --window "$W" ctrl+v
+for _ in $(seq 40); do grep -aq "debug central: ilha operacao em" "$T/shell.log" && break; sleep 0.3; done
+sleep 0.6
+read -r IX IY < <(lugar "ilha operacao")
+xdotool mousemove --window "$W" "$IX" "$IY" click 1
+for _ in $(seq 30); do grep -aq "debug operacao: operacao pausar na tela" "$T/shell.log" && break; sleep 0.3; done
+sleep 0.6
+[ -n "${KALANGO_TESTE_CAPTURA:-}" ] && "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-copia.png" >/dev/null
+na_tela() { grep -a "debug operacao: operacao $1 na tela" "$T/shell.log" | tail -1 | awk '{print $(NF-1), $NF}'; }
+read -r BX BY < <(na_tela pausar); xdotool mousemove --window "$W" "$BX" "$BY" click 1
+for _ in $(seq 20); do grep -aq "debug operacao: pausada" "$T/shell.log" && break; sleep 0.2; done
+sleep 0.6; T1=$(stat -c %s "$A/destino/grande.bin" 2>/dev/null); sleep 1.5; T2=$(stat -c %s "$A/destino/grande.bin" 2>/dev/null)
+xdotool mousemove --window "$W" "$BX" "$BY" click 1
+for _ in $(seq 20); do grep -aq "debug operacao: retomada" "$T/shell.log" && break; sleep 0.2; done
+sleep 1.2; T3=$(stat -c %s "$A/destino/grande.bin" 2>/dev/null)
+read -r CX CY < <(na_tela cancelar); xdotool mousemove --window "$W" "$CX" "$CY" click 1
+for _ in $(seq 30); do grep -aq "debug operacao: terminou (.*cancelada)" "$T/shell.log" && break; sleep 0.3; done
+ok "Cópia longa: vai para a ilha, o cartão pausa (nada mais é escrito), retoma e cancela (sem arquivo pela metade)" \
+  '[ -n "$T1" ] && [ "$T1" = "$T2" ] && [ "$T3" -gt "$T2" ] && grep -aq "debug operacao: terminou (0 erros, cancelada)" "$T/shell.log" && [ ! -e "$A/destino/grande.bin" ]'
+# again, to the end: the notice's "Mostrar na pasta" opens the folder it went to (from another folder). (Files gets
+# the keyboard back first: a click on an empty part of it)
+foco_arq
+xdotool key --window "$W" ctrl+v
+sleep 1
+xdotool key --window "$W" BackSpace
+for _ in $(seq 90); do grep -aq "debug operacao: terminou (0 erros, completa)" "$T/shell.log" && break; sleep 0.5; done
+for _ in $(seq 20); do grep -aq "debug aviso: primeira ação em .* :: Cópia concluída" "$T/shell.log" && break; sleep 0.3; done
+N_DEST=$(grep -ac "debug arquivos: $A/destino (" "$T/shell.log")
+read -r MX MY < <(grep -a "debug aviso: primeira ação em .* :: Cópia concluída" "$T/shell.log" | tail -1 | awk '{print $6, $7}')
+xdotool mousemove --window "$W" "$MX" "$MY" click 1
+for _ in $(seq 20); do [ "$(grep -ac "debug arquivos: $A/destino (" "$T/shell.log")" -gt "$N_DEST" ] && break; sleep 0.3; done
+ok "Cópia longa: termina inteira e o aviso \"Mostrar na pasta\" abre o Arquivos onde ela foi parar" \
+  '[ "$(stat -c %s "$A/destino/grande.bin")" = "$(stat -c %s "$A/grande.bin")" ] && [ "$(grep -ac "debug arquivos: $A/destino (" "$T/shell.log")" -gt "$N_DEST" ]'
+ok "Sons: a cópia longa terminada toca complete" 'grep -aq "debug som: tocaria complete " "$T/shell.log"'
+rm -f "$A/grande.bin" "$A/destino/grande.bin"
+
+# 36b. The agent organises the folder: the banner and the outline while it works, the files in subfolders at the end.
+#      (After the long copy: while the agent works or waits for an answer, the island is its own, not the copy's.)
+# (needs 36)
+if grep -a "debug arquivos: /" "$T/shell.log" | tail -1 | grep -q "debug arquivos: $A/destino ("; then
+  foco_arq
+  xdotool key --window "$W" BackSpace
+  for _ in $(seq 20); do grep -a "debug arquivos: /" "$T/shell.log" | tail -1 | grep -q "debug arquivos: $A (" && break; sleep 0.3; done
+fi
+rm -rf "$A/destino"
 sleep 1
 # (the folder's menu: a right click on an empty part of it, low in the window above the status line)
 read -r FX FY < <("$N" msg -j windows | python3 -c 'import json,sys; l=[w for w in json.load(sys.stdin) if w["app_id"]=="os.kalango.Arquivos"][0]["layout"]; x=l["tile_pos_in_workspace_view"][0]+l["window_offset_in_tile"][0]; y=l["tile_pos_in_workspace_view"][1]+l["window_offset_in_tile"][1]; w,h=l["window_size"]; print(int(x+w*0.5), int(y+h-80))')
@@ -1632,56 +1783,6 @@ for como in botao esc; do
   sleep 4
 done
 ok "Arquivos: o agente para pelo botão da faixa e pelo Esc da janela" '[ "$PARADO_botao" -gt "$N0_botao" ] && [ "$PARADO_esc" -gt "$N0_esc" ]'
-
-# 37. a long copy (design "Operação de arquivos (cópia em andamento)"): it goes to the island, whose card has the
-#     speed and the time left, Pause and Cancel (nothing half written stays); when it ends, a notice opens the folder
-#     it went to. (The session's disk is made slow for this: KALANGO_TESTE_COPIA_LENTA, 8 MB/s — about 15 s here.)
-head -c 120M /dev/zero > "$A/grande.bin"
-mkdir -p "$A/destino"
-sleep 1.5
-clique_arq "arquivo grande.bin"
-sleep 0.4
-xdotool key --window "$W" ctrl+c
-read -r JX JY < <(janela_arq); read -r DX DY < <(lugar "arquivo destino")
-xdotool mousemove --window "$W" $((JX + DX)) $((JY + DY)); sleep 0.2; xdotool click --repeat 2 --delay 90 1
-for _ in $(seq 30); do grep -aq "debug arquivos: $A/destino (" "$T/shell.log" && break; sleep 0.3; done
-sleep 0.5
-xdotool key --window "$W" ctrl+v
-for _ in $(seq 40); do grep -aq "debug central: ilha operacao em" "$T/shell.log" && break; sleep 0.3; done
-sleep 0.6
-read -r IX IY < <(lugar "ilha operacao")
-xdotool mousemove --window "$W" "$IX" "$IY" click 1
-for _ in $(seq 30); do grep -aq "debug operacao: operacao pausar na tela" "$T/shell.log" && break; sleep 0.3; done
-sleep 0.6
-[ -n "${KALANGO_TESTE_CAPTURA:-}" ] && "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-copia.png" >/dev/null
-na_tela() { grep -a "debug operacao: operacao $1 na tela" "$T/shell.log" | tail -1 | awk '{print $(NF-1), $NF}'; }
-read -r BX BY < <(na_tela pausar); xdotool mousemove --window "$W" "$BX" "$BY" click 1
-for _ in $(seq 20); do grep -aq "debug operacao: pausada" "$T/shell.log" && break; sleep 0.2; done
-sleep 0.6; T1=$(stat -c %s "$A/destino/grande.bin" 2>/dev/null); sleep 1.5; T2=$(stat -c %s "$A/destino/grande.bin" 2>/dev/null)
-xdotool mousemove --window "$W" "$BX" "$BY" click 1
-for _ in $(seq 20); do grep -aq "debug operacao: retomada" "$T/shell.log" && break; sleep 0.2; done
-sleep 1.2; T3=$(stat -c %s "$A/destino/grande.bin" 2>/dev/null)
-read -r CX CY < <(na_tela cancelar); xdotool mousemove --window "$W" "$CX" "$CY" click 1
-for _ in $(seq 30); do grep -aq "debug operacao: terminou (.*cancelada)" "$T/shell.log" && break; sleep 0.3; done
-ok "Cópia longa: vai para a ilha, o cartão pausa (nada mais é escrito), retoma e cancela (sem arquivo pela metade)" \
-  '[ -n "$T1" ] && [ "$T1" = "$T2" ] && [ "$T3" -gt "$T2" ] && grep -aq "debug operacao: terminou (0 erros, cancelada)" "$T/shell.log" && [ ! -e "$A/destino/grande.bin" ]'
-# again, to the end: the notice's "Mostrar na pasta" opens the folder it went to (from another folder). (Files gets
-# the keyboard back first: a click on an empty part of it)
-foco_arq() { read -r FX FY < <("$N" msg -j windows | python3 -c 'import json,sys; l=[w for w in json.load(sys.stdin) if w["app_id"]=="os.kalango.Arquivos"][0]["layout"]; x=l["tile_pos_in_workspace_view"][0]+l["window_offset_in_tile"][0]; y=l["tile_pos_in_workspace_view"][1]+l["window_offset_in_tile"][1]; w,h=l["window_size"]; print(int(x+w*0.5), int(y+h-80))'); xdotool mousemove --window "$W" "$FX" "$FY" click 1; sleep 0.4; }
-foco_arq
-xdotool key --window "$W" ctrl+v
-sleep 1
-xdotool key --window "$W" BackSpace
-for _ in $(seq 90); do grep -aq "debug operacao: terminou (0 erros, completa)" "$T/shell.log" && break; sleep 0.5; done
-for _ in $(seq 20); do grep -aq "debug aviso: primeira ação em .* :: Cópia concluída" "$T/shell.log" && break; sleep 0.3; done
-N_DEST=$(grep -ac "debug arquivos: $A/destino (" "$T/shell.log")
-read -r MX MY < <(grep -a "debug aviso: primeira ação em .* :: Cópia concluída" "$T/shell.log" | tail -1 | awk '{print $6, $7}')
-xdotool mousemove --window "$W" "$MX" "$MY" click 1
-for _ in $(seq 20); do [ "$(grep -ac "debug arquivos: $A/destino (" "$T/shell.log")" -gt "$N_DEST" ] && break; sleep 0.3; done
-ok "Cópia longa: termina inteira e o aviso \"Mostrar na pasta\" abre o Arquivos onde ela foi parar" \
-  '[ "$(stat -c %s "$A/destino/grande.bin")" = "$(stat -c %s "$A/grande.bin")" ] && [ "$(grep -ac "debug arquivos: $A/destino (" "$T/shell.log")" -gt "$N_DEST" ]'
-ok "Sons: a cópia longa terminada toca complete" 'grep -aq "debug som: tocaria complete " "$T/shell.log"'
-rm -f "$A/grande.bin" "$A/destino/grande.bin"
 "$N" msg action close-window
 fechar_apps
 # 38. Settings (designs "Configurações · Início" and "· 1366×768"): on this screen the compact layout, with what
@@ -1714,9 +1815,14 @@ clique_cfg() { sem_avisos; read -r JX JY < <(janela_cfg); read -r CX CY < <(luga
 lista_cfg() { local n0; n0=$(grep -ac "debug configuracoes: foco em GtkListItemWidget" "$T/shell.log"); clique_cfg "$1"
   for _ in $(seq 20); do [ "$(grep -ac "debug configuracoes: foco em GtkListItemWidget" "$T/shell.log")" -gt "$n0" ] && break; sleep 0.2; done; sleep 0.3; }
 # a choice in a drop-down, tried again (up to 3 times) when its list closed before the keys: the pointer wakes the
-# screen first (the test's idle times are seconds); $2 the keys, $3 the line that says it was chosen
-escolher_cfg() { for _ in 1 2 3; do xdotool mousemove --window "$W" 300 300; sleep 0.4; lista_cfg "$1"; xdotool key --window "$W" $2
-  for _ in $(seq 10); do grep -aq "$3" "$T/shell.log" && return 0; sleep 0.3; done; xdotool key --window "$W" Escape; sleep 0.5; done; return 1; }
+# screen first (the test's idle times are seconds); $2 the keys, $3 the line that says it was chosen (a new one). It ends
+# with the list closed, the keyboard back on the button: a click while it is open only closes it
+escolher_cfg() { local l0 b0; for _ in 1 2 3; do xdotool mousemove --window "$W" 300 300; sleep 0.4; lista_cfg "$1"
+  l0=$(grep -ac "$3" "$T/shell.log"); b0=$(grep -ac "debug configuracoes: foco em GtkToggleButton" "$T/shell.log"); xdotool key --window "$W" $2
+  for _ in $(seq 10); do [ "$(grep -ac "$3" "$T/shell.log")" -gt "$l0" ] && break; sleep 0.3; done
+  if [ "$(grep -ac "$3" "$T/shell.log")" -gt "$l0" ]; then
+    for _ in $(seq 20); do [ "$(grep -ac "debug configuracoes: foco em GtkToggleButton" "$T/shell.log")" -gt "$b0" ] && break; sleep 0.2; done; sleep 0.5; return 0
+  fi; xdotool key --window "$W" Escape; sleep 0.5; done; return 1; }
 LIDO=$(grep -a "debug configuracoes: lido" "$T/shell.log" | tail -1)
 echo "  ($LIDO)"
 PERFIL=$(KALANGO_ENERGIA_ESTADO="$OUT/energia.json" "$ROOT/sessao/ferramentas/powerprofilesctl-teste" get 2>/dev/null || true)
@@ -1976,6 +2082,7 @@ ok "e, fechada, a página para de ler o microfone" '! pgrep -f "pw-record-teste 
 #     most, the battery; a click chooses Economy; the idle times chosen dark the screen and then suspend (in the test
 #     session suspending is only logged); the agent at work in check 15 kept the computer awake and chose Performance,
 #     giving the mode back after; charge limit, lid and graphics card go through kalangod (approved; it simulates)
+# (needs 15)
 ENLOG="$OUT/energia.json.log"
 "$N" msg action spawn -- "$T/kalango-shell" configuracoes energia
 for _ in $(seq 40); do grep -aq "debug energia: modo balanced, [0-9]* amostras, bateria 82%" "$T/shell.log" && break; sleep 0.3; done
@@ -2012,7 +2119,7 @@ sleep 1
 escolher_cfg "cfg energia tela" "Up Up Up Up Up Up Return" "debug energia: screen_off_min 0"
 ok "Energia: os tempos ficam guardados" 'python3 -c "import json,sys; v=json.load(open(sys.argv[1])); sys.exit(not (v[\"screen_off_min\"]==0 and v[\"suspend_min\"]==0))" "$X/config/kalango/configuracoes.json"'
 # charge limit, lid and graphics card: system changes through kalangod (approved from here, as on the approval screen)
-aprovar_pendente() { local id f0; f0=$(grep -ac "debug aprovação: fechada" "$T/aprovacao.log" 2>/dev/null); for _ in $(seq 40); do id=$(KALANGOD_SOCKET="$T/mcp.sock" "$ROOT/target/release/kalangod" pendentes 2>/dev/null | grep "$1" | head -1 | grep -o "^#[0-9]*" | tr -d '#'); [ -n "$id" ] && break; sleep 0.3; done; [ -n "$id" ] && KALANGOD_SOCKET="$T/mcp.sock" "$ROOT/target/release/kalangod" aprovar "$id" >/dev/null 2>&1
+aprovar_pendente() { local id f0; f0=$(grep -ac "debug aprovação: fechada" "$T/aprovacao.log" 2>/dev/null); for _ in $(seq 40); do id=$(KALANGOD_SOCKET="$T/mcp.sock" "$BIN/kalangod" pendentes 2>/dev/null | grep "$1" | head -1 | grep -o "^#[0-9]*" | tr -d '#'); [ -n "$id" ] && break; sleep 0.3; done; [ -n "$id" ] && KALANGOD_SOCKET="$T/mcp.sock" "$BIN/kalangod" aprovar "$id" >/dev/null 2>&1
   for _ in $(seq 20); do [ "$(grep -ac "debug aprovação: fechada" "$T/aprovacao.log" 2>/dev/null)" -gt "${f0:-0}" ] && break; sleep 0.2; done; sleep 0.3; }
 clique_cfg "cfg energia limite"
 aprovar_pendente energia.limite_carga
@@ -2158,7 +2265,7 @@ INST="$OUT/instalador.log"
 lugar_inst() { grep -a "debug instalador: $1 em" "$INST" | tail -1 | awk '{print $(NF-1), $NF}'; }
 clique_inst() { sem_avisos; read -r JX JY < <(janela_app os.kalango.Instalador); read -r CX CY < <(lugar_inst "$1"); apontar $((JX + CX)) $((JY + CY)); sleep 0.2; xdotool click 1; sleep 0.8; }
 "$N" msg action spawn -- env KALANGO_INSTALADOR_DEBUG=1 KALANGO_INSTALADOR_LSBLK="$OUT/lsblk.json" KALANGO_INSTALADOR_RAPIDO=1 KALANGO_INSTALADOR_DIR="$OUT/instalador" \
-  sh -c "exec '$ROOT/target/release/kalango-instalador' 2>'$INST'"
+  sh -c "exec '$BIN/kalango-instalador' 2>'$INST'"
 for _ in $(seq 40); do grep -q "debug instalador: continuar em" "$INST" 2>/dev/null && "$N" msg -j windows | grep -q '"os.kalango.Instalador"' && break; sleep 0.5; done
 sleep 1
 [ -n "${KALANGO_TESTE_CAPTURA:-}" ] && "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-instalador.png" >/dev/null
@@ -2179,6 +2286,14 @@ clique_inst continuar
 for _ in $(seq 20); do grep -q "debug instalador: passo 4" "$INST" && break; sleep 0.3; done
 [ -n "${KALANGO_TESTE_CAPTURA:-}" ] && "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-instalador-modelos.png" >/dev/null
 ok "Instalador: depois da conta vem a etapa Modelos de IA (4 de 5), com a escolha padrão" 'grep -q "debug instalador: passo 4" "$INST"'
+clique_inst continuar
+clique_inst continuar
+ok "Instalador: sem aceitar a licença do modelo recomendado, não passa da etapa Modelos de IA" '! grep -q "debug instalador: passo 5" "$INST"'
+# (the licence is below the models: scrolls to it and accepts it)
+read -r JX JY < <(janela_app os.kalango.Instalador); apontar $((JX + 560)) $((JY + 340)); sleep 0.2
+xdotool click --repeat 20 --delay 40 5
+for _ in $(seq 20); do grep -q "debug instalador: aceito em" "$INST" && break; sleep 0.3; done
+sleep 1; clique_inst aceito
 clique_inst continuar
 clique_inst continuar
 for _ in $(seq 60); do grep -q 'debug instalador: motor {"fim":true}' "$INST" && break; sleep 0.5; done
@@ -2413,6 +2528,7 @@ ok "Wi-Fi: a senha que mudou pede de novo (em coral); Esc cancela e o NetworkMan
 # 59. Bluetooth pairing through the shell's agent (designs "Parear Bluetooth" and "· confirmar código"): a keyboard
 #     shows the code to type, its boxes lighting as the keys arrive, and the ✓ closes it; a phone's code is compared
 #     and "Parear" pairs it; "Cancelar" stops a keyboard's pairing (BlueZ hears CancelPairing)
+# (needs 41)
 echo "  (o BlueZ de teste: $(head -3 "$BZ/bluez.log" | tr '\n' ' '))"
 printf '{"mac": "AA:BB:CC:00:11:22"}' > "$BZ/parear.json"
 for _ in $(seq 40); do grep -aq "debug bluetooth: Teclado K3 digitou 2 de 6" "$T/shell.log" && break; sleep 0.2; done
@@ -2442,6 +2558,7 @@ ok "Bluetooth: \"Cancelar\" para o pareamento do teclado (o BlueZ ouve CancelPai
   'grep -q "CancelPairing AA:BB:CC:00:11:22" "$BZ/bluez.log" && grep -q "cancelado AA:BB:CC:00:11:22" "$BZ/bluez.log"'
 # 95. A device that connects (design "Indicadores na tela", DISPOSITIVO): the indicator above the dock with its kind's
 #     glyph, its name and its battery (BlueZ's Battery1); one that goes says so
+# (needs 41)
 sem_avisos 2>/dev/null || sleep 4
 printf '{"mac": "C8:24:78:67:3D:CF", "conectado": true, "bateria": 80}' > "$BZ/conectar.json"
 for _ in $(seq 20); do grep -aq "debug osd: Fone Lunar conectado" "$T/shell.log" && break; sleep 0.3; done
@@ -2658,7 +2775,7 @@ ok "Permissão: Esc é \"Não permitir\" (o portal recebe a recusa)" 'grep -q "r
 abrir_calc
 for _ in $(seq 40); do "$N" msg -j windows | grep -q '"os.kalango.Calculadora"' && break; sleep 0.5; done
 sleep 1.5
-F0=$(grep -ac "debug foco: começou" "$T/shell.log")
+F0=$(grep -ac "debug foco: começou" "$T/shell.log"); E0=$(grep -ac "debug foco: encerrado" "$T/shell.log")
 "$N" msg action spawn -- "$T/kalango-shell" foco
 for _ in $(seq 20); do [ "$(grep -ac "debug foco: começou" "$T/shell.log")" -gt "$F0" ] && break; sleep 0.3; done
 "$N" msg action spawn -- notify-send -a Teste "Mensagem durante o foco" "Esta deve esperar o fim da sessão."
@@ -2676,7 +2793,7 @@ clicar "$EX" "$EY"
 for _ in $(seq 30); do grep -aq "debug foco: resumo (" "$T/shell.log" && break; sleep 0.3; done
 echo "  ($(grep -a "debug foco: resumo (" "$T/shell.log" | tail -1))"
 ok "Foco: \"Encerrar\" termina a sessão e o resumo diz o que esperou" \
-  '[ "$(grep -ac "debug foco: encerrado" "$T/shell.log")" -ge 2 ] && grep -a "debug foco: resumo (" "$T/shell.log" | tail -1 | grep -q "1 aviso esperou"'
+  '[ "$(grep -ac "debug foco: encerrado" "$T/shell.log")" -gt "$E0" ] && grep -a "debug foco: resumo (" "$T/shell.log" | tail -1 | grep -q "1 aviso esperou"'
 fechar_apps
 # 67. Sharing the screen (design "Compartilhar tela"): xdg-desktop-portal's ScreenCast goes to the shell (a stand-in
 #     plays the portal, another niri's org.gnome.Mutter.ScreenCast — the nested niri cannot cast): the system's
@@ -2759,6 +2876,8 @@ sleep 0.6
 xdotool type --window "$W" --delay 30 "Lista KalangoOS 2026"
 sleep 0.5
 sem_avisos 2>/dev/null || sleep 4
+# (a notice is counted out when it starts to leave: still fading, it is read as part of the window)
+sleep 1
 "$N" msg action spawn -- "$T/kalango-shell" captura
 for _ in $(seq 30); do [ "$(grep -ac "debug captura: aberta" "$T/shell.log")" -ge 3 ] && break; sleep 0.3; done
 sleep 1
@@ -2874,6 +2993,7 @@ echo "  (na área de trabalho: $VAZIO)"
 ok "Dock e multitarefa: Super+D mostra a área de trabalho (o espaço vazio) e volta" '[ "$VAZIO" = vazio ] && grep -aq "debug bordas: de volta ao espaço" "$T/shell.log" && "$N" msg -j focused-window | grep -q os.kalango.Calculadora'
 ok "Dock e multitarefa: o foco que segue o ponteiro vem do janelas.kdl, que o niri inclui" 'grep -q "focus-follows-mouse" "$X/config/kalango/janelas.kdl" && grep -q "janelas.kdl" "$T/niri.kdl"'
 fechar_apps
+# (needs 20)
 # the dock's recent and suggested apps: the calculator, opened from the grid (§20) and closed now, comes after the
 # pinned and open ones
 for _ in $(seq 20); do grep -a "debug dock: recentes e sugeridos" "$T/shell.log" | tail -1 | grep -q "+os.kalango.Calculadora" && break; sleep 0.3; done
@@ -3142,6 +3262,7 @@ sleep 1
 #     preview; what is typed marks the tab and Ctrl+S writes the file; the local model suggests what the agent could
 #     do with the text; "Pedir ao agente" (Ctrl+K) sends the request with the text to the agent's bar
 fechar_apps
+mkdir -p "$A"
 printf '# KalangoOS\n\n- [x] tema e ícones\n- [ ] tela de bloqueio nova\n\n## Ideias\nIlha do agente na barra superior.\n' > "$A/notas-editor.md"
 E0=$(grep -ac "debug editor: abriu" "$T/shell.log")
 "$N" msg action spawn -- "$T/kalango-shell" editor "$A/notas-editor.md"
@@ -3224,10 +3345,12 @@ ok "Terminal: \"Pedir um comando\" põe o comando do modelo local no prompt, e o
   'grep -aq "debug terminal: pedido «contar as linhas do arquivo lista.txt» → «[^»]*lista.txt" "$T/shell.log" && grep -aq "debug terminal: «[^»]*lista.txt[^»]*» terminou com 0" "$T/shell.log"'
 grep -a "debug terminal: status " "$T/shell.log" | tail -1 | sed 's/^debug terminal: /  (/; s/$/)/'
 ok "Terminal: a linha de status diz o shell, a codificação e o tamanho em células" 'grep -a "debug terminal: status " "$T/shell.log" | tail -1 | grep -qE "status [a-z]+ UTF-8 [0-9]+×[0-9]+"'
-# a command at work: closing its tab asks first, and "Fechar a aba" ends it
-xdotool type --window "$W" --delay 40 "sleep 300"
+# a command at work: closing its tab asks first, and "Fechar a aba" ends it (a length of this run's own: any other
+# program of the computer may be in a "sleep 300")
+SONO="sleep 300.$$"
+xdotool type --window "$W" --delay 40 "$SONO"
 xdotool key --window "$W" Return
-for _ in $(seq 20); do grep -aq "debug terminal: «sleep 300» começou" "$T/shell.log" && break; sleep 0.3; done
+for _ in $(seq 20); do grep -aq "debug terminal: «$SONO» começou" "$T/shell.log" && break; sleep 0.3; done
 sleep 0.5
 xdotool key --window "$W" ctrl+shift+w
 for _ in $(seq 20); do grep -aq "debug terminal: pergunta fechar «" "$T/shell.log" && break; sleep 0.3; done
@@ -3238,7 +3361,7 @@ apontar $((JX + ${CX:-0})) $((JY + ${CY:-0})); sleep 0.3; xdotool click 1
 for _ in $(seq 20); do grep -aq "debug terminal: fechado" "$T/shell.log" && break; sleep 0.3; done
 sleep 1
 ok "Terminal: fechar a aba com um comando rodando pergunta antes, e \"Fechar a aba\" o encerra" \
-  'grep -a "debug terminal: pergunta fechar «" "$T/shell.log" | tail -1 | grep -q "sleep 300 · rodando há" && grep -aq "debug terminal: fechado" "$T/shell.log" && ! ps -eo args= | grep -qx "sleep 300"'
+  'grep -a "debug terminal: pergunta fechar «" "$T/shell.log" | tail -1 | grep -q "$SONO · rodando há" && grep -aq "debug terminal: fechado" "$T/shell.log" && ! ps -eo args= | grep -qx "$SONO"'
 fechar_apps
 # 77. KalangoOS's own System Monitor (designs "Monitor do sistema" and its pages "Processos", "Agentes", "Discos" and
 #     "Rede"; not GNOME's): the processor, the memory and the processes read once a second; every page opens and
@@ -3265,8 +3388,8 @@ ok "Monitor: Processos, Agentes, Discos e Rede abrem pela barra lateral e se atu
   'for pg in processos agentes discos rede; do grep -aq "debug monitor: página $pg" "$T/shell.log" || exit 1; done; [ "$(grep -ac "panicked" "$T/shell.log")" = "$P0" ]'
 "$N" msg -j windows | python3 -c 'import json,sys; [print(w["id"]) for w in json.load(sys.stdin) if w["app_id"]=="os.kalango.Monitor"]' | while read -r id; do "$N" msg action close-window --id "$id"; done
 sleep 1
-# 78. The composer's "Ver a tela" (design "Chat · conversa"): the agent looks at the screen — the shell takes the picture
-#     (no notice, the clipboard kept) and the local vision model (LFM3-VL) reads it
+# 78. The composer's "Ver a tela" (design "Chat · conversa"): the agent looks at the screen — kalangod's screen tool gives
+#     the picture with the elements on it, and the local vision model (LFM3-VL) reads it
 "$N" msg action spawn -- "$T/kalango-shell" lateral agente abrir
 sleep 2
 sem_avisos
@@ -3276,8 +3399,8 @@ xdotool key --window "$W" Return
 for _ in $(seq 360); do grep -hsa '"nome":"tela.ver"' "$X"/data/kalango/conversas/*/eventos.jsonl 2>/dev/null | grep -q '"tipo":"resultado"' && break; sleep 0.5; done
 TV=$(grep -lsa '"nome":"tela.ver"' "$X"/data/kalango/conversas/*/eventos.jsonl 2>/dev/null | head -1)
 echo "  (tela.ver: $(grep -a '"tipo":"resultado"' "$TV" 2>/dev/null | grep -a tela.ver | tail -1 | cut -c1-160))"
-ok "Ver a tela: o agente olha a tela (o shell tira a foto, o modelo de visão local a lê) e responde sobre ela" \
-  'grep -aq "debug agente: tela capturada para o agente" "$T/shell.log" && [ -n "$TV" ] && grep -a "\"tipo\":\"resultado\"" "$TV" | grep -a tela.ver | grep -q "\"ok\":true"'
+ok "Ver a tela: o agente olha a tela (a imagem vem do kalangod, o modelo de visão local a lê)" \
+  '[ -n "$TV" ] && grep -a "\"tipo\":\"resultado\"" "$TV" | grep -a tela.ver | grep "\"ok\":true" | grep -q "O que a tela mostra: .\{20\}"'
 "$N" msg action spawn -- "$T/kalango-shell" agente parar
 sleep 1
 "$N" msg action spawn -- "$T/kalango-shell" lateral fechar
@@ -3293,7 +3416,7 @@ GOOGLE=$(python3 "$CHAMAR" "$T/mcp.sock" web.ler '{"url": "https://www.google.co
 ok "Web: o endereço de um buscador vira pesquisa (a página dele só mostra resultados com scripts)" \
   'echo "$GOOGLE" | grep -q "exemplo.com.br/agenda" && grep -q "^/search?q=agenda" "$OUT/clima.log"'
 if [ -x "$ROOT/target/release/moli" ]; then
-  JS=$(python3 "$CHAMAR" "$T/mcp.sock" web.ler '{"url": "http://127.0.0.1:18766/js"}' 2>&1)
+  JS=$(python3 "$CHAMAR" "$T/mcp.sock" web.ler '{"url": "http://127.0.0.1:'"$PORTA"'/js"}' 2>&1)
   echo "  (página com scripts: $(echo "$JS" | tr '\n' ' ' | grep -o 'Conteúdo montado[^"]*' | head -1))"
   ok "Web: a página que só tem texto com scripts abre no navegador preso, e o proxy dele recusa outro nome desta máquina" \
     'echo "$JS" | grep -q "Conteúdo montado por script: o Kalango FC joga às 21h30" && echo "$JS" | grep -q "navegador.*true" && grep -q "^/js" "$OUT/clima.log" && ! grep -q "^/vazou" "$OUT/clima.log"'
@@ -3303,14 +3426,31 @@ fi
 # (an earlier section left the agents' network column at "never": free for this question, back after)
 AG coluna rede livre
 RESP=$(echo '"que horas é o jogo do Kalango FC hoje?"' | env LANGUAGE=pt_BR XDG_CONFIG_HOME="$X/config" XDG_STATE_HOME="$X/state" XDG_DATA_HOME="$X/data" \
-    KALANGOD_SOCKET="$T/mcp.sock" KALANGO_MODELO="$MODELO" KALANGO_MODELOS="$MODELOS" KALANGO_MEMORIA_CHAVEIRO=nao timeout 240 "$ROOT/target/release/kalango-agente" --json 2>/dev/null)
+    KALANGOD_SOCKET="$T/mcp.sock" KALANGO_MODELO="$MODELO" KALANGO_MODELOS="$MODELOS" KALANGO_MEMORIA_CHAVEIRO=nao timeout 240 "$BIN/kalango-agente" --json 2>/dev/null)
 echo "  (resposta: $(echo "$RESP" | grep -a '"tipo":"resposta"' | cut -c1-200))"
 ok "Web: o agente pesquisa a pergunta do dia e responde com o que achou (o modelo local de verdade)" \
   'echo "$RESP" | grep -a "\"tipo\":\"ferramenta\"" | grep -q "web.buscar" && echo "$RESP" | grep -a "\"tipo\":\"resposta\"" | grep -Eq "21h30|21:30"'
 # 79b. "O resultado do jogo de ontem": the summaries do not have the score, the team page does — the agent opens it (or
 #      the engine opens the best result after two searches) and answers with the score
-RESP=$(echo '"resultado do jogo de ontem do Kalango FC"' | env LANGUAGE=pt_BR XDG_CONFIG_HOME="$X/config" XDG_STATE_HOME="$X/state" XDG_DATA_HOME="$X/data" \
-    KALANGOD_SOCKET="$T/mcp.sock" KALANGO_MODELO="$MODELO" KALANGO_MODELOS="$MODELOS" KALANGO_MEMORIA_CHAVEIRO=nao timeout 240 "$ROOT/target/release/kalango-agente" --json 2>/dev/null)
+# (opening a page the search found is asked, SEGURANCA.md: she allows each)
+RESP=$(env LANGUAGE=pt_BR XDG_CONFIG_HOME="$X/config" XDG_STATE_HOME="$X/state" XDG_DATA_HOME="$X/data" \
+    KALANGOD_SOCKET="$T/mcp.sock" KALANGO_MODELO="$MODELO" KALANGO_MODELOS="$MODELOS" KALANGO_MEMORIA_CHAVEIRO=nao timeout 240 \
+    python3 - "$BIN/kalango-agente" "resultado do jogo de ontem do Kalango FC" <<'PYEOF'
+import json, subprocess, sys
+p = subprocess.Popen([sys.argv[1], "--json"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+say = lambda v: (p.stdin.write(json.dumps(v) + "\n"), p.stdin.flush())
+say(sys.argv[2])
+for line in p.stdout:
+    print(line, end="", flush=True)
+    e = json.loads(line)
+    if e.get("tipo") == "pedido":
+        say({"resposta": "uma-vez", "id": e["id"]})
+    if e.get("tipo") == "fim":
+        break
+p.stdin.close()
+p.wait(20)
+PYEOF
+)
 echo "  (buscas: $(echo "$RESP" | grep -a '"tipo":"ferramenta"' | grep -c web.buscar); resposta: $(echo "$RESP" | grep -a '"tipo":"resposta"' | cut -c1-200))"
 ok "Web: o resultado de ontem — o agente abre a página do time (o resumo não tem o placar) e responde com ele" \
   'grep -q "^/time-kalango" "$OUT/clima.log" && echo "$RESP" | grep -a "\"tipo\":\"resposta\"" | sed "s/\xe2\x80\xaf/ /g; s/\xc2\xa0/ /g" | grep -Eq "3 ?(a|x|×|-|–|—) ?1"'
@@ -3318,8 +3458,9 @@ ok "Web: o resultado de ontem — o agente abre a página do time (o resumo não
 #      shows the Browser tab with the page the agent read (Moli, held by kalangod), the part read outlined; "Assumir o
 #      controle" passes the page to the person: a click follows the page's link, "Voltar" returns, control goes back
 NV0=$(wc -l < "$T/shell.log")
-"$N" msg action spawn -- "$T/kalango-shell" conversar "resultado do jogo de ontem do Kalango FC"
-for _ in $(seq 300); do tail -n +"$NV0" "$T/shell.log" | grep -aq "debug navegador: destaque" && break; sleep 1; done
+PERMITIDOS=$(grep -ac "debug central: pedido uma-vez em" "$T/shell.log")
+digitar_pedido "resultado do jogo de ontem do Kalango FC"
+permitir_ate 300 'tail -n +"$NV0" "$T/shell.log" | grep -aq "debug navegador: destaque"'
 echo "  ($(tail -n +"$NV0" "$T/shell.log" | grep -a "debug navegador: abrir →" | tail -1 | cut -c1-140); $(tail -n +"$NV0" "$T/shell.log" | grep -a "debug navegador: destaque" | tail -1 | cut -c1-120))"
 ok "Navegador do agente: a conversa abre a aba Navegador com a página que o agente leu" \
   'tail -n +"$NV0" "$T/shell.log" | grep -a "debug conversas: abas" | tail -1 | grep -q "Navegador" && tail -n +"$NV0" "$T/shell.log" | grep -a "debug navegador: abrir →" | grep -q "/time-kalango"'
@@ -3359,14 +3500,18 @@ sleep 0.8
 # 79d. A page behind a login (403, to the browser too): the conversation shows the card; "Entrar com a minha conta"
 #      opens it in the agent's browser with the person in control (their login would stay in that isolated session)
 LG0=$(wc -l < "$T/shell.log")
-"$N" msg action spawn -- "$T/kalango-shell" conversar "Leia a página http://127.0.0.1:18766/privado-kalango e me diga o que ela mostra."
+digitar_pedido "Leia a pagina http://127.0.0.1:$PORTA/privado-kalango e me diga o que ela mostra."
 for _ in $(seq 240); do tail -n +"$LG0" "$T/shell.log" | grep -aq "debug conversa: .* pede login" && break; sleep 1; done
 echo "  ($(tail -n +"$LG0" "$T/shell.log" | grep -a "debug conversa: .* pede login" | tail -1))"
-ok "Navegador do agente: uma página que pede login vira o cartão na conversa" 'tail -n +"$LG0" "$T/shell.log" | grep -aq "debug conversa: 127.0.0.1:18766 pede login"'
-sleep 1.5
+ok "Navegador do agente: uma página que pede login vira o cartão na conversa" 'tail -n +"$LG0" "$T/shell.log" | grep -aq "debug conversa: 127.0.0.1:$PORTA pede login"'
+# (its place is known when the answer ends and the conversation stops moving)
+for _ in $(seq 60); do tail -n +"$LG0" "$T/shell.log" | grep -aq "debug central: login entrar final em" && break; sleep 0.5; done
+sleep 0.5
 read -r JX JY < <(janela_app os.kalango.Agentes)
 read -r EX EY < <(lugar "login entrar final")
-[ -n "$EX" ] && apontar $((JX + EX)) $((JY + EY)) && sleep 0.3 && xdotool click 1
+[ -n "$EX" ] && apontar $((JX + EX)) $((JY + EY)) && sleep 0.3
+[ -n "${KALANGO_TESTE_CAPTURA:-}" ] && "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-login.png" >/dev/null && sleep 0.5
+[ -n "$EX" ] && xdotool click 1
 for _ in $(seq 40); do tail -n +"$LG0" "$T/shell.log" | grep -a "debug navegador: abrir →" | grep -q "/privado-kalango" && break; sleep 0.5; done
 ok "Navegador do agente: “Entrar com a minha conta” abre a página no navegador, com a pessoa no controle" \
   'tail -n +"$LG0" "$T/shell.log" | grep -aq "debug navegador: no controle da pessoa" && tail -n +"$LG0" "$T/shell.log" | grep -a "debug navegador: abrir →" | grep -q "/privado-kalango"'
@@ -3516,7 +3661,8 @@ ok "Imagens: \"Descrever a imagem\" pelo modelo de visão local" 'grep -a "debug
 "$N" msg action focus-window --id "$(id_app kalango.imagens)"
 sleep 0.5
 xdotool key --window "$W" Delete
-for _ in $(seq 20); do [ ! -f "$IMG/nave (sem fundo).png" ] && break; sleep 0.3; done
+# (the app writes it after the file is gone)
+for _ in $(seq 20); do grep -aq "debug imagens: para a lixeira «nave (sem fundo).png»" "$T/shell.log" && break; sleep 0.3; done
 ok "Imagens: Delete manda a imagem para a lixeira" '[ ! -f "$IMG/nave (sem fundo).png" ] && grep -aq "debug imagens: para a lixeira «nave (sem fundo).png»" "$T/shell.log"'
 # (the session's PATH: GLib leaves out an app whose program it cannot find)
 PADRAO=$(env PATH="$T:$PATH" XDG_CURRENT_DESKTOP=KalangoOS XDG_CONFIG_DIRS="$ROOT/sessao/dist/etc/xdg:/etc/xdg" XDG_DATA_DIRS="$ROOT/sessao/dist/share:/usr/share" XDG_CONFIG_HOME="$X/config" XDG_DATA_HOME="$X/data" gio mime image/png 2>/dev/null | head -1)
@@ -3668,6 +3814,7 @@ sleep 0.8
 #      (kept), "Ir para" opens the video at the chapter chosen and "Cortar este trecho" saves that piece in Vídeos; a
 #      sound with speech is transcribed by the local audio model piece by piece, each line with its time, and a click
 #      on a line plays from it (the line lights up)
+# (needs 85)
 L107=$(wc -l < "$T/shell.log")
 # (a question the model answers without tools: one that asks it to read the file leaves the turn waiting for the
 # person's permission, the list scrolls to that card and the buttons are no longer where they were)
@@ -3740,6 +3887,8 @@ mkdir -p "$DOCS"
 python3 "$ROOT/sessao/ferramentas/pdf-teste.py" "$DOCS/relatorio.pdf"
 "$N" msg action spawn -- "$T/kalango-shell" documentos "$DOCS/relatorio.pdf"
 for _ in $(seq 40); do grep -aq "debug documentos: aberto «relatorio.pdf»" "$T/shell.log" && break; sleep 0.3; done
+# (the file is read before the window is on the screen)
+for _ in $(seq 20); do "$N" msg -j windows | grep -q '"os.kalango.Documentos"' && break; sleep 0.3; done
 ok "Documentos: o do KalangoOS abre o PDF numa aba com as páginas (os.kalango.Documentos, desenho \"Leitor de documentos\")" \
   'grep -a "debug documentos: aberto «relatorio.pdf»" "$T/shell.log" | tail -1 | grep -q "(3 páginas)" && "$N" msg -j windows | grep -q "\"os.kalango.Documentos\""'
 for _ in $(seq 400); do grep -aq "debug documentos: resumo" "$T/shell.log" && break; sleep 0.5; done
@@ -3850,7 +3999,7 @@ sleep 0.8
 
 # 104. The App Center (design "Central de Apps (descobrir)", 42430; os.kalango.Apps): what it shows is read from the
 #      test's own catalog (loja-teste.py: a Flatpak remote's AppStream with icons, the shelf, a models catalog whose
-#      test model is a local file) and the system's agent manifests; installs go to the flatpak stand-in. The agents'
+#      test model comes from clima-teste.py) and the system's agent manifests; installs go to the flatpak stand-in. The agents'
 #      cards say what each reads, changes, runs and reaches, from the permissions; a chip filters; "ver todos" opens the
 #      section's page; an app installs (Flatpak, its progress in the button) and then opens; the search reaches the
 #      whole catalog; a model downloads into the models folder; an agent installs through "Instalar agente" (from the
@@ -3861,6 +4010,8 @@ L0=$(grep -ac "debug loja: " "$T/shell.log")
 "$N" msg action spawn -- "$T/kalango-shell" loja
 for _ in $(seq 40); do grep -a "debug loja: " "$T/shell.log" | tail -n +$((L0 + 1)) | grep -q "debug loja: descobrir · 3 agentes, 4 apps, 3 modelos" && break; sleep 0.3; done
 for _ in $(seq 20); do grep -aq "debug loja: catálogo com 5 apps" "$T/shell.log" && break; sleep 0.3; done
+# (the list is counted before the window is on the screen and the last cards are made)
+for _ in $(seq 40); do grep -aq "debug loja: modelo teste-grande" "$T/shell.log" && "$N" msg -j windows | grep -q '"os.kalango.Apps"' && break; sleep 0.3; done
 echo "  ($(grep -a "debug loja: catálogo com\|debug loja: descobrir ·" "$T/shell.log" | tail -2 | tr '\n' ' '))"
 ok "Central de Apps: abre com os agentes do catálogo do sistema, os apps essenciais (catálogo do Flatpak) e os modelos (os.kalango.Apps)" \
   'grep -aq "debug loja: catálogo com 5 apps" "$T/shell.log" && grep -a "debug loja: descobrir ·" "$T/shell.log" | tail -1 | grep -q "3 agentes, 4 apps, 3 modelos" && "$N" msg -j windows | grep -q "\"os.kalango.Apps\""'
@@ -3960,6 +4111,8 @@ ok "Não está respondendo: o app que não lê os eventos é visto, fica a 60% e
 [ -n "${KALANGO_TESTE_CAPTURA:-}" ] && "$N" msg action screenshot-screen --path "${KALANGO_TESTE_CAPTURA%.png}-travado.png" >/dev/null && sleep 0.5
 sleep 0.5
 sem_avisos 2>/dev/null || sleep 4
+# (the diagnosis has its own height and moves the buttons: the place that counts is the one logged after it)
+for _ in $(seq 20); do tail -n +"$L105" "$T/shell.log" | sed -n '/debug travado: diagnóstico «/,$p' | grep -aq "debug central: travado primeiro em" && break; sleep 0.25; done
 read -r PX PY < <(tail -n +"$L105" "$T/shell.log" | grep -a "debug central: travado primeiro em" | tail -1 | awk '{print $(NF-1), $NF}')
 clicar "$PX" "$PY"
 for i in $(seq 20); do apontar 300 $((420 + i % 3 * 20)); grep -q "travado: respondendo de novo" "$OUT/travado.log" && tail -n +"$L105" "$T/shell.log" | grep -aq "debug travado: voltou a responder" && break; sleep 0.5; done
@@ -4033,6 +4186,8 @@ sem_avisos 2>/dev/null || sleep 4
 # a drag on the grid (an hour down from where it starts) makes an event; its name typed there
 arrastar_grade() {
   read -r JX JY < <(janela_app os.kalango.Calendario); read -r GX GY < <(lugar "calendario grade")
+  # (the grid is 24 hours tall and scrolls to 08:00 after its place is logged: the part on the screen is the window's middle)
+  GY=$("$N" msg -j windows | python3 -c 'import json,sys; print(int([w for w in json.load(sys.stdin) if w["app_id"]=="os.kalango.Calendario"][0]["layout"]["window_size"][1]*0.55))')
   apontar $((JX + GX)) $((JY + GY)); sleep 0.3
   xdotool mousedown 1; sleep 0.2
   for k in 1 2 3 4; do xdotool mousemove_relative 0 14; sleep 0.08; done
@@ -4125,6 +4280,7 @@ sleep 0.8
 # 90. KalangoOS's print dialog (design "Imprimir"): Ctrl+P in an app goes through the Print portal to the system's own
 #     dialog, with the document's real pages; two copies of pages 2–3 go to CUPS (the test's lp: nothing is printed);
 #     "Salvar como PDF" keeps it in Documents
+# (needs 86)
 "$N" msg action spawn -- "$T/kalango-shell" documentos "$X/area/Documentos/teste/relatorio.pdf"
 for _ in $(seq 40); do [ "$(grep -ac "debug documentos: aberto «relatorio.pdf»" "$T/shell.log")" -ge 2 ] && break; sleep 0.3; done
 sleep 1.5
@@ -4273,8 +4429,9 @@ sleep 1.5
 xdotool key --window "$W" ctrl+a ctrl+c
 for _ in $(seq 20); do grep -aq "debug transferencia: conteúdo «Negrito e espaços»" "$T/shell.log" && break; sleep 0.3; done
 ok "Área de transferência: \"Colar como… Texto limpo\" cola sem as marcas" 'grep -aq "debug transferencia: conteúdo «Negrito e espaços»" "$T/shell.log"'
+K0=$(grep -ac "debug transferencia: com o teclado" "$T/shell.log")
 "$N" msg action spawn -- "$T/kalango-shell" transferencia
-sleep 1.5
+for _ in $(seq 100); do [ "$(grep -ac "debug transferencia: com o teclado" "$T/shell.log")" -gt "$K0" ] && break; sleep 0.1; done
 xdotool key --window "$W" ctrl+p
 for _ in $(seq 20); do grep -aq "debug transferencia: fixado" "$T/shell.log" && break; sleep 0.3; done
 xdotool key --window "$W" Escape
@@ -4351,7 +4508,7 @@ printf '[Desktop Entry]\nName=KalangoOS\nExec=/usr/libexec/kalango/kalango-sessa
 /usr/bin/python3 "$ROOT/sessao/ferramentas/greetd-teste.py" "$OUT/greetd.sock" "$OUT/greetd.log" &
 GP=$!
 sleep 0.5
-"$N" msg action spawn -- sh -c "env GREETD_SOCK=$OUT/greetd.sock KALANGO_ENTRADA_TESTE=1 KALANGO_ENTRADA_SESSOES=$OUT/sessoes KALANGO_ENTRADA_PESSOAS='ana:Ana::,bruno:Bruno::,convidado:Convidado' XDG_STATE_HOME=$OUT/entrada KALANGO_PAPEL_DE_PAREDE=$ROOT/wallpapers/sdrustos-16x9-4k.png LD_PRELOAD=$LIBS/libgtk4-layer-shell.so GDK_BACKEND=wayland $ROOT/target/release/kalango-entrada 2> $OUT/entrada.log"
+"$N" msg action spawn -- sh -c "env GREETD_SOCK=$OUT/greetd.sock KALANGO_ENTRADA_TESTE=1 KALANGO_ENTRADA_SESSOES=$OUT/sessoes KALANGO_ENTRADA_PESSOAS='ana:Ana::,bruno:Bruno::,convidado:Convidado' XDG_STATE_HOME=$OUT/entrada KALANGO_PAPEL_DE_PAREDE=$ROOT/wallpapers/sdrustos-16x9-4k.png LD_PRELOAD=$LIBS/libgtk4-layer-shell.so GDK_BACKEND=wayland $BIN/kalango-entrada 2> $OUT/entrada.log"
 for _ in $(seq 30); do grep -aq "debug entrada: bruno em" "$OUT/entrada.log" 2>/dev/null && break; sleep 0.3; done
 read -r BX BY < <(grep -a "debug entrada: bruno em" "$OUT/entrada.log" | tail -1 | awk '{print $(NF-1), $NF}')
 xdotool mousemove --window "$W" "$BX" "$BY"

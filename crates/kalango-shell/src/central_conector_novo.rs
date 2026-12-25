@@ -313,7 +313,7 @@ impl NovoConector {
         let json_texto = rotulo("", "ajustes-log");
         json_texto.set_xalign(0.0);
         json_texto.set_selectable(true);
-        js.append(&json_texto);
+        js.append(&sideways(&json_texto));
         man.append(&js);
         let man_rol = gtk::ScrolledWindow::new();
         man_rol.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -908,6 +908,11 @@ impl NovoConector {
     fn salvar(self: &Rc<Self>) {
         let Some(m) = self.manifesto(false) else { return };
         let nome = m["nome"].as_str().unwrap_or("").to_string();
+        // (a system family's name: the agent never starts or offers such a connector, so it is not added as if it worked)
+        if let Some(why) = name_refused(&nome) {
+            self.mostrar_teste(Some(Err(why)), false);
+            return;
+        }
         let segredos: Vec<(String, String)> = self.vars.borrow().iter().filter(|(k, v, _)| !k.text().trim().is_empty() && !v.text().is_empty())
             .map(|(k, v, _)| (nome_no_cofre(&nome, k.text().trim()), v.text().to_string())).collect();
         let perms: Vec<(String, String)> = self.perms.borrow().iter().map(|(t, p)| (format!("{nome}.{t}"), p.clone())).collect();
@@ -972,9 +977,51 @@ fn testar_temporario(m: &toml::Table) -> Result<Value, String> {
     serde_json::from_slice(&o.stdout).map_err(|e| e.to_string())
 }
 
+/// A text whose lines are kept whole: it scrolls sideways. Without this a long command line made the window wider than the
+/// screen, with "Add connector" out of sight.
+fn sideways(text: &gtk::Label) -> gtk::ScrolledWindow {
+    let s = gtk::ScrolledWindow::new();
+    s.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+    s.set_child(Some(text));
+    s
+}
+
+/// Why a connector may not take this name: the agents know the system's own tools by it, and would never reach the connector.
+fn name_refused(name: &str) -> Option<String> {
+    kalango_d1::is_system_family(name)
+        .then(|| trf("“{name}” is the name of the system's own tools: give the connector another name", &[("name", name.to_string())]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A connector of the catalog named as a system family would be added and never used.
+    #[test]
+    fn a_long_command_gtk_does_not_widen_the_window() {
+        if !crate::gtk_test::started() {
+            return;
+        }
+        let text = gtk::Label::new(Some(&format!("\"args\": [\"{}\"]", "/pasta/comprida".repeat(40))));
+        assert!(text.measure(Orientation::Horizontal, -1).0 > 2000, "one line, kept whole");
+        assert!(sideways(&text).measure(Orientation::Horizontal, -1).0 < 300);
+    }
+
+    #[test]
+    fn a_system_name_is_refused_with_the_reason() {
+        assert!(name_refused("relogio").is_some_and(|why| why.contains("relogio")));
+        assert_eq!(name_refused("fusos"), None);
+    }
+
+    #[test]
+    fn no_connector_of_the_catalog_takes_a_system_name() {
+        let items: Vec<Value> = serde_json::from_str(CATALOGO).unwrap();
+        assert!(!items.is_empty());
+        for i in &items {
+            let id = i["id"].as_str().unwrap();
+            assert!(!kalango_d1::is_system_family(id), "{id}");
+        }
+    }
 
     #[test]
     fn compact_json_keeps_strings_whole() {

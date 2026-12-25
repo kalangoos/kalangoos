@@ -2467,6 +2467,13 @@ impl Conversa {
             let tool = tool.clone();
             if kind == "uma-vez" {
                 self.pedidos.borrow_mut().insert(id, b.clone());
+                // (for the session test: where it is once the conversation scrolled to it)
+                let b = b.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+                    if let Some(b) = b.upgrade() {
+                        crate::central::posicao_debug("pedido uma-vez", b.upcast_ref());
+                    }
+                });
             }
             b.connect_clicked(move |_| {
                 let Some(c) = w.upgrade() else { return };

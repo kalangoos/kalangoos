@@ -676,8 +676,16 @@ impl Ui {
             self.risco.set_css_classes(&["risco", "medio"]);
             self.frase.set_text(&trf("The agent {agent} wants to run a command that installs for your user:", &[("agent", agente)]));
             let on_path: Vec<String> = c["no_path"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+            let mut notes = Vec::new();
             if !on_path.is_empty() {
-                self.aviso_texto.set_text(&trf("{folder} is on your PATH: what is installed there runs when you type its name. In a project, a local environment (python -m venv .venv) does not need this.", &[("folder", on_path.join(", "))]));
+                notes.push(trf("{folder} is on your PATH: what is installed there runs when you type its name. In a project, a local environment (python -m venv .venv) does not need this.", &[("folder", on_path.join(", "))]));
+            }
+            let only_existing: Vec<&str> = c["so_existentes"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+            if !only_existing.is_empty() {
+                notes.push(trf("In {folder} it can only change the programs already there: creating a new one is refused, because that folder holds a protected program.", &[("folder", only_existing.join(", "))]));
+            }
+            if !notes.is_empty() {
+                self.aviso_texto.set_text(&notes.join(" "));
                 self.aviso.set_visible(true);
             }
             self.comando.set_text(c["comando"].as_str().unwrap_or(""));

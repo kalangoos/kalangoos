@@ -115,6 +115,7 @@ mod tunel_agora;
 mod access_dialog;
 mod app_chooser;
 mod shutdown_screen;
+mod stalled;
 mod syntax;
 mod system_sounds;
 mod focus_session;

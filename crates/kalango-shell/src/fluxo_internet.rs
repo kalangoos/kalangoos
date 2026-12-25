@@ -242,6 +242,7 @@ impl InternetForm {
         let tile = caixa(Orientation::Horizontal, 0, "fluxo-gatilho-tile");
         tile.set_size_request(28, 28);
         tile.set_hexpand(false);
+        tile.set_valign(Align::Center);
         tile.append(&ui_icon("globo", "#C9CAD1", 16));
         head.append(&tile);
         let names = caixa(Orientation::Vertical, 1, "");

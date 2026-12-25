@@ -44,6 +44,16 @@ const INICIO: [(&str, &str, &str); 2] = [
 /// A column unused for this long is suggested to become "never".
 const DIAS_SEM_USO: u64 = 30;
 
+/// The middle of the side panel (the folders and the limits), scrolling: what comes after it in the panel stays in sight
+/// however short the window is.
+fn side_scroll(inside: &gtk::Box) -> gtk::ScrolledWindow {
+    let s = gtk::ScrolledWindow::new();
+    s.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    s.set_vexpand(true);
+    s.set_child(Some(inside));
+    s
+}
+
 fn proximo(v: &str) -> &'static str {
     match v {
         "livre" => "perguntar",
@@ -382,6 +392,8 @@ impl Permissoes {
         let agente = rotulo("", "central-painel-agente");
         quem.append(&agente);
         painel.append(&quem);
+        // (the folders and the limits scroll; the agent's name above and Pause / Revoke below always stay in sight)
+        let dentro = caixa(Orientation::Vertical, 0, "");
         let secao = |t: &str| {
             let l = rotulo(t, "central-painel-secao");
             l.set_xalign(0.0);
@@ -390,9 +402,9 @@ impl Permissoes {
         let onde = secao(tr("WHERE IT CAN ACT"));
         onde.set_margin_top(14);
         onde.set_margin_bottom(12);
-        painel.append(&onde);
+        dentro.append(&onde);
         let pastas = caixa(Orientation::Vertical, 0, "central-cartao");
-        painel.append(&pastas);
+        dentro.append(&pastas);
         let adicionar = gtk::Button::new();
         adicionar.add_css_class("central-adicionar");
         let ac = caixa(Orientation::Horizontal, 8, "");
@@ -401,11 +413,11 @@ impl Permissoes {
         adicionar.set_child(Some(&ac));
         adicionar.set_halign(Align::Start);
         adicionar.set_margin_top(14);
-        painel.append(&adicionar);
+        dentro.append(&adicionar);
         let lim = secao(tr("LIMITS"));
         lim.set_margin_top(18);
         lim.set_margin_bottom(12);
-        painel.append(&lim);
+        dentro.append(&lim);
         let limites = caixa(Orientation::Vertical, 0, "central-cartao");
         let linha_limite = |glifo: &str, nome: &str, controle: &gtk::Widget| {
             let l = caixa(Orientation::Horizontal, 12, "central-limite");
@@ -444,10 +456,8 @@ impl Permissoes {
         modelo.set_sensitive(false);
         modelo.set_tooltip_text(Some(tr("No cloud provider is set up, so the agent only uses the local model.")));
         linha_limite("cpu", tr("Model"), modelo.upcast_ref());
-        painel.append(&limites);
-        let espaco = caixa(Orientation::Vertical, 0, "");
-        espaco.set_vexpand(true);
-        painel.append(&espaco);
+        dentro.append(&limites);
+        painel.append(&side_scroll(&dentro));
         let botoes = caixa(Orientation::Horizontal, 8, "");
         botoes.set_homogeneous(true);
         let pausar = gtk::Button::new();
@@ -942,5 +952,28 @@ impl Permissoes {
             let valores: Vec<String> = colunas.iter().map(|c| format!("{}={}", c["id"].as_str().unwrap_or(""), c["valor"].as_str().unwrap_or(""))).collect();
             eprintln!("debug central: permissões ({}; {} pastas; pausado {pausado}; arquivos de início {inicio})", valores.join(" "), v["pastas"].as_array().map(|a| a.len()).unwrap_or(0));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// However much the panel holds, Pause and Revoke are not pushed out of a short window.
+    #[test]
+    fn the_side_panel_gtk_gives_way_before_its_buttons() {
+        use gtk::prelude::*;
+        if !crate::gtk_test::started() {
+            return;
+        }
+        let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let tall = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        tall.set_size_request(100, 1500);
+        inside.append(&tall);
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        panel.append(&side_scroll(&inside));
+        panel.append(&gtk::Button::with_label("Pausar"));
+        let (least, _, _, _) = panel.measure(gtk::Orientation::Vertical, -1);
+        assert!(least < 400, "{least}");
     }
 }
