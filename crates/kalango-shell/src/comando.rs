@@ -976,6 +976,12 @@ impl Comando {
                             }
                         }
                         Some("resposta") => c.show_answer(&title, v["texto"].as_str().unwrap_or(""), &sources.borrow(), used_web.get()),
+                        // (a bar's request is one turn: the line alone, with no button)
+                        Some("sem_acao") => {
+                            let l = rotulo(tr("Nothing has been done yet."), "conversa-nota");
+                            l.set_xalign(0.0);
+                            c.resposta.append(&l);
+                        }
                         Some("parado") => c.answer_placeholder(&trf("Stopped: {reason}", &[("reason", v["motivo"].as_str().unwrap_or("").to_string())])),
                         Some("erro") => c.answer_placeholder(v["texto"].as_str().unwrap_or("")),
                         _ => {}

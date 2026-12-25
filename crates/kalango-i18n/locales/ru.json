@@ -6573,5 +6573,13 @@
  "Look": "Искать",
  "Card": "Видеокарта",
  "Driver in use": "Используемый драйвер",
- "NVIDIA driver": "Драйвер NVIDIA"
+ "NVIDIA driver": "Драйвер NVIDIA",
+ "doing what it said…": "делает то, что обещал…",
+ "You said what you would do and did not do it. Call the tool that does it now. If the request needs nothing done on the computer, call {nothing}. Do not mention this note.": "Ты сказал, что сделаешь, но не сделал. Вызови сейчас инструмент, который это делает. Если для запроса ничего не нужно делать на компьютере, вызови {nothing}. Не упоминай эту заметку.",
+ "The request needs nothing done on the computer: the answer already given is complete": "Для запроса ничего не нужно делать на компьютере: уже данный ответ полный",
+ "the agent had only said it would do this, and was then told to act: check that it is what you asked for": "агент только сказал, что сделает это, и затем ему велели действовать: проверьте, что вы просили именно об этом",
+ "Nothing has been done yet.": "Пока ничего не сделано.",
+ "Do it now": "Сделать сейчас",
+ "Nothing was done on the computer: I found no action for this request. Say it another way.": "На компьютере ничего не сделано: я не нашёл действия для этого запроса. Сформулируйте его иначе.",
+ "There is nothing left to do from that answer. Ask again.": "По тому ответу больше нечего делать. Попросите ещё раз."
 }

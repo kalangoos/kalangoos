@@ -6573,5 +6573,13 @@
  "Look": "探す",
  "Card": "カード",
  "Driver in use": "使用中のドライバー",
- "NVIDIA driver": "NVIDIA ドライバー"
+ "NVIDIA driver": "NVIDIA ドライバー",
+ "doing what it said…": "言ったことを実行しています…",
+ "You said what you would do and did not do it. Call the tool that does it now. If the request needs nothing done on the computer, call {nothing}. Do not mention this note.": "あなたはこれからすることを言いましたが、まだしていません。それを行うツールを今呼び出してください。コンピューターですることがない依頼なら、{nothing} を呼び出してください。このメモには触れないでください。",
+ "The request needs nothing done on the computer: the answer already given is complete": "この依頼ではコンピューターですることはありません。すでに出した回答で完結しています",
+ "the agent had only said it would do this, and was then told to act: check that it is what you asked for": "エージェントは実行すると言っただけで、その後実行を促されました。依頼した内容かどうか確認してください",
+ "Nothing has been done yet.": "まだ何も実行されていません。",
+ "Do it now": "今すぐ実行",
+ "Nothing was done on the computer: I found no action for this request. Say it another way.": "パソコンでは何も実行されていません。この依頼に合う操作が見つかりませんでした。別の言い方でお試しください。",
+ "There is nothing left to do from that answer. Ask again.": "その回答から実行できることはもうありません。もう一度依頼してください。"
 }

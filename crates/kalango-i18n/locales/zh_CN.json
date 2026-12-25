@@ -6573,5 +6573,13 @@
  "Look": "查找",
  "Card": "显卡",
  "Driver in use": "正在使用的驱动",
- "NVIDIA driver": "NVIDIA 驱动"
+ "NVIDIA driver": "NVIDIA 驱动",
+ "doing what it said…": "正在做它说过的事…",
+ "You said what you would do and did not do it. Call the tool that does it now. If the request needs nothing done on the computer, call {nothing}. Do not mention this note.": "你说了要做什么，但没有做。现在就调用能完成它的工具。如果这个请求不需要在电脑上做任何事，请调用 {nothing}。不要提到这条说明。",
+ "The request needs nothing done on the computer: the answer already given is complete": "这个请求不需要在电脑上做任何事：已给出的回答是完整的",
+ "the agent had only said it would do this, and was then told to act: check that it is what you asked for": "智能体原本只是说会这样做，随后被要求执行：请确认这是您要求的操作",
+ "Nothing has been done yet.": "尚未执行任何操作。",
+ "Do it now": "立即执行",
+ "Nothing was done on the computer: I found no action for this request. Say it another way.": "电脑上未执行任何操作：我没有找到适合此请求的操作。请换一种说法。",
+ "There is nothing left to do from that answer. Ask again.": "该回答已没有可执行的内容。请重新提出请求。"
 }

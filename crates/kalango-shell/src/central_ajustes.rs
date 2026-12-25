@@ -1353,6 +1353,21 @@ mod tests {
         for n in ["correio", "agenda"] {
             std::fs::write(dir.join(format!("{n}.toml")), "").unwrap();
         }
+        // (while anything of the shell waits for another program's file, a change is made in a thread: `kept::change`. Here
+        // this very file is taken as it is changed)
+        let set_on_at = |dir: &std::path::Path, n: &str, on: bool| {
+            let (tell, taken) = std::sync::mpsc::channel();
+            let file = dir.with_extension("json");
+            let other = std::thread::spawn(move || {
+                let _lock = kalango_files::lock(file).unwrap();
+                tell.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            });
+            taken.recv().unwrap();
+            super::set_on_at(dir, n, on);
+            crate::kept::changes_done();
+            other.join().unwrap();
+        };
         assert!(is_on(&state_at(&dir), "correio"), "never turned off");
         set_on_at(&dir, "correio", false);
         assert!(!is_on(&state_at(&dir), "correio") && is_on(&state_at(&dir), "agenda"));

@@ -6573,5 +6573,13 @@
  "Look": "Cerca",
  "Card": "Scheda",
  "Driver in use": "Driver in uso",
- "NVIDIA driver": "Driver NVIDIA"
+ "NVIDIA driver": "Driver NVIDIA",
+ "doing what it said…": "fa quello che ha detto…",
+ "You said what you would do and did not do it. Call the tool that does it now. If the request needs nothing done on the computer, call {nothing}. Do not mention this note.": "Hai detto cosa avresti fatto e non l’hai fatto. Chiama ora lo strumento che lo fa. Se la richiesta non richiede nulla sul computer, chiama {nothing}. Non menzionare questa nota.",
+ "The request needs nothing done on the computer: the answer already given is complete": "La richiesta non richiede nulla sul computer: la risposta già data è completa",
+ "the agent had only said it would do this, and was then told to act: check that it is what you asked for": "l’agente aveva solo detto che l’avrebbe fatto, poi gli è stato chiesto di agire: controlli che sia ciò che ha chiesto",
+ "Nothing has been done yet.": "Non è ancora stato fatto nulla.",
+ "Do it now": "Fallo ora",
+ "Nothing was done on the computer: I found no action for this request. Say it another way.": "Non è stato fatto nulla sul computer: non ho trovato un’azione per questa richiesta. La dica in un altro modo.",
+ "There is nothing left to do from that answer. Ask again.": "Non resta nulla da fare da quella risposta. Lo chieda di nuovo."
 }

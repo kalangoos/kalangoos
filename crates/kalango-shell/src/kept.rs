@@ -148,7 +148,11 @@ pub fn settle_now() {
         // (what could not be written still waits, for the next change or the end of the shell)
         told(&path, store.write_at(&path, Map::new()), true);
     }
-    // (the changes of `change` that wait for another program: each gives up by itself)
+    changes_done();
+}
+
+/// Waits for the changes of [`change`] that wait for another program: each is made, or gives up by itself.
+pub(crate) fn changes_done() {
     while WAITING.load(Ordering::SeqCst) > 0 {
         std::thread::sleep(Duration::from_millis(10));
     }
