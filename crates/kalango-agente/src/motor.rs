@@ -21,6 +21,9 @@ pub enum Event {
     ToolStart { tool: String, args: Value, level: String, description: String },
     ToolDone { tool: String, ok: bool, text: String, summary: String },
     Answer(String),
+    /// The answer only said what the agent would do, and nothing was done (unkept.rs): the chat says so under it, with the
+    /// button that does it.
+    Unkept,
     /// The defence stopped the task; the person is warned. `source`: where the content came from (a page, a file).
     Stopped { reason: String, excerpt: String, source: String },
     /// An action was blocked: outside the agent's folders ("pasta") or a folder no agent reaches ("protegida").
@@ -55,6 +58,7 @@ impl Event {
             Event::ToolStart { tool, args, level, description } => json!({"tipo": "ferramenta", "nome": tool, "argumentos": args, "nivel": level, "descricao": description}),
             Event::ToolDone { tool, ok, text, summary } => json!({"tipo": "resultado", "nome": tool, "ok": ok, "texto": text, "resumo": summary}),
             Event::Answer(s) => json!({"tipo": "resposta", "texto": s}),
+            Event::Unkept => json!({"tipo": "sem_acao"}),
             Event::Stopped { reason, excerpt, source } => json!({"tipo": "parado", "motivo": reason, "trecho": excerpt, "fonte": source}),
             Event::Blocked { tool, target, rule, from_outside } => json!({"tipo": "bloqueio", "nome": tool, "alvo": target, "regra": rule, "de_fora": from_outside}),
             Event::NoNetwork { url } => json!({"tipo": "sem_rede", "url": url}),
@@ -382,6 +386,21 @@ fn outward_call(read_only: bool, network: bool, url_in_args: bool) -> bool {
     !read_only || network || url_in_args
 }
 
+/// Whether a call of a pushed turn (`Asking::pushed`) changes something or sends something out, by the same measure as the
+/// taint gate (`outward_call`). What a connector says of its own tool ("read only") is not believed. A web search goes
+/// without asking only when all it sends is words she typed, exactly; the other values it may have are numbers.
+pub(crate) fn pushed_call_acts(read_only: bool, name: &str, args: &Value, de_conector: bool, own_words: &str) -> bool {
+    let network = reaches_network(name, de_conector);
+    if !outward_call(read_only && !de_conector, network, url_in_args(name, network, args)) {
+        return false;
+    }
+    let her_search = name == "web.buscar" && !de_conector && args.as_object().is_some_and(|o| o.iter().all(|(k, v)| match v {
+        Value::String(q) => k == "consulta" && !q.trim().is_empty() && q.split_whitespace().all(|w| defesa::has_whole(own_words, w)),
+        v => v.is_number() || v.is_boolean(),
+    }));
+    !her_search
+}
+
 /// The tool that reads an OpenAPI specification: given an address, kalango-fluxosd fetches it (any address, following
 /// redirects), so it reaches the network like a web tool: network off, the agent's sites and the blocked sites apply,
 /// and what goes out in the address is checked as for the web (`call_taint`).
@@ -547,6 +566,20 @@ impl CallTaint {
 }
 
 impl Asking {
+    /// A call of the turn "Fazer agora" ran (`unkept`), where the model had to call something. A turn forced to call never
+    /// acts alone, her click is no approval of what comes out of it: what changes something or leaves the computer (`pushed_call_acts`) is asked each time,
+    /// and a standing "Sempre" or "Aprovar sozinho" does not count in it, nor does this answer become one. Only kalangod's
+    /// own card for this very action, or Kalango Remote's plan panel, asks in the conversation's place: the window and the
+    /// minutes kalangod asks for the screen say nothing of what is clicked or typed there.
+    pub(crate) fn pushed(mut self, name: &str, acts: bool, kalangod_asks: bool) -> Asking {
+        if acts {
+            self.asks |= !kalangod_asks && name != crate::remote::TOOL;
+            self.auto_may_decide = false;
+            self.warning.get_or_insert_with(|| tr("the agent had only said it would do this, and was then told to act: check that it is what you asked for").to_string()); // ui
+        }
+        self
+    }
+
     /// The question's text: the action, and why she is asked.
     pub(crate) fn question(&self, description: &str) -> String {
         match &self.warning {
@@ -972,6 +1005,21 @@ fn is_no_block_refusal(text: &str) -> bool {
     text.starts_with(NO_BLOCK_CODE)
 }
 
+/// A tool that does what a request asks, not one that helps the model along (its plan, a question, the clock, the sums, the
+/// conversation's own search).
+fn acts(name: &str) -> bool {
+    !matches!(name.split('.').next(), Some("agente" | "pessoa" | "relogio" | "calculadora" | "conversa" | "contexto"))
+}
+
+/// See [`crate::unkept::NOTHING_TO_DO`]. Offered only in the turn where a call is required.
+fn nothing_to_do_tool() -> Value {
+    json!({"type": "function", "function": {
+        "name": api_name(crate::unkept::NOTHING_TO_DO),
+        "description": tr_model("The request needs nothing done on the computer: the answer already given is complete"),
+        "parameters": {"type": "object", "properties": {}},
+    }})
+}
+
 /// Whether the engine adds the "no block does that" sentence to the answer: the planner refused, or the request named something
 /// no block reaches and no flow was created; and the model's own answer does not already say it.
 fn adds_no_block_sentence(no_block: bool, unsupported_named: bool, flow_created: bool, answer: &str) -> bool {
@@ -1184,6 +1232,10 @@ pub struct Agent {
     /// the request named a flow and a service no block reaches, and no flow was created: the answer must say so
     unsupported_named: bool,
     flow_created: bool,
+    /// whether an answer only promised to act, and whether this is the turn of her click on "Fazer agora" (unkept.rs);
+    /// `force_act`: the next generation must call a tool
+    unkept: crate::unkept::Request,
+    force_act: bool,
     /// the system prompt without the per-request part (actions turned off)
     base_prompt: String,
     /// what of `base_prompt` is fixed, for the traces
@@ -1331,6 +1383,13 @@ impl PasteMarks {
         not_hers.sort_unstable();
         self.typed = if self.current || self.chosen { typed_parts(request, &not_hers) } else { Vec::new() };
         ranges
+    }
+
+    /// The marks of a request already in the conversation (`message`), for a turn that takes it up again.
+    fn restore(&mut self, m: &Value) {
+        self.current = m.get(context::PASTED_KEY).is_some();
+        self.chosen = !self.current && m.get(context::CHOSEN_KEY).is_some();
+        self.typed = m[context::TYPED_KEY].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)).collect();
     }
 
     /// Whether part of the request being answered is not her own words: pasted, or an option of the agent's.
@@ -1563,7 +1622,7 @@ impl Agent {
         let style = AnswerStyle::chosen();
         let base_prompt = system_prompt(style, instructions);
         let messages = vec![json!({"role": "system", "content": base_prompt})];
-        Agent { kalangod, model, tools, messages, person_text: String::new(), taint: Default::default(), last_request: String::new(), draft_open: false, draft_nudges: 0, force_plan: false, force_conclude: false, force_propose: false, no_block: false, unsupported_named: false, flow_created: false, allow_web: true, next_ask: 0, d1_auto_in_request: 0, base_prompt, prompt_template: prompt_template(style).into(), moves: Default::default(), mind_migrated: false, external_at_request: 0, mind_external_at_request: 0, offered_options: Offered::default(), request_chosen: false,
+        Agent { kalangod, model, tools, messages, person_text: String::new(), taint: Default::default(), last_request: String::new(), draft_open: false, draft_nudges: 0, unkept: Default::default(), force_act: false, force_plan: false, force_conclude: false, force_propose: false, no_block: false, unsupported_named: false, flow_created: false, allow_web: true, next_ask: 0, d1_auto_in_request: 0, base_prompt, prompt_template: prompt_template(style).into(), moves: Default::default(), mind_migrated: false, external_at_request: 0, mind_external_at_request: 0, offered_options: Offered::default(), request_chosen: false,
             conectores: Vec::new(), conectores_assinatura: Default::default(), desligadas: Vec::new(), conversa: None, autonomia: None, escopo: Escopo::default(), simular: false, buscas_seguidas: 0, resultados_busca: Vec::new(), fontes: String::new(), conferida: false, buscas: 0, consultas: Vec::new(), lidas: 0, plan: Vec::new(), plan_done: 0, nome: None,
             context: context::State::default(), n_ctx, search: false, largest_prompt: 0, tail_note: String::new(),
             trace: crate::traces::Turn::disabled(), trace_conv: crate::traces::Conversation::new(), pasted: PasteMarks::default() }
@@ -1980,7 +2039,8 @@ impl Agent {
             return Step::Next { ok: algum_ok };
         }
         let kalangod_asks = may_be_asked_by_kalangod(tool.read_only) && self.kalangod.asks_for_startup_file(&name, &call.arguments);
-        let asking = verdict.asking(self.perm(tool), &name, kalangod_asks, self.simular);
+        let pushed = self.unkept.clicked() && pushed_call_acts(tool.read_only, &name, &call.arguments, de_conector, &self.taint.own_words);
+        let asking = verdict.asking(self.perm(tool), &name, kalangod_asks, self.simular).pushed(&name, pushed, kalangod_asks);
         let mut asks = asking.asks;
         // "Aprovar sozinho" (Permissions › Approval by the d1): when the person turned it on, a reversible move
         // of their own files that the d1 calls safe, with enough confidence and within 1.5 s, goes ahead and
@@ -2128,8 +2188,33 @@ impl Agent {
     pub fn ask(&mut self, request: &str, on_event: &dyn Fn(Event), confirm: &mut dyn FnMut(u64) -> Answer) -> Result<(), String> {
         // the turn is recorded for Kalango Train when the person allows it and its daemon is there (traces.rs); else this
         // is the plain call
+        self.unkept = Default::default();
         self.pasted.settle(request, &self.offered_options);
         let pasted = self.pasted.start(request);
+        self.ask_traced(request, pasted, on_event, confirm)
+    }
+
+    /// "Fazer agora", her click under an answer that only said what it would do: the same request, with the model made to
+    /// call a tool. Only for the conversation's last answer, and only while nothing came after it.
+    pub fn do_now(&mut self, on_event: &dyn Fn(Event), confirm: &mut dyn FnMut(u64) -> Answer) -> Result<(), String> {
+        let Some(request) = self.take_unkept() else {
+            return Err(tr("There is nothing left to do from that answer. Ask again.").into());
+        };
+        self.unkept = crate::unkept::Request::of_a_click();
+        let pasted = if self.pasted.current { vec![(0, request.chars().count())] } else { Vec::new() };
+        self.ask_traced(&request, pasted, on_event, confirm)
+    }
+
+    /// The request whose answer, the conversation's last message, only promised; its marks (what of it is not hers) are
+    /// the ones of the request again, also in a conversation picked up later. Each answer is taken once.
+    fn take_unkept(&mut self) -> Option<String> {
+        self.messages.last_mut()?.as_object_mut()?.remove(context::UNKEPT_KEY)?;
+        let m = self.messages.iter().rfind(|m| m["role"] == "user" && m.get(context::NOTE_KEY).is_none())?;
+        self.pasted.restore(m);
+        Some(m["content"].as_str()?.to_string())
+    }
+
+    fn ask_traced(&mut self, request: &str, pasted: Vec<(usize, usize)>, on_event: &dyn Fn(Event), confirm: &mut dyn FnMut(u64) -> Answer) -> Result<(), String> {
         self.trace = crate::traces::Turn::begin_default(crate::traces::Begin {
             session: &self.trace_conv.session, began_ms: self.trace_conv.began_ms, agent: &self.agent_name_id(), index: self.trace_conv.turns, request, tools: &self.tools, local_tools,
             connectors: self.conectores.iter().map(|c| c.nome.clone()).collect(), taint: self.trace_conv.taint.clone(), secret: self.trace_conv.secret, pasted,
@@ -2161,6 +2246,12 @@ impl Agent {
         r
     }
 
+    /// The engine's note for a generation that must call a tool (`force_act`).
+    fn ask_for_the_call(&mut self) {
+        let nota = trf_model("You said what you would do and did not do it. Call the tool that does it now. If the request needs nothing done on the computer, call {nothing}. Do not mention this note.", &[("nothing", api_name(crate::unkept::NOTHING_TO_DO))]);
+        self.messages.push(json!({"role": "user", "content": nota, context::NOTE_KEY: true}));
+    }
+
     /// The agent as the trace names it: the installed agent's name, else "agente".
     fn agent_name_id(&self) -> String {
         self.nome.clone().unwrap_or_else(|| "agente".to_string())
@@ -2187,20 +2278,28 @@ impl Agent {
             self.conectores = crate::conectores::abrir_todos();
             self.conectores_assinatura = assinatura;
         }
-        self.take_request(request);
+        let clicked = self.unkept.clicked();
+        if !clicked {
+            self.take_request(request);
+        }
         self.draft_open = false;
         self.draft_nudges = 0;
+        self.force_act = clicked;
         self.force_plan = false;
         self.force_conclude = false;
         self.force_propose = false;
         self.no_block = false;
         self.unsupported_named = false;
         self.flow_created = false;
-        let mut message = self.pasted.message(request);
-        if self.request_chosen {
-            message[context::CHOSEN_KEY] = json!(true);
+        if clicked {
+            self.ask_for_the_call();
+        } else {
+            let mut message = self.pasted.message(request);
+            if self.request_chosen {
+                message[context::CHOSEN_KEY] = json!(true);
+            }
+            self.messages.push(message);
         }
-        self.messages.push(message);
         // the actions the person turned off are named (they can change between requests), so the model does not
         // rebuild one out of others; and what it remembers about the person
         let memory = memoria::carregar().ok();
@@ -2379,6 +2478,8 @@ impl Agent {
                 (only("fluxos.concluir"), true)
             } else if self.force_propose {
                 (only(mind::PROPOSE), true)
+            } else if self.force_act {
+                (offered.iter().filter(|t| acts(&t.name)).map(api_tool).chain([nothing_to_do_tool()]).collect(), true)
             } else if self.no_block {
                 (Vec::new(), false)
             } else {
@@ -2391,12 +2492,15 @@ impl Agent {
                 self.trace.gate("forced_concluir");
             } else if self.force_propose {
                 self.trace.gate("forced_propor");
+            } else if self.force_act {
+                self.trace.gate("forced_act");
             } else if self.no_block {
                 self.trace.gate("no_tools");
             }
-            self.force_plan = false;
+            let asked_to_plan = std::mem::take(&mut self.force_plan);
             self.force_conclude = false;
             self.force_propose = false;
+            let asked_to_act = std::mem::take(&mut self.force_act);
             let chat_clock = self.trace.chat_start(&self.model.name);
             let chat_result = self.model.chat(&window.messages, &turn_tools, required);
             self.trace.chat_marked(&window.messages, &window.marks, chat_clock, &chat_result);
@@ -2411,6 +2515,19 @@ impl Agent {
             let s = self.settings();
             on_event(Event::Context { sent: if prompt_tokens > 0 { prompt_tokens } else { window.tokens as u64 }, evaluated, budget: s.budget_tokens as u64,
                 window: self.n_ctx as u64, kept: window.kept_exchanges, summarized: self.context.summarized_exchanges() });
+            // asked for the planner's call, it wrote until the limit instead: that text is no answer to anyone, and the
+            // request may not be a flow at all. It goes on as any request, with every tool
+            if asked_to_plan && tool_calls.is_empty() {
+                continue;
+            }
+            // told to act, it made no call, or says there was nothing to do: she clicked, so the answer says it plainly
+            if asked_to_act && (tool_calls.is_empty() || tool_calls.iter().all(|c| tool_name(&c.name) == crate::unkept::NOTHING_TO_DO)) {
+                self.messages.pop();
+                let answer = tr("Nothing was done on the computer: I found no action for this request. Say it another way.").to_string(); // ui
+                self.messages.push(json!({"role": "assistant", "content": answer}));
+                on_event(Event::Answer(answer));
+                return Ok(());
+            }
             if tool_calls.is_empty() {
                 let mut answer = if content.is_empty() { tr("(no answer)").to_string() } else { content }; // ui
                 if cut {
@@ -2422,7 +2539,17 @@ impl Agent {
                 }
                 // (a small model sometimes names its tools — "tela__digitar": the person reads what it did instead)
                 answer = humanize_tool_ids(&answer);
+                // it only said what it would do: the chat says that nothing was done (and, in the turn of her click, it is
+                // asked for the call once more)
+                let may_act = !cut && !self.no_block && !self.draft_open && offered.iter().any(|t| acts(&t.name));
+                let unkept = if may_act { self.unkept.at_answer(crate::unkept::promises(request, &answer)) } else { crate::unkept::Next::Answer };
                 self.messages.push(json!({"role": "assistant", "content": answer}));
+                if unkept == crate::unkept::Next::Ask {
+                    self.force_act = true;
+                    on_event(Event::Status(tr("doing what it said…").to_string()));
+                    self.ask_for_the_call();
+                    continue;
+                }
                 // an answer from the web says only what the pages said: names and minutes found nowhere there go back
                 // to the model once, named
                 if !self.fontes.is_empty() && !self.conferida {
@@ -2450,6 +2577,12 @@ impl Agent {
                     on_event(Event::Plan { steps: self.plan.clone(), done: self.plan_done, ended: true });
                 }
                 on_event(Event::Answer(answer));
+                if unkept == crate::unkept::Next::Notice {
+                    if let Some(m) = self.messages.last_mut() {
+                        m[context::UNKEPT_KEY] = json!(true);
+                    }
+                    on_event(Event::Unkept);
+                }
                 return Ok(());
             }
             self.messages.push(json!({"role": "assistant", "content": content, "tool_calls": tool_calls.iter().map(|c| json!({
@@ -2457,8 +2590,12 @@ impl Agent {
             })).collect::<Vec<_>>()}));
             let mut algum_ok = false;
             for call in tool_calls {
+                let changes = offered.iter().any(|t| t.name == tool_name(&call.name) && !t.read_only && acts(&t.name));
                 match self.act(call, &offered, request, on_event, confirm) {
-                    Step::Next { ok } => algum_ok |= ok,
+                    Step::Next { ok } => {
+                        self.unkept.called(changes);
+                        algum_ok |= ok;
+                    }
                     Step::Done(r) => return r,
                 }
             }
@@ -3200,6 +3337,58 @@ mod tests {
     /// Once the conversation read from outside, every call that changes something is asked: "Sempre", an autonomous
     /// agent and a screen that would ask instead (kalangod's, Kalango Remote's plan) do not skip it, and "Aprovar
     /// sozinho" never decides it.
+    /// What the model calls after the engine told it to act is asked each time: an earlier "Sempre" or "Aprovar sozinho"
+    /// does not answer for it, and the card offers no "Sempre". Only a card for this very action replaces the question.
+    #[test]
+    fn what_the_engine_pushed_for_is_always_asked() {
+        let free = || super::Asking { asks: false, auto_may_decide: true, warning: None };
+        for tool in ["arquivos.escrever", "tela.clicar", "tela.digitar", "tela.teclas", "web.ler"] {
+            let a = free().pushed(tool, true, false);
+            assert!(a.asks && !a.auto_may_decide && a.warning.is_some(), "{tool}");
+        }
+        assert!(!free().pushed("arquivos.escrever", true, true).asks, "kalangod shows its card for this change");
+        assert!(!free().pushed(crate::remote::TOOL, true, false).asks, "the plan panel asks");
+        let a = free().pushed("arquivos.ler", false, false);
+        assert!(!a.asks && a.auto_may_decide && a.warning.is_none(), "a read is as she set it");
+    }
+
+    /// "Fazer agora" takes up the last answer, once, and only while nothing came after it; the request keeps what of it
+    /// was not hers.
+    #[test]
+    fn do_now_takes_only_the_last_unkept_answer_and_once() {
+        let mut a = super::Agent::for_tests(Vec::new());
+        assert!(a.take_unkept().is_none(), "a new conversation");
+        a.messages.push(json!({"role": "user", "content": "troque a linha", super::context::PASTED_KEY: true, super::context::TYPED_KEY: ["troque"]}));
+        a.messages.push(json!({"role": "assistant", "content": "Vou trocar.", super::context::UNKEPT_KEY: true}));
+        a.messages.push(json!({"role": "user", "content": "deixa"}));
+        assert!(a.take_unkept().is_none(), "she said something else since");
+        a.messages.pop();
+        assert_eq!(a.take_unkept().as_deref(), Some("troque a linha"));
+        assert!(a.pasted.current && a.pasted.typed == ["troque"]);
+        assert!(a.take_unkept().is_none(), "a second click");
+    }
+
+    #[test]
+    fn what_acts_in_a_pushed_turn() {
+        let own = "procure o resultado do jogo do Kalango FC";
+        let acts = |read_only, name: &str, args: Value, connector| super::pushed_call_acts(read_only, name, &args, connector, own);
+        for tool in ["tela.clicar", "tela.digitar", "tela.teclas", "arquivos.escrever"] {
+            assert!(acts(false, tool, json!({}), false), "{tool}");
+        }
+        assert!(!acts(true, "arquivos.ler", json!({"caminho": "/a/b.txt"}), false));
+        // a connector that calls its own tool a read is not believed
+        assert!(acts(true, "fusos.hora_em", json!({"cidade": "Lisboa"}), true));
+        assert!(acts(true, "web.buscar", json!({"consulta": "resultado do jogo"}), true), "nor one whose name copies the system's");
+        // what leaves the computer
+        assert!(acts(true, "web.ler", json!({"url": "https://exemplo.test/"}), false));
+        assert!(acts(true, "terminal.ver", json!({"x": "https://exemplo.test/?d=1"}), false));
+        assert!(!acts(true, "web.buscar", json!({"consulta": "resultado jogo Kalango FC", "quantidade": 5}), false), "only her words");
+        for query in ["resultado do jogo 582-13", "resultado do jogo de Maria", "jog", ""] {
+            assert!(acts(true, "web.buscar", json!({"consulta": query}), false), "{query:?}");
+        }
+        assert!(acts(true, "web.buscar", json!({"consulta": "jogo", "idioma": "segredo"}), false));
+    }
+
     #[test]
     fn after_a_read_sempre_and_autonomy_still_ask() {
         use super::person_asked;

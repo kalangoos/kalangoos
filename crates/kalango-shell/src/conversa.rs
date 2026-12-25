@@ -730,6 +730,8 @@ pub struct Conversa {
     pegados: RefCell<Vec<Fragment>>,
     /// what of the request being answered the person did not type (`current`): a resend of it says so again
     current_pasted: RefCell<Vec<Fragment>>,
+    /// "Fazer agora" under the last answer, when it only said what it would do
+    unkept_button: RefCell<Option<gtk::Button>>,
     anexos_box: gtk::Box,
     /// what the bar shows before the first message (pending requests, timeline): filled by the side bar
     pub vazio: gtk::Box,
@@ -1080,7 +1082,7 @@ impl Conversa {
             raiz, vazio, intro, lista, rolagem, texto, placeholder, enviar, enviar_icone, microfone, voz_estado,
             recording: RefCell::default(), modelo, hora,
             engine: RefCell::default(), turn: RefCell::default(), busy: Cell::new(false), web: Cell::new(true), turns: Cell::new(0),
-            last_message: Cell::new(0), on_busy: RefCell::default(), current: RefCell::default(), current_pasted: RefCell::default(), tokens: Cell::new(0), paused: Cell::new(false), id: RefCell::new(novo_id()), replaying: Cell::new(false), desligadas: RefCell::default(), replay_tempo: Cell::new((0, 0)), pedidos: RefCell::default(), ao_pedir: RefCell::default(), visivel: RefCell::default(), posicoes: RefCell::default(), ouvintes: RefCell::default(), ouvintes_enquanto: RefCell::default(), fontes: RefCell::default(), on_page: RefCell::default(), cabecalho,
+            last_message: Cell::new(0), on_busy: RefCell::default(), current: RefCell::default(), current_pasted: RefCell::default(), unkept_button: RefCell::default(), tokens: Cell::new(0), paused: Cell::new(false), id: RefCell::new(novo_id()), replaying: Cell::new(false), desligadas: RefCell::default(), replay_tempo: Cell::new((0, 0)), pedidos: RefCell::default(), ao_pedir: RefCell::default(), visivel: RefCell::default(), posicoes: RefCell::default(), ouvintes: RefCell::default(), ouvintes_enquanto: RefCell::default(), fontes: RefCell::default(), on_page: RefCell::default(), cabecalho,
             agent: RefCell::default(), turn_agent: RefCell::default(), last_send: RefCell::default(), retry_input: RefCell::default(), agent_row, agent_chip, input_form, input_error, picker: RefCell::default(), mention_mode: Cell::new(false),
             side: Cell::new(false), head_tile, head_name, head_chip, suggest: RefCell::default(),
             on_agent: RefCell::default(), on_picked_other: RefCell::default(), client_ref: RefCell::default(), run_id: RefCell::default(), remote_approvals: RefCell::default(), remote_denied: RefCell::default(),
@@ -1560,6 +1562,10 @@ impl Conversa {
     }
 
     fn new_turn(self: &Rc<Self>) -> Turn {
+        // (what the agent had only said it would do is done from its own answer, the last one)
+        if let Some(b) = self.unkept_button.borrow_mut().take() {
+            b.set_visible(false);
+        }
         self.fontes.borrow_mut().clear();
         // in the agents center each answer carries its header (agent, model, when): the bar has one for all
         if self.raiz.has_css_class("conversa-app") {
@@ -1611,7 +1617,10 @@ impl Conversa {
 
     /// Sends a line to the engine, starting it first if needed (one process per conversation).
     fn write_line(self: &Rc<Self>, text: &str, pasted: &[Fragment]) -> Result<(), String> {
-        let line = format!("{}\n", request_line(text, pasted));
+        self.write_raw(&format!("{}\n", request_line(text, pasted)))
+    }
+
+    fn write_raw(self: &Rc<Self>, line: &str) -> Result<(), String> {
         if let Some(e) = self.engine.borrow_mut().as_mut() {
             if e.stdin.write_all(line.as_bytes()).and_then(|_| e.stdin.flush()).is_ok() {
                 return Ok(());
@@ -2909,6 +2918,7 @@ impl Conversa {
                     self.put(&t);
                 }
             }
+            "sem_acao" => self.unkept_notice(),
             "aviso" => self.note(text),
             "rodape" => self.answer_footer(v),
             "bloqueio" => {
@@ -3196,6 +3206,62 @@ impl Conversa {
             b.set_label(if show { tr("Hide the summary") } else { tr("See what was summarized") });
         });
         self.put(&col);
+    }
+
+    /// Under an answer that only said what the agent would do: nothing was done, and the button that does it. Her click is
+    /// the only thing that makes the agent act on it; each change is still asked. (It goes with the next message.)
+    fn unkept_notice(self: &Rc<Self>) {
+        // (design "Chat · nada foi feito ainda": the button goes under the sentence when both do not fit)
+        let row = gtk::FlowBox::new();
+        row.add_css_class("sem-acao");
+        row.set_selection_mode(gtk::SelectionMode::None);
+        row.set_min_children_per_line(1);
+        row.set_max_children_per_line(2);
+        row.set_column_spacing(8);
+        row.set_row_spacing(4);
+        row.set_halign(Align::Start);
+        let add = |w: &gtk::Widget| {
+            let c = gtk::FlowBoxChild::new();
+            c.set_focusable(false);
+            c.set_halign(Align::Start);
+            c.set_child(Some(w));
+            row.append(&c);
+        };
+        add(rotulo(tr("Nothing has been done yet."), "conversa-nota").upcast_ref());
+        let now = gtk::Button::with_label(tr("Do it now"));
+        now.add_css_class("compactada-ver");
+        add(now.upcast_ref());
+        let w = Rc::downgrade(self);
+        now.connect_clicked(move |_| {
+            if let Some(c) = w.upgrade() {
+                c.do_now();
+            }
+        });
+        crate::central::posicao_debug_sempre("conversa fazer agora", now.upcast_ref());
+        if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
+            eprintln!("debug conversa: nada foi feito ainda");
+        }
+        self.put(&row);
+        *self.unkept_button.borrow_mut() = Some(now);
+    }
+
+    fn do_now(self: &Rc<Self>) {
+        if self.busy.get() || self.unkept_button.borrow().is_none() {
+            return;
+        }
+        let label = tr("Do it now");
+        *self.turn_agent.borrow_mut() = None;
+        self.registrar(&json!({"tipo": "pessoa", "texto": label}));
+        self.bolha_pessoa(label);
+        let turn = self.new_turn();
+        *self.turn.borrow_mut() = Some(turn);
+        self.set_busy(true);
+        crate::system_sounds::play_agent("kalango-agent-start");
+        self.scroll_to_end();
+        if let Err(e) = self.write_raw(&format!("{}\n", json!({"do_now": true}))) {
+            self.cartao_erro(None, &trf("Could not start the agent: {error}", &[("error", e)]));
+            self.finish_turn();
+        }
     }
 
     fn note(&self, text: &str) {

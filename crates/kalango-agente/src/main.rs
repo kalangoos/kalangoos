@@ -44,6 +44,7 @@ mod permissoes;
 mod recomendacao;
 mod resumo;
 mod traducao;
+mod unkept;
 
 use kalango_i18n::{tr, trf};
 use motor::{Agent, Event};
@@ -81,6 +82,7 @@ fn event_line(e: &Event) -> Option<(bool, String)> {
             (true, format!("{dim}{mark} {}: {}{}{reset}", p(tool), p(&short.replace('\n', " ")), if text.chars().count() > 160 { "…" } else { "" }))
         }
         Event::Answer(s) => (false, pl(s)),
+        Event::Unkept => (false, format!("{dim}{}{reset}", tr("Nothing has been done yet."))), // ui
         Event::Usage { .. } | Event::Memory { .. } | Event::Context { .. } => return None,
         Event::Compacted { exchanges, .. } => (true, format!("{dim}· {}{reset}", trf("conversation compacted: {n} older exchanges summarized", &[("n", exchanges.to_string())]))),
         Event::Plan { steps, done, .. } => (true, steps.iter().enumerate().map(|(i, s)| format!("\x1b[2m{} {}\x1b[0m", if i < *done { "[x]" } else { "[ ]" }, p(s))).collect::<Vec<_>>().join("\n")),
@@ -1580,7 +1582,7 @@ fn main() {
             match next {
                 Ok(Msg::Line(l)) => {
                     // the person is waiting for an answer, not for the summary
-                    let setting = matches!(serde_json::from_str::<serde_json::Value>(l.trim()), Ok(serde_json::Value::Object(_)));
+                    let setting = matches!(serde_json::from_str::<serde_json::Value>(l.trim()), Ok(serde_json::Value::Object(o)) if o.get("do_now").is_none());
                     if let (false, Some((_, _, cancel))) = (setting, running.take_if(|_| !setting)) {
                         cancel.cancel();
                     }
@@ -1610,7 +1612,9 @@ fn main() {
         // a request with where its parts came from: {"parts": [{"text": "…", "origin": "typed|pasted|dictated"}]}
         let parts = parsed.as_ref().and_then(request::from_parts);
         // a JSON object is a setting from the shell, e.g. {"web": false}
-        if let (None, Some(serde_json::Value::Object(o))) = (&parts, &parsed) {
+        // (her click on "Fazer agora", under an answer that only said what it would do)
+        let do_now = parsed.as_ref().is_some_and(|v| v["do_now"] == true);
+        if let (None, false, Some(serde_json::Value::Object(o))) = (&parts, do_now, &parsed) {
             if let Some(b) = o.get("web").and_then(|v| v.as_bool()) {
                 agent.allow_web = b;
             }
@@ -1628,7 +1632,8 @@ fn main() {
             Some(r) => agent.pasted.expect(r),
             None => serde_json::from_str::<String>(line.trim()).unwrap_or_else(|_| line.trim().to_string()),
         };
-        if let Err(e) = agent.ask(&request, &emit, &mut confirm) {
+        let answered = if do_now { agent.do_now(&emit, &mut confirm) } else { agent.ask(&request, &emit, &mut confirm) };
+        if let Err(e) = answered {
             let (codigo, e) = permissoes::separar(&e);
             if json {
                 println!("{}", serde_json::json!({"tipo": "erro", "texto": e, "codigo": codigo}));

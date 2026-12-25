@@ -44,6 +44,8 @@ pub const SUMMARY_INPUT_CHARS: usize = 12_000;
 pub const SUMMARY_MAX_TOKENS: u32 = 1_000;
 /// Marks a "user" message written by the engine (a check of the answer), not a request of the person.
 pub const NOTE_KEY: &str = "nota_do_motor";
+/// On an answer that only said what the agent would do (unkept.rs): "Fazer agora" acts on the last one, and only on it.
+pub const UNKEPT_KEY: &str = "sem_acao";
 /// Marks a request of the person that has text pasted from somewhere else (kept with the conversation, so later turns
 /// still know it was not their own words).
 pub const PASTED_KEY: &str = "colado_pela_pessoa";
@@ -220,6 +222,7 @@ fn clean(m: &Value) -> Value {
     let mut m = m.clone();
     if let Some(o) = m.as_object_mut() {
         o.remove(NOTE_KEY);
+        o.remove(UNKEPT_KEY);
         o.remove(PASTED_KEY);
         o.remove(CHOSEN_KEY);
         o.remove(OPTIONS_KEY);
