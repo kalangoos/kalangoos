@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::OpenOptions;
+use std::os::unix::fs::FileExt;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -78,7 +79,8 @@ impl Timeline {
 
     fn read_all_from(path: &Path) -> Vec<Entry> {
         let Ok(f) = std::fs::File::open(path) else { return vec![] };
-        BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect()
+        // (by bytes: a record cut in the middle of a letter, by a power cut or a full disk, is only itself lost)
+        BufReader::new(f).split(b'\n').map_while(Result::ok).filter_map(|l| serde_json::from_slice(&l).ok()).collect()
     }
 
     pub fn append(&self, e: Entry) -> u64 {
@@ -97,7 +99,17 @@ impl Timeline {
         e.id = *last;
         e.time = now();
         let line = serde_json::to_string(&e).unwrap_or_default();
-        let written = OpenOptions::new().create(true).append(true).open(&self.path).and_then(|mut f| writeln!(f, "{line}"));
+        let written = OpenOptions::new().create(true).read(true).append(true).open(&self.path).and_then(|mut f| {
+            let before = f.metadata()?.len();
+            let mut last = [b'\n'];
+            if before > 0 {
+                f.read_exact_at(&mut last, before - 1)?;
+            }
+            // (after a record cut short, on a line of its own: together neither could be read)
+            let start = if last == [b'\n'] { "" } else { "\n" };
+            // (what a full disk let through is taken back)
+            f.write_all(format!("{start}{line}\n").as_bytes()).inspect_err(|_| drop(f.set_len(before)))
+        });
         (e.id, written)
     }
 
@@ -123,6 +135,27 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample() -> Entry {
+        Entry { id: 0, time: 0, caller: "x".into(), uid: 1000, pid: 1, tool: "arquivos.mover".into(), level: "usuario".into(), args: Value::Null, status: "ok".into(), summary: String::new(),
+            inverse: None, restore_point: None, miniatura: None, startup: None, d1: None }
+    }
+
+    #[test]
+    fn a_record_cut_short_takes_no_other_with_it() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Timeline::open(d.path()).unwrap();
+        let first = t.append(sample());
+        // the power went out in the middle of a letter of the second one
+        let path = d.path().join("linha-do-tempo.jsonl");
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.extend_from_slice(b"{\"id\":2,\"resumo\":\"instala\xc3");
+        std::fs::write(&path, bytes).unwrap();
+        let t = Timeline::open(d.path()).unwrap();
+        let next = t.append(sample());
+        assert!(next > first);
+        assert_eq!(Timeline::open(d.path()).unwrap().all().iter().map(|e| e.id).collect::<Vec<_>>(), [first, next]);
+    }
 
     #[test]
     fn what_a_guest_did_is_not_of_the_next_one() {
