@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// The tools whose arguments become apt's.
-pub const TOOLS: [&str; 4] = ["pacotes.instalar", "pacotes.remover", "pacotes.versoes", "atualizacoes.aplicar"];
+pub const TOOLS: [&str; 6] = ["pacotes.instalar", "pacotes.remover", "pacotes.versoes", "atualizacoes.aplicar", "driver.nvidia_instalar", "driver.nvidia_remover"];
 
 type Versions<'a> = &'a dyn Fn(&str) -> Vec<String>;
 
@@ -38,9 +38,18 @@ pub fn command(tool: &str, args: &Value, dry_run: bool) -> Result<Vec<String>, S
 }
 
 fn command_with(tool: &str, args: &Value, versions: Versions, listed: bool) -> Result<Vec<String>, String> {
+    if tool == "driver.nvidia_instalar" {
+        let series = args["serie"].as_str().filter(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit())).ok_or_else(|| trf("invalid version: {v}", &[("v", args["serie"].to_string())]))?;
+        // (the module's source by name: without it apt may choose modules built for another kernel. And pahole: our
+        // kernel has BTF, the build of any module calls it, and no package of the driver asks for it)
+        let names = [format!("nvidia-driver-{series}-open"), format!("nvidia-dkms-{series}-open"), "pahole".into()];
+        return command_with("pacotes.instalar", &json!({"nomes": names}), versions, listed);
+    }
     let (flags, list): (&[&str], Vec<&str>) = match tool {
         "pacotes.instalar" => (&["install", "-y", "-q", "--no-install-recommends", "--no-remove"], words(args, "nomes")),
         "pacotes.remover" => (&["remove", "-y", "-q"], words(args, "nomes")),
+        // (with their settings: the one that keeps nouveau away is among them)
+        "driver.nvidia_remover" => (&["purge", "-y", "-q"], words(args, "nomes")),
         "pacotes.versoes" => (&["install", "-y", "-q", "--allow-downgrades", "--no-install-recommends", "--no-remove"], words(args, "versoes")),
         "atualizacoes.aplicar" if words(args, "pacotes").is_empty() => (&["upgrade", "-y", "-q", "--no-remove"], vec![]),
         "atualizacoes.aplicar" => (&["install", "-y", "-q", "--only-upgrade", "--no-remove"], words(args, "pacotes")),
@@ -899,6 +908,11 @@ impl Ran {
         Some(json!({"ferramenta": "pacotes.versoes", "argumentos": arguments}))
     }
 
+    /// Whether a package that was there before is another version now, or is gone.
+    pub fn changed_or_gone(&self) -> bool {
+        !self.changed().is_empty() || !self.gone().is_empty()
+    }
+
     /// Whether it did something else than what was asked for: it stopped in the middle, or a package vanished.
     pub fn odd(&self) -> bool {
         self.error.is_some() || !self.vanished.is_empty()
@@ -1024,6 +1038,53 @@ pub fn refresh(dry_run: bool) -> Result<String, String> {
     c.args(["update", "-q", "-o", "Acquire::http::Timeout=30", "-o", "Acquire::https::Timeout=30", "-o", "Acquire::Retries=0"]).env("LC_ALL", "C");
     // (a mirror that drips a byte now and then never times out: whoever waits for the packages would wait with it)
     give_way(&mut c, Duration::from_secs(300), Duration::from_secs(10), &|| WAITING.load(Ordering::SeqCst) > 0)
+}
+
+/// The series of NVIDIA's driver with open modules that Ubuntu offers and that know every card of `devices`, newest first.
+pub fn nvidia_series(devices: &[u16]) -> Vec<String> {
+    let ask = |args: &[&str]| run_program("apt-cache", &args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), &[]).unwrap_or_default();
+    let names: Vec<String> = ask(&["search", "--names-only", "^nvidia-driver-[0-9]+-open$"]).lines().filter_map(|l| l.split_whitespace().next().map(str::to_string)).collect();
+    if names.is_empty() {
+        return vec![];
+    }
+    series_for(&ask(&[&["show", "--no-all-versions", "--"][..], &names.iter().map(String::as_str).collect::<Vec<_>>()].concat()), devices)
+}
+
+fn series_for(about: &str, devices: &[u16]) -> Vec<String> {
+    let mut found: Vec<String> = paragraphs(about).iter().filter(|p| {
+        let known = p.get("Modaliases").to_ascii_uppercase();
+        devices.iter().all(|d| known.contains(&format!("V000010DED0000{d:04X}SV")))
+    }).filter_map(|p| Some(p.get("Package").strip_prefix("nvidia-driver-")?.strip_suffix("-open")?.to_string())).collect();
+    found.sort();
+    found.dedup();
+    found.reverse();
+    found
+}
+
+/// The packages of NVIDIA's driver that are installed.
+pub fn nvidia_installed() -> Vec<String> {
+    installed().into_iter().filter(|(k, _)| k.starts_with("nvidia-driver-") || k.starts_with("nvidia-dkms-")).map(|(k, v)| format!("{k} {v}")).collect()
+}
+
+/// Takes out packages that a command of this same approval had just brought, and only them.
+pub fn take_out(names: &[String], scratch: &Path) -> Result<(), String> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    let turn = turn();
+    let command = command("driver.nvidia_remover", &json!({"nomes": names}), false)?;
+    let plan = AptPlan::new(vec![Ok(command.clone())], None, scratch);
+    if let Some(e) = plan.error() {
+        return Err(e.to_string());
+    }
+    let mine = |n: &str| names.iter().any(|m| m.split(':').next() == n.split(':').next());
+    if let Some(c) = plan.steps.iter().flat_map(|s| &s.changes).find(|c| c.installs() || !mine(&c.name)) {
+        return Err(trf("it would also change {package}", &[("package", c.name.clone())]));
+    }
+    match run(&turn, &plan, &command, scratch)?.error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 /// Runs a command that may be stopped: after `limit`, or after `grace` when someone waits. (apt puts each list in its place
@@ -1382,6 +1443,22 @@ mail-transport-agent:
             WARNING: The following essential packages will be removed.\nThis should NOT be done unless you know exactly what you are doing!\n  base\n0 upgraded\n  no\n";
         assert_eq!(in_the_way(out), "(meta : Depends: dep (= 2); Depends: other; kept two; base)");
         assert_eq!(in_the_way("Reading package lists...\n"), "");
+    }
+
+    #[test]
+    fn the_driver_for_the_card() {
+        let about = "Package: nvidia-driver-620-open\nModaliases: nvidia(pci:v000010DEd00002204sv*sd*bc03sc*i*,\n pci:v000010DEd000028A0sv*sd*bc03sc*i*)\n\n\
+            Package: nvidia-driver-595-open\nModaliases: nvidia(pci:v000010DEd00002204sv*sd*bc03sc*i*)\n\nPackage: nvidia-driver-700-open\nVersion: 1\n";
+        assert_eq!(series_for(about, &[0x2204]), ["620", "595"]);
+        assert_eq!(series_for(about, &[0x28a0, 0x2204]), ["620"]);
+        assert!(series_for(about, &[0x0fff]).is_empty());
+        let known = |_: &str| vec!["1".to_string()];
+        assert_eq!(command_with("driver.nvidia_instalar", &json!({"serie": "620"}), &known, true).unwrap(),
+            ["install", "-y", "-q", "--no-install-recommends", "--no-remove", "--", "nvidia-driver-620-open", "nvidia-dkms-620-open", "pahole"]);
+        for bad in [json!("62"), json!("62a"), json!("620 x"), json!(620), json!(null)] {
+            assert!(command_with("driver.nvidia_instalar", &json!({"serie": bad}), &known, true).is_err());
+        }
+        assert_eq!(command_with("driver.nvidia_remover", &json!({"nomes": ["dkms"]}), &known, true).unwrap(), ["purge", "-y", "-q", "--", "dkms"]);
     }
 
     #[test]

@@ -700,7 +700,7 @@ pub fn may_try_auto(setting: &Setting, denials_in_a_row: u32, tainted: bool, aut
 /// `is_own_file_change`) are for the system's tools, and a connector called `relogio` or `arquivos` would get them, or
 /// take the place of the system's tool.
 pub const SYSTEM_FAMILIES: &[&str] = &[
-    "agente", "agentes", "arquivos", "atualizacoes", "calculadora", "conector", "conhecimento", "conversa", "craft", "discos", "energia",
+    "agente", "agentes", "arquivos", "atualizacoes", "calculadora", "conector", "conhecimento", "conversa", "craft", "discos", "driver", "energia",
     "exemplo", "ferramentas", "firewall", "fluxos", "gatilho_internet", "gpu", "grafico", "idioma", "importar", "internet", "kalango",
     "kernel", "linha_do_tempo", "mcp", "modelos", "pacotes", "pessoa", "plataforma", "pontos", "processos", "rede", "registros", "relogio",
     "remoto", "servicos", "sessao", "sistema", "sysctl", "tarefas", "tela", "tunel", "usuarios", "vm", "web",

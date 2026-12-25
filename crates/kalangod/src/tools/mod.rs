@@ -9,6 +9,7 @@ pub mod observar;
 pub mod sistema;
 pub mod navegador;
 pub mod live_browser;
+pub mod driver;
 pub mod gpu;
 pub mod gatilho_internet;
 pub mod plataforma;
@@ -77,6 +78,7 @@ pub fn all() -> Vec<Tool> {
     v.extend(web::tools());
     v.extend(maquinas::tools());
     v.extend(gpu::tools());
+    v.extend(driver::tools());
     v.extend(tela::tools());
     v.extend(plataforma::tools());
     v.extend(craft::tools());
@@ -273,7 +275,7 @@ mod check_args_tests {
     const LOCAL_READS: &[&str] = &[
         "agentes.listar", "arquivos.ler", "arquivos.listar", "atualizacoes.listar", "conhecimento.buscar", "conhecimento.ver", "craft.apps",
         "discos.dispositivos", "discos.saude", "discos.uso", "firewall.estado", "fluxos.adicionar_bloco", "fluxos.ajustar", "fluxos.ligar",
-        "fluxos.planejar", "gatilho_internet.chamadas", "gatilho_internet.listar", "gatilho_internet.mostrar", "gpu.listar", "importar.estado",
+        "driver.nvidia_estado", "fluxos.planejar", "gatilho_internet.chamadas", "gatilho_internet.listar", "gatilho_internet.mostrar", "gpu.listar", "importar.estado",
         "importar.procurar", "kernel.seguranca", "linha_do_tempo.listar", "modelos.listar", "pacotes.listar", "pontos.listar",
         "processos.listar", "rede.conexoes", "rede.interfaces", "rede.wifi", "registros.ler", "relogio.agora", "remoto.maquinas",
         "servicos.estado", "servicos.listar", "sistema.info", "sysctl.ler", "tela.ver", "tunel.estado", "usuarios.listar",

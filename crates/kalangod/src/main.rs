@@ -154,6 +154,10 @@ fn main() {
             trusted::clean_environment();
             guest::clean(|uid| rpc("kalango/convidado_saiu", json!({"uid": uid})).map(drop)).map(|()| println!("{}", kalango_i18n::tr("the guest left, and nothing of it stays")))
         }
+        ["placa-reserva"] => {
+            trusted::clean_environment();
+            std::process::exit(tools::driver::fallback());
+        }
         ["servir", rest @ ..] => {
             // (a relative path on the command line is from where kalangod was started, which it leaves)
             let started_in = std::env::current_dir().unwrap_or_else(|_| "/".into());

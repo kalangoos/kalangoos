@@ -52,6 +52,9 @@ for f in target/release/kalango-shell target/release/kalangod target/release/kal
 done
 KDEB=${KERNEL_DEB:-$(ls kernel/out/linux-image-*-kalango_*_amd64.deb 2>/dev/null | grep -v dbg | head -1)}
 [ -f "$KDEB" ] || { echo "falta o pacote do kernel em kernel/out (kernel/build.sh)"; exit 1; }
+# (os cabeçalhos da mesma compilação: sem eles nenhum driver pode ser compilado para este kernel no computador da pessoa)
+KHDR=${KERNEL_HEADERS_DEB:-$(dirname "$KDEB")/$(basename "$KDEB" | sed 's/^linux-image-/linux-headers-/')}
+[ -f "$KHDR" ] || { echo "falta o pacote dos cabeçalhos do kernel: $KHDR (kernel/build.sh)"; exit 1; }
 fi
 
 # ---- os pacotes: o que os nossos programas usam (as bibliotecas que eles carregam) e os serviços que as telas controlam
@@ -202,6 +205,9 @@ cp crates/kalangod/dist/kalangod.toml "$C/etc/kalango/"
 cp crates/kalangod/dist/kalangod.service crates/kalangod/dist/kalango-agentes.slice "$C/etc/systemd/system/"
 sed -i 's#ExecStart=[^ ]*kalangod#ExecStart=/usr/libexec/kalango/kalangod#' "$C/etc/systemd/system/kalangod.service"
 ln -s ../kalangod.service "$C/etc/systemd/system/multi-user.target.wants/kalangod.service"
+cp crates/kalangod/dist/kalango-placa-reserva.service "$C/etc/systemd/system/"
+install -d "$C/etc/systemd/system/graphical.target.wants"
+ln -s ../kalango-placa-reserva.service "$C/etc/systemd/system/graphical.target.wants/kalango-placa-reserva.service"
 # os ícones dos apps do KalangoOS (o shell os procura em /usr/share/kalango/icones)
 d usr/share/kalango/icones; cp assets/icons/kalango/svg/*.svg "$C/usr/share/kalango/icones/"
 # os sons do sistema: o tema freedesktop do KalangoOS (o shell toca os arquivos dele; apps de terceiros pelo libcanberra,
@@ -700,7 +706,7 @@ UNIT
   ln -s ../kalango-ao-vivo.service "$C/etc/systemd/system/multi-user.target.wants/kalango-ao-vivo.service"
 fi
 # o kernel do KalangoOS entra pela própria imagem (dpkg instala e o initramfs-tools gera o initrd)
-cp "$KDEB" "$W/kernel.deb"
+cp "$KDEB" "$W/kernel.deb"; cp "$KHDR" "$W/kernel-headers.deb"
 
 # a conta da imagem de teste: senha "kalango" (só nela, para entrar pelo console da VM; a ISO não traz conta nenhuma:
 # quem instala cria a sua no instalador)
@@ -715,7 +721,8 @@ find "$C" ! -type l -perm /022 -exec chmod go-w {} +
 rm -f "$OUT/kalangoos.tar"
 HOOKS=(
   --customize-hook="copy-in '$W/kernel.deb' /tmp"
-  --customize-hook='chroot "$1" dpkg -i /tmp/kernel.deb && rm -f "$1/tmp/kernel.deb"'
+  --customize-hook="copy-in '$W/kernel-headers.deb' /tmp"
+  --customize-hook='chroot "$1" dpkg -i /tmp/kernel.deb /tmp/kernel-headers.deb && rm -f "$1/tmp/kernel.deb" "$1/tmp/kernel-headers.deb"'
   --customize-hook="sync-in '$C' /"
   --customize-hook="cd '$C' && find . -print0 | (cd \"\$1\" && xargs -0 chown -h 0:0)"
   --customize-hook='find "$1/usr/local" ! -type l -perm /022 -exec chmod go-w,g-s {} + ; chgrp -R -h 0 "$1/usr/local"'
