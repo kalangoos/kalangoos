@@ -69,6 +69,8 @@ fn read_file(f: &Path) -> Result<Map<String, Value>, String> {
 
 fn change_file(f: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let dir = f.parent().unwrap();
+    // (whoever writes: a folder of another account decides where the secret ends up, and root would write it for them)
+    belongs_to(f, nix::unistd::geteuid().as_raw())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     kalango_files::Secrets::at(f).change(change).map_err(|e| format!("{}: {e}", f.display()))
@@ -76,6 +78,9 @@ fn change_file(f: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result
 
 /// Takes away the temporary file a killed process may have left.
 pub fn sweep() {
+    if own_folder().is_err() {
+        return;
+    }
     if let Err(e) = kalango_files::Secrets::at(file()).sweep() {
         eprintln!("kalangod: {}: {e}", file().display());
     }

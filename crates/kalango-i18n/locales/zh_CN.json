@@ -6584,6 +6584,13 @@
  "Do it now": "立即执行",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "电脑上未执行任何操作：我没有找到适合此请求的操作。请换一种说法。",
  "There is nothing left to do from that answer. Ask again.": "该回答已没有可执行的内容。请重新提出请求。",
+ "The network did not answer. If its password changed, forget the network and connect again.": "网络没有响应。如果密码已更改，请忘记该网络并重新连接。",
+ "Install in the free space": "安装到可用空间",
+ "{size} free · the partitions there stay as they are": "{size} 可用 · 现有分区保持不变",
+ "the free space on this disk changed: go back and choose again": "此磁盘的可用空间已改变：请返回并重新选择",
+ "using the free space on the {disk}": "正在使用 {disk} 的可用空间",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "新分区 {partition} 没有出现在应有的位置：未格式化任何内容",
+ "data · {size} free": "数据 · {size} 可用",
  "Organises a folder: moves all its files into subfolders by kind at once (PDFs, Images, Documents…), after the person approves the list": "整理文件夹：在本人批准清单后，一次性把其中所有文件按类型移到子文件夹（PDF、图片、文档……）",
  "Puts back the files of an organised folder (used by undo)": "把已整理文件夹中的文件放回原处（供撤销使用）",
  "this action only runs after the person approves its list": "此操作只有在本人批准清单后才会执行",
@@ -6612,11 +6619,5 @@
  "Organising a folder…": "正在整理文件夹…",
  "organise a folder": "整理文件夹",
  "PDFs": "PDF",
- "Archives": "压缩包",
- "Install in the free space": "安装到可用空间",
- "{size} free · the partitions there stay as they are": "{size} 可用 · 现有分区保持不变",
- "the free space on this disk changed: go back and choose again": "此磁盘的可用空间已改变：请返回并重新选择",
- "using the free space on the {disk}": "正在使用 {disk} 的可用空间",
- "the new partition {partition} did not appear where it should: nothing was formatted": "新分区 {partition} 没有出现在应有的位置：未格式化任何内容",
- "data · {size} free": "数据 · {size} 可用"
+ "Archives": "压缩包"
 }

@@ -6584,6 +6584,13 @@
  "Do it now": "Hacerlo ahora",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "No se hizo nada en el equipo: no encontré una acción para este pedido. Dígalo de otra forma.",
  "There is nothing left to do from that answer. Ask again.": "No queda nada por hacer de esa respuesta. Pídalo de nuevo.",
+ "The network did not answer. If its password changed, forget the network and connect again.": "La red no respondió. Si su contraseña cambió, olvida la red y conéctate de nuevo.",
+ "Install in the free space": "Instalar en el espacio libre",
+ "{size} free · the partitions there stay as they are": "{size} libres · las particiones existentes quedan como están",
+ "the free space on this disk changed: go back and choose again": "el espacio libre de este disco cambió: vuelve y elige de nuevo",
+ "using the free space on the {disk}": "usando el espacio libre del {disk}",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "la partición nueva {partition} no apareció donde debía: no se formateó nada",
+ "data · {size} free": "datos · {size} libres",
  "Organises a folder: moves all its files into subfolders by kind at once (PDFs, Images, Documents…), after the person approves the list": "Organiza una carpeta: mueve todos sus archivos a subcarpetas por tipo de una vez (PDF, Imágenes, Documentos…), después de que la persona apruebe la lista",
  "Puts back the files of an organised folder (used by undo)": "Devuelve los archivos de una carpeta organizada (lo usa deshacer)",
  "this action only runs after the person approves its list": "esta acción solo se ejecuta después de que la persona apruebe su lista",
@@ -6612,11 +6619,5 @@
  "Organising a folder…": "Organizando una carpeta…",
  "organise a folder": "organizar una carpeta",
  "PDFs": "PDF",
- "Archives": "Comprimidos",
- "Install in the free space": "Instalar en el espacio libre",
- "{size} free · the partitions there stay as they are": "{size} libres · las particiones existentes quedan como están",
- "the free space on this disk changed: go back and choose again": "el espacio libre de este disco cambió: vuelve y elige de nuevo",
- "using the free space on the {disk}": "usando el espacio libre del {disk}",
- "the new partition {partition} did not appear where it should: nothing was formatted": "la partición nueva {partition} no apareció donde debía: no se formateó nada",
- "data · {size} free": "datos · {size} libres"
+ "Archives": "Comprimidos"
 }

@@ -126,7 +126,9 @@ fn end_connections(uid: u32, socket: &Path) -> Result<(), String> {
 }
 
 /// Waits until nothing is being done for the account: what still ran would write its results after they were forgotten.
-fn finished(uid: u32, limit: Duration) -> bool {
+/// `unask` takes away, now and then, a question asked meanwhile: nobody is there to answer it.
+fn finished(uid: u32, limit: Duration, unask: impl Fn()) -> bool {
+    const LOOK: Duration = Duration::from_millis(250);
     let end = Instant::now() + limit;
     let mut g = now();
     while g.as_ref().is_some_and(|n| n.working.contains_key(&uid)) {
@@ -134,7 +136,13 @@ fn finished(uid: u32, limit: Duration) -> bool {
         if left.is_zero() {
             return false;
         }
-        g = DONE.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
+        let (woken, waited) = DONE.wait_timeout(g, left.min(LOOK)).unwrap_or_else(|e| e.into_inner());
+        g = woken;
+        if waited.timed_out() {
+            drop(g);
+            unask();
+            g = now();
+        }
     }
     true
 }
@@ -177,7 +185,10 @@ pub fn forget(st: &State, uid: u32, asked_by: &Peer) -> Result<(), String> {
     let _ = approvals.forget_account(uid);
     screen.forget_account(uid, remote_control);
     crate::tools::craft::stop_account(uid);
-    let ended = if finished(uid, FINISH) { Ok(()) } else { Err(kalango_i18n::tr("the system service is still finishing something the guest asked for").to_string()) };
+    let ended = if finished(uid, FINISH, || {
+        later.forget_account(uid);
+        let _ = approvals.forget_account(uid);
+    }) { Ok(()) } else { Err(kalango_i18n::tr("the system service is still finishing something the guest asked for").to_string()) };
 
     // in memory (what was still running may have left one more question)
     later.forget_account(uid);
@@ -392,12 +403,23 @@ mod tests {
         assert!(forget(&st, 4_102_000, &peer(0)).unwrap_err().contains("redes-sem-agentes.json"));
     }
 
+    /// A question asked right after the account's questions were taken away is taken away too, and does not hold the
+    /// end of the session until it runs out.
+    #[test]
+    fn a_question_asked_while_the_account_leaves_does_not_hold_it() {
+        let uid = 4_000_071;
+        let question = Mutex::new(Some(Working::begin(uid)));
+        let began = Instant::now();
+        assert!(finished(uid, Duration::from_secs(20), || drop(question.lock().unwrap().take())));
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
     #[test]
     fn what_is_still_running_for_the_account_is_waited_for() {
         let uid = 4_103_000;
         let w = Working::begin(uid);
-        assert!(finished(uid + 1, Duration::ZERO) && !finished(uid, Duration::from_millis(30)));
-        let t = std::thread::spawn(move || finished(uid, Duration::from_secs(20)));
+        assert!(finished(uid + 1, Duration::ZERO, || {}) && !finished(uid, Duration::from_millis(30), || {}));
+        let t = std::thread::spawn(move || finished(uid, Duration::from_secs(20), || {}));
         std::thread::sleep(Duration::from_millis(50));
         drop(w);
         assert!(t.join().unwrap());
@@ -466,7 +488,7 @@ mod tests {
             (&theirs).write_all(RECORDED).unwrap();
             if ended {
                 hang_up(uid);
-                assert!(c.begin().is_none() && finished(uid, Duration::ZERO));
+                assert!(c.begin().is_none() && finished(uid, Duration::ZERO, || {}));
             } else {
                 theirs.shutdown(Shutdown::Write).unwrap();
             }

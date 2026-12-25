@@ -37,6 +37,18 @@ fn refused(e: &str) -> bool {
     e.contains("Secrets were required") || e.contains("password") || e.contains("wireless-security.psk")
 }
 
+/// What NetworkManager says of a network that takes WPA3 when the password is wrong: the access point just stops
+/// answering. For a network that is in the list, it is the password.
+fn silent(e: &str) -> bool {
+    error_line(e).contains("network could not be found")
+}
+
+/// The connections named after a network: what was there before joining it is the person's, what appears is ours.
+fn profiles(ssid: &str) -> Vec<String> {
+    let all = nm(&["-t", "-f", "UUID,TYPE,NAME", "connection", "show"]).unwrap_or_default();
+    all.lines().map(campos).filter(|c| c.len() == 3 && c[1].contains("wireless") && c[2] == ssid).map(|c| c[0].clone()).collect()
+}
+
 /// The failure in words for the person.
 fn failure(e: &str) -> String {
     let e = error_line(e);
@@ -983,13 +995,22 @@ impl Rede {
     /// applied to the new connection once it is up.
     fn conectar_com(self: &Rc<Self>, ssid: String, args: Vec<String>, escolhas: Option<(bool, bool)>) {
         crate::nm_agent::forget_canceled();
+        let typed = escolhas.is_some();
         self.p_conectar.set_sensitive(false);
         self.p_conectar.set_label(tr("Connecting…"));
         self.erro("");
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || {
             let a: Vec<&str> = args.iter().map(String::as_str).collect();
+            let before = escolhas.map(|_| profiles(&ssid));
             let r = nm(&a);
+            // (left there, the connection keeps the wrong password and the next attempt uses it without asking)
+            if let (Err(e), Some(before)) = (&r, before) {
+                let wrong = refused(e) || silent(e);
+                for new in profiles(&ssid).iter().filter(|p| wrong && !before.contains(p)) {
+                    let _ = nm(&["connection", "delete", "uuid", new]);
+                }
+            }
             if let (Ok(_), Some((auto, agentes))) = (&r, escolhas) {
                 if !auto {
                     let _ = nm(&["connection", "modify", &ssid, "connection.autoconnect", "no"]);
@@ -1019,12 +1040,17 @@ impl Rede {
                         r.atualizar();
                         return;
                     }
-                    match r.rede_escolhida().filter(|x| refused(&e) && !never_asked && x.ssid == ssid) {
+                    match r.rede_escolhida().filter(|x| (refused(&e) || typed && silent(&e)) && !never_asked && x.ssid == ssid) {
                         // the password was wrong: the dialog asks again, in coral (one that NetworkManager never asked for
                         // was not refused)
                         Some(rede) => r.pedir_senha(&rede, true),
                         None => {
-                            r.erro(&failure(&e));
+                            let listed = r.rede_escolhida().is_some_and(|x| x.ssid == ssid);
+                            r.erro(&if silent(&e) && listed {
+                                tr("The network did not answer. If its password changed, forget the network and connect again.").to_string()
+                            } else {
+                                failure(&e)
+                            });
                             r.connection_failed.set(true);
                         }
                     }
@@ -1357,6 +1383,9 @@ mod tests {
     fn a_password_taken_late_is_not_a_wrong_password() {
         let warning = "Warning: password for '802-11-wireless-security.psk' not given in 'passwd-file' and nmcli cannot ask without '--ask' option.\n";
         assert!(refused(&format!("{warning}Error: Connection activation failed: Secrets were required, but not provided.")));
+        // (measured on an access point that takes WPA2 and WPA3, with a wrong password)
+        let mixed = format!("{warning}Error: Connection activation failed: The Wi-Fi network could not be found.");
+        assert!(silent(&mixed) && !refused(&mixed));
         assert!(refused("Error: 802-11-wireless-security.psk: property is invalid."));
         let no_address = format!("{warning}Error: Connection activation failed: IP configuration could not be reserved (no available address, timeout, etc.).");
         assert!(!refused(&no_address) && !failure(&no_address).contains("Error") && !failure(&no_address).contains("password"));

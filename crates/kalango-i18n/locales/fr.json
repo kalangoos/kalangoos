@@ -6584,6 +6584,13 @@
  "Do it now": "Le faire maintenant",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "Rien n’a été fait sur l’ordinateur : je n’ai trouvé aucune action pour cette demande. Formulez-la autrement.",
  "There is nothing left to do from that answer. Ask again.": "Il n’y a plus rien à faire de cette réponse. Redemandez.",
+ "The network did not answer. If its password changed, forget the network and connect again.": "Le réseau n’a pas répondu. Si son mot de passe a changé, oubliez le réseau et reconnectez-vous.",
+ "Install in the free space": "Installer dans l’espace libre",
+ "{size} free · the partitions there stay as they are": "{size} libres · les partitions existantes restent telles quelles",
+ "the free space on this disk changed: go back and choose again": "l’espace libre de ce disque a changé : revenez en arrière et choisissez à nouveau",
+ "using the free space on the {disk}": "utilisation de l’espace libre du {disk}",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "la nouvelle partition {partition} n’est pas apparue au bon endroit : rien n’a été formaté",
+ "data · {size} free": "données · {size} libres",
  "Organises a folder: moves all its files into subfolders by kind at once (PDFs, Images, Documents…), after the person approves the list": "Range un dossier : déplace tous ses fichiers d’un coup dans des sous-dossiers par type (PDF, Images, Documents…), une fois la liste approuvée par la personne",
  "Puts back the files of an organised folder (used by undo)": "Remet en place les fichiers d’un dossier rangé (utilisé par l’annulation)",
  "this action only runs after the person approves its list": "cette action ne s’exécute qu’une fois sa liste approuvée par la personne",
@@ -6612,11 +6619,5 @@
  "Organising a folder…": "Range un dossier…",
  "organise a folder": "ranger un dossier",
  "PDFs": "PDF",
- "Archives": "Archives",
- "Install in the free space": "Installer dans l’espace libre",
- "{size} free · the partitions there stay as they are": "{size} libres · les partitions existantes restent telles quelles",
- "the free space on this disk changed: go back and choose again": "l’espace libre de ce disque a changé : revenez en arrière et choisissez à nouveau",
- "using the free space on the {disk}": "utilisation de l’espace libre du {disk}",
- "the new partition {partition} did not appear where it should: nothing was formatted": "la nouvelle partition {partition} n’est pas apparue au bon endroit : rien n’a été formaté",
- "data · {size} free": "données · {size} libres"
+ "Archives": "Archives"
 }

@@ -55,11 +55,16 @@ impl Later {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).retain(|one| one.peer.uid != uid);
     }
 
-    fn next(&self) -> UndoLater {
+    /// The next one, with the account's work already begun: an account that leaves waits for it from the moment it is no
+    /// longer in the list.
+    fn next(&self) -> (UndoLater, crate::accounts::Working) {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             match all.pop_front() {
-                Some(one) => return one,
+                Some(one) => {
+                    let working = crate::accounts::Working::begin(one.peer.uid);
+                    return (one, working);
+                }
                 None => all = self.1.wait(all).unwrap_or_else(|e| e.into_inner()),
             }
         }
@@ -69,8 +74,9 @@ impl Later {
 /// Asks the person, each request on its own, since an answer may take as long as the limit.
 fn ask_later(st: Arc<State>) {
     loop {
-        let (one, st) = (st.later.next(), st.clone());
+        let ((one, working), st) = (st.later.next(), st.clone());
         std::thread::spawn(move || {
+            let _working = working;
             let _read = crate::approval::FromOutside::during(one.from_outside);
             let _asking = crate::approval::Asker::kalangod().during();
             let _own = crate::approval::AsEngine::during(crate::approval::Engine::Kalangod);

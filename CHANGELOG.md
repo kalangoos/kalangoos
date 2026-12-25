@@ -17,6 +17,10 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
 - **`kalango-shell pedir`:** deixa o pedido escrito, e só a pessoa envia.
 - **Terminal:** copiar sem nada selecionado não esvazia a área de transferência.
 - **Pacotes:** um pacote mantido na versão aparece como instalado.
+- **Wi-Fi que aceita WPA2 e WPA3:** com a senha errada, o KalangoOS pergunta de novo; não é mais preciso esquecer a rede.
+- **Convidado:** a limpeza não deixa para o próximo uma pasta trocada de lugar no meio dela, nem espera uma pergunta que
+  ninguém vai responder.
+- **Cofre:** nenhum caminho grava um segredo em pasta de outra conta.
 - **Ditado:** uma janela travada não perde as palavras ditas nem cola o texto errado.
 - **Conectores:** um nome reservado é recusado com o motivo.
 - **Instalador:** "Instalar no espaço livre" usa só o trecho do disco sem partição, com uma partição de inicialização

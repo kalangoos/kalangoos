@@ -6584,6 +6584,13 @@
  "Do it now": "Сделать сейчас",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "На компьютере ничего не сделано: я не нашёл действия для этого запроса. Сформулируйте его иначе.",
  "There is nothing left to do from that answer. Ask again.": "По тому ответу больше нечего делать. Попросите ещё раз.",
+ "The network did not answer. If its password changed, forget the network and connect again.": "Сеть не ответила. Если её пароль изменился, забудьте сеть и подключитесь снова.",
+ "Install in the free space": "Установить в свободное место",
+ "{size} free · the partitions there stay as they are": "Свободно {size} · существующие разделы останутся как есть",
+ "the free space on this disk changed: go back and choose again": "свободное место на этом диске изменилось: вернитесь и выберите снова",
+ "using the free space on the {disk}": "используется свободное место на {disk}",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "новый раздел {partition} не появился там, где должен: ничего не отформатировано",
+ "data · {size} free": "данные · свободно {size}",
  "Organises a folder: moves all its files into subfolders by kind at once (PDFs, Images, Documents…), after the person approves the list": "Наводит порядок в папке: разом перемещает все её файлы в подпапки по типам (PDF, Изображения, Документы…) после того, как человек одобрит список",
  "Puts back the files of an organised folder (used by undo)": "Возвращает файлы упорядоченной папки на место (используется отменой)",
  "this action only runs after the person approves its list": "это действие выполняется только после того, как человек одобрит список",
@@ -6612,11 +6619,5 @@
  "Organising a folder…": "Наводит порядок в папке…",
  "organise a folder": "упорядочить папку",
  "PDFs": "PDF",
- "Archives": "Архивы",
- "Install in the free space": "Установить в свободное место",
- "{size} free · the partitions there stay as they are": "Свободно {size} · существующие разделы останутся как есть",
- "the free space on this disk changed: go back and choose again": "свободное место на этом диске изменилось: вернитесь и выберите снова",
- "using the free space on the {disk}": "используется свободное место на {disk}",
- "the new partition {partition} did not appear where it should: nothing was formatted": "новый раздел {partition} не появился там, где должен: ничего не отформатировано",
- "data · {size} free": "данные · свободно {size}"
+ "Archives": "Архивы"
 }

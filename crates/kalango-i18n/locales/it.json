@@ -6584,6 +6584,13 @@
  "Do it now": "Fallo ora",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "Non è stato fatto nulla sul computer: non ho trovato un’azione per questa richiesta. La dica in un altro modo.",
  "There is nothing left to do from that answer. Ask again.": "Non resta nulla da fare da quella risposta. Lo chieda di nuovo.",
+ "The network did not answer. If its password changed, forget the network and connect again.": "La rete non ha risposto. Se la password è cambiata, dimentica la rete e connettiti di nuovo.",
+ "Install in the free space": "Installa nello spazio libero",
+ "{size} free · the partitions there stay as they are": "{size} liberi · le partizioni esistenti restano come sono",
+ "the free space on this disk changed: go back and choose again": "lo spazio libero di questo disco è cambiato: torna indietro e scegli di nuovo",
+ "using the free space on the {disk}": "uso dello spazio libero del {disk}",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "la nuova partizione {partition} non è comparsa dove doveva: nulla è stato formattato",
+ "data · {size} free": "dati · {size} liberi",
  "Organises a folder: moves all its files into subfolders by kind at once (PDFs, Images, Documents…), after the person approves the list": "Organizza una cartella: sposta tutti i suoi file in sottocartelle per tipo in una volta (PDF, Immagini, Documenti…), dopo che la persona approva l’elenco",
  "Puts back the files of an organised folder (used by undo)": "Rimette a posto i file di una cartella organizzata (usato da annulla)",
  "this action only runs after the person approves its list": "questa azione viene eseguita solo dopo che la persona approva l’elenco",
@@ -6612,11 +6619,5 @@
  "Organising a folder…": "Organizza una cartella…",
  "organise a folder": "organizzare una cartella",
  "PDFs": "PDF",
- "Archives": "Archivi",
- "Install in the free space": "Installa nello spazio libero",
- "{size} free · the partitions there stay as they are": "{size} liberi · le partizioni esistenti restano come sono",
- "the free space on this disk changed: go back and choose again": "lo spazio libero di questo disco è cambiato: torna indietro e scegli di nuovo",
- "using the free space on the {disk}": "uso dello spazio libero del {disk}",
- "the new partition {partition} did not appear where it should: nothing was formatted": "la nuova partizione {partition} non è comparsa dove doveva: nulla è stato formattato",
- "data · {size} free": "dati · {size} liberi"
+ "Archives": "Archivi"
 }
