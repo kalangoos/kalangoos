@@ -393,6 +393,7 @@ fn tool_words(tool: &str) -> Option<ToolWords> {
         "arquivos.ler" => w(n_("Read the file"), n_("Read {n} files"), n_("Reading a file…"), n_("read a file"), None, "doc", TEAL),
         "arquivos.listar" => w(n_("Looked in the folder"), n_("Looked in {n} folders"), n_("Looking in a folder…"), n_("look in a folder"), None, "pasta", TEAL),
         "arquivos.mover" => w(n_("Moved"), n_("Moved {n} items"), n_("Moving…"), n_("move files"), None, "pasta", ACCENT),
+        "arquivos.organizar" => w(n_("Organised a folder"), n_("Organised {n} folders"), n_("Organising a folder…"), n_("organise a folder"), None, "pasta", ACCENT),
         "arquivos.lixeira" => w(n_("Sent to the trash"), n_("Sent {n} items to the trash"), n_("Sending to the trash…"), n_("send to the trash"), None, "lixeira", ACCENT),
         "arquivos.escrever" => w(n_("Wrote a file"), n_("Wrote {n} files"), n_("Writing…"), n_("write a file"), None, "doc", ACCENT),
         "terminal.executar" | "sistema.executar" | "tarefas.executar" => {

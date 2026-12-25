@@ -2700,6 +2700,120 @@ fn the_bridge_of_a_live_agent_keeps_its_request() {
     bridge.wait().unwrap();
 }
 
+/// Waits for the next request, does `meanwhile` while the person looks at it, tries "always", then answers.
+fn answer_after(sock: PathBuf, decision: &'static str, meanwhile: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<(Value, String)> {
+    std::thread::spawn(move || {
+        for _ in 0..800 {
+            let p = Client::new(&sock).rpc("kalango/pendentes", json!({}));
+            if p["result"].as_array().is_some_and(|a| !a.is_empty()) {
+                meanwhile();
+                return answer_startup(sock, decision).join().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        (Value::Null, "nenhum pedido".into())
+    })
+}
+
+/// "Organizar esta pasta": one card with every move, and what is approved is that list. What changed, appeared or was
+/// taken since stays, nothing is overwritten, and one undo puts all of it back.
+#[test]
+fn organising_a_folder_is_one_approval_of_an_exact_list() {
+    let d = start();
+    let mut c = Client::new(&d.sock);
+    let f = d.area.join("Documentos/baixados");
+    std::fs::create_dir_all(f.join("PDFs")).unwrap();
+    std::fs::create_dir_all(f.join("projeto")).unwrap();
+    let files = [("conta.pdf", "conta"), ("foto.PNG", "foto"), ("muda.pdf", "antes"), ("trocado.pdf", "original"), ("some.pdf", "x"), ("repetido.pdf", "novo"),
+        ("sem-tipo", "?"), (".oculto.pdf", "o"), ("PDFs/repetido.pdf", "velho"), ("projeto/a.pdf", "p")];
+    for (n, t) in files {
+        std::fs::write(f.join(n), t).unwrap();
+    }
+    std::os::unix::fs::symlink(d.area.join("segredo/chave"), f.join("atalho.pdf")).unwrap();
+    let read = |n: &str| std::fs::read_to_string(f.join(n)).unwrap_or_default();
+    let f2 = f.clone();
+    let h = answer_after(d.sock.clone(), "aprovar", move || {
+        std::fs::write(f2.join("muda.pdf"), "depois, maior").unwrap();
+        std::fs::write(f2.join("outro"), "ORIGINAL").unwrap();
+        std::fs::rename(f2.join("outro"), f2.join("trocado.pdf")).unwrap();
+        std::fs::remove_file(f2.join("some.pdf")).unwrap();
+        std::fs::write(f2.join("chegou.pdf"), "agora").unwrap();
+    });
+    let r = c.call("arquivos.organizar", json!({"caminho": f}));
+    let (req, always) = h.join().unwrap();
+    assert_eq!(r["isError"], false, "{r}");
+    let mut listed: Vec<String> = req["cartao"]["arquivos"].as_array().unwrap().iter().map(|m| format!("{}>{}", m[0].as_str().unwrap(), m[1].as_str().unwrap())).collect();
+    listed.sort();
+    assert_eq!(listed, ["conta.pdf>PDFs/", "foto.PNG>Imagens/", "muda.pdf>PDFs/", "some.pdf>PDFs/", "trocado.pdf>PDFs/"], "{req}");
+    assert!(req["no_always"] == true && !always.contains("aprovado"), "never \"always\": {always}");
+    // only what was listed and is still the same moved
+    assert_eq!((read("PDFs/conta.pdf"), read("Imagens/foto.PNG")), ("conta".into(), "foto".into()));
+    assert_eq!((read("muda.pdf"), read("trocado.pdf"), read("chegou.pdf")), ("depois, maior".into(), "ORIGINAL".into(), "agora".into()));
+    assert_eq!((read("repetido.pdf"), read("PDFs/repetido.pdf")), ("novo".into(), "velho".into()), "nothing is overwritten");
+    assert!(f.join(".oculto.pdf").exists() && f.join("sem-tipo").exists() && f.join("projeto/a.pdf").exists() && f.join("atalho.pdf").symlink_metadata().is_ok());
+    let v = &r["structuredContent"];
+    assert_eq!(v["movidos"], 2, "{v}");
+    let told: Vec<&str> = v["ficaram"].as_array().unwrap().iter().filter_map(|x| x["arquivo"].as_str()).collect();
+    for n in ["muda.pdf", "trocado.pdf", "some.pdf", "repetido.pdf", "sem-tipo", "atalho.pdf"] {
+        assert!(told.contains(&n), "{n} is told: {v}");
+    }
+    // one undo for all; the folder made for it goes, the one that was there stays
+    let id = v["registro"].as_u64().unwrap();
+    let h = approve_next(d.sock.clone());
+    let u = c.call("linha_do_tempo.desfazer", json!({"id": id}));
+    h.join().unwrap();
+    assert_eq!(u["isError"], false, "{u}");
+    assert_eq!((read("conta.pdf"), read("foto.PNG")), ("conta".into(), "foto".into()));
+    assert!(!f.join("Imagens").exists() && f.join("PDFs/repetido.pdf").exists());
+}
+
+#[test]
+fn an_organising_denied_or_turned_into_another_folder_moves_nothing() {
+    let d = start();
+    let mut c = Client::new(&d.sock);
+    let f = d.area.join("Documentos/baixados");
+    let before = d.area.join("Documentos/antes");
+    std::fs::create_dir_all(&f).unwrap();
+    std::fs::write(f.join("conta.pdf"), "conta").unwrap();
+    let h = answer_after(d.sock.clone(), "negar", || {});
+    let r = c.call("arquivos.organizar", json!({"caminho": f}));
+    h.join().unwrap();
+    assert!(r["isError"] == true && f.join("conta.pdf").exists() && !f.join("PDFs").exists(), "{r}");
+    // the folder is swapped for another one while the card is up (the same file, so only the folder tells them apart)
+    let (a, b) = (f.clone(), before.clone());
+    let h = answer_after(d.sock.clone(), "aprovar", move || {
+        std::fs::rename(&a, &b).unwrap();
+        std::fs::create_dir(&a).unwrap();
+        std::fs::rename(b.join("conta.pdf"), a.join("conta.pdf")).unwrap();
+    });
+    let r = c.call("arquivos.organizar", json!({"caminho": f}));
+    h.join().unwrap();
+    assert!(r["isError"] == true && f.join("conta.pdf").exists() && !f.join("PDFs").exists(), "{r}");
+    // a subfolder that becomes a link out of the folder while the card is up
+    let (a, b) = (f.clone(), before.clone());
+    let h = answer_after(d.sock.clone(), "aprovar", move || std::os::unix::fs::symlink(&b, a.join("PDFs")).unwrap());
+    let r = c.call("arquivos.organizar", json!({"caminho": f}));
+    h.join().unwrap();
+    assert!(f.join("conta.pdf").exists() && std::fs::read_dir(&before).unwrap().next().is_none(), "{r}");
+    // a protected folder, and the undo's own tool with a place outside the folder
+    assert_eq!(c.call("arquivos.organizar", json!({"caminho": d.area.join("segredo")}))["isError"], true);
+    // outside the folders agents work in, by its name or through a link: refused before anyone is asked
+    let outside = d.area.join("ajustes-de-um-app");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("a.pdf"), "a").unwrap();
+    std::os::unix::fs::symlink(&outside, d.area.join("Documentos/fotos")).unwrap();
+    for asked in [outside.clone(), d.area.join("Documentos/fotos")] {
+        let r = c.call("arquivos.organizar", json!({"caminho": asked}));
+        assert!(r["isError"] == true && outside.join("a.pdf").exists(), "{r}");
+    }
+    let bad = json!({"caminho": f, "identidade": [1, 2], "itens": [{"de": "../antes/conta.pdf", "para": "x.pdf", "id": [1, 2, 3, 4, 5]}], "criadas": []});
+    assert_eq!(c.call("arquivos.desorganizar", bad)["isError"], true);
+    // (the undo's own tool, asked for by a program: never, whatever the list)
+    std::fs::create_dir_all(d.area.join("Documentos/vazia/dentro")).unwrap();
+    let direct = c.call("arquivos.desorganizar", json!({"caminho": d.area.join("Documentos/vazia"), "identidade": [0, 0], "itens": [], "criadas": ["dentro"]}));
+    assert!(direct["isError"] == true && d.area.join("Documentos/vazia/dentro").exists(), "{direct}");
+}
+
 /// The bridge is stopped ("Pausar agentes") and the agent behind it ends: the bridge cannot see it, so the request is
 /// not approved; resumed, it sees it and the request leaves.
 #[test]

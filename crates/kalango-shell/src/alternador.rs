@@ -247,7 +247,9 @@ impl Alternador {
             }
             // until the keyboard is here, Alt's state is not known yet: wait for it (a little); without news, Alt
             // is taken as held (the shortcut that opened us had it) and its release will come to us
-            let known = a.janela.is_active() || a.alt.get().is_some();
+            // (is_active() still says yes for a moment after the window is hidden and opened again)
+            let active = a.janela.is_mapped() && a.janela.is_active();
+            let known = active || a.alt.get().is_some();
             if !known && inicio.elapsed() < Duration::from_millis(600) {
                 return glib::ControlFlow::Continue;
             }
@@ -256,7 +258,7 @@ impl Alternador {
                 eprintln!("debug alternador: decisão ativo={} alt={} modificadores={m:?} após {} ms", a.janela.is_active(), alt_down(), inicio.elapsed().as_millis());
             }
             // with the keyboard here, GTK knows whether Alt is still down
-            let held = if a.janela.is_active() { alt_down() } else { a.alt.get().unwrap_or(true) };
+            let held = if active { alt_down() } else { a.alt.get().unwrap_or(true) };
             if !held {
                 a.confirmar();
                 return glib::ControlFlow::Break;

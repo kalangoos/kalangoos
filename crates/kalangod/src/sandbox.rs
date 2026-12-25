@@ -403,6 +403,123 @@ fn read_pdf(data: &[u8], max: usize) -> Result<Value, String> {
     Ok(json!({ "conteudo": text, "bytes": data.len(), "cortado": cut, "pdf_paginas": pages.len() }))
 }
 
+/// What tells one file from another that took its name, or from itself after a change: device, inode, size and the time
+/// of the last change (a rename inside the same disk keeps them all).
+fn identity(st: &nix::sys::stat::FileStat) -> Value {
+    json!([st.st_dev, st.st_ino, st.st_size, st.st_mtime, st.st_mtime_nsec])
+}
+
+/// A folder is the same one by its device and inode (what is in it changes its size and times).
+fn folder_identity(fd: &std::os::fd::OwnedFd) -> Result<Value, String> {
+    use std::os::fd::AsRawFd;
+    let st = nix::sys::stat::fstat(fd.as_raw_fd()).map_err(|e| e.to_string())?;
+    Ok(json!([st.st_dev, st.st_ino]))
+}
+
+fn stat_in(dir: &std::os::fd::OwnedFd, name: &str) -> nix::Result<nix::sys::stat::FileStat> {
+    use std::os::fd::AsRawFd;
+    nix::sys::stat::fstatat(Some(dir.as_raw_fd()), name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+}
+
+/// The entries of a folder with their identity, and what its subfolders named in `dentro` already hold (`tools/organizar.rs`).
+fn identities(dir: &Path, op: &Value) -> Result<Value, String> {
+    let fd = open_dir_nofollow(dir, false)?;
+    let said = |e: &dyn std::fmt::Display| format!("{}: {e}", dir.display());
+    let mut items = Vec::new();
+    for e in std::fs::read_dir(dir).map_err(|e| said(&e))?.flatten() {
+        // (a name that is not text could not be shown for approval as it is)
+        let Ok(name) = e.file_name().into_string() else { continue };
+        let Ok(st) = stat_in(&fd, &name) else { continue };
+        let kind = match st.st_mode & libc::S_IFMT {
+            libc::S_IFREG => "arquivo",
+            libc::S_IFDIR => "pasta",
+            _ => "outro",
+        };
+        items.push(json!({"nome": name, "tipo": kind, "id": identity(&st)}));
+    }
+    items.sort_by(|a, b| a["nome"].as_str().cmp(&b["nome"].as_str()));
+    let mut held = Vec::new();
+    for sub in op["dentro"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        for e in std::fs::read_dir(dir.join(sub)).into_iter().flatten().flatten() {
+            held.push(format!("{sub}/{}", e.file_name().to_string_lossy()));
+        }
+    }
+    Ok(json!({"itens": items, "identidade": folder_identity(&fd)?, "dentro": held}))
+}
+
+/// Opens a subfolder of `base` without following a link (`None` at `sub`: the folder itself), made when it is not there.
+/// Says whether it was made now.
+fn subfolder(base: &std::os::fd::OwnedFd, sub: &str, create: bool) -> nix::Result<(std::os::fd::OwnedFd, bool)> {
+    use nix::fcntl::{openat, OFlag};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let flags = OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let name = if sub.is_empty() { "." } else { sub };
+    let open = || openat(Some(base.as_raw_fd()), name, flags, nix::sys::stat::Mode::empty()).map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) });
+    match open() {
+        Err(nix::errno::Errno::ENOENT) if create => {
+            nix::sys::stat::mkdirat(Some(base.as_raw_fd()), name, nix::sys::stat::Mode::from_bits_truncate(0o755))?;
+            Ok((open()?, true))
+        }
+        r => r.map(|fd| (fd, false)),
+    }
+}
+
+/// The moves of one approved list, inside one folder (`tools/organizar.rs`): each from "name" or "sub/name" to the other.
+/// Everything happens from the folder's own descriptor, opened without following links and checked to be the folder the
+/// list was made in. A file whose identity is not the one approved stays; nothing is overwritten (RENAME_NOREPLACE).
+/// `limpar`: folders taken out at the end when they are empty.
+fn move_list(dir: &Path, op: &Value) -> Result<Value, String> {
+    use std::os::fd::AsRawFd;
+    let base = open_dir_nofollow(dir, false)?;
+    if folder_identity(&base)? != op["identidade"] {
+        return Err(kalango_i18n::trf("{path} is not the folder it was anymore: nothing was done", &[("path", dir.display().to_string())]));
+    }
+    let rename = |a: &std::os::fd::OwnedFd, b: &std::os::fd::OwnedFd, from: &str, to: &str| {
+        nix::fcntl::renameat2(Some(a.as_raw_fd()), from, Some(b.as_raw_fd()), to, nix::fcntl::RenameFlags::RENAME_NOREPLACE)
+    };
+    let (mut done, mut stayed, mut made) = (Vec::new(), Vec::new(), Vec::<String>::new());
+    for (i, item) in op["itens"].as_array().into_iter().flatten().enumerate() {
+        let part = |k: &str| item[k].as_str().map(|s| s.rsplit_once('/').unwrap_or(("", s))).filter(|(d, n)| !n.is_empty() && *n != ".." && *n != "." && *d != ".." && !d.contains('/'));
+        let (Some((da, na)), Some((db, nb))) = (part("de"), part("para")) else {
+            stayed.push(json!([i, "sumiu"]));
+            continue;
+        };
+        let mut one = || -> Result<(), String> {
+            let code = |e: nix::errno::Errno| match e {
+                nix::errno::Errno::ENOENT => "sumiu".to_string(),
+                nix::errno::Errno::EEXIST => "existe".to_string(),
+                e => e.to_string(),
+            };
+            let (a, _) = subfolder(&base, da, false).map_err(code)?;
+            if identity(&stat_in(&a, na).map_err(code)?) != item["id"] {
+                return Err("mudou".into());
+            }
+            let (b, new) = subfolder(&base, db, true).map_err(code)?;
+            if new {
+                made.push(db.to_string());
+            }
+            rename(&a, &b, na, nb).map_err(code)?;
+            // (swapped between the look and the move: what came is put back, not kept)
+            if stat_in(&b, nb).map(|st| identity(&st) != item["id"]).unwrap_or(true) {
+                let _ = rename(&b, &a, nb, na);
+                return Err("mudou".into());
+            }
+            Ok(())
+        };
+        match one() {
+            Ok(()) => done.push(i),
+            Err(why) => stayed.push(json!([i, why])),
+        }
+    }
+    // (only an empty folder goes: rmdir refuses the others)
+    let remove = |name: &str| nix::unistd::unlinkat(Some(base.as_raw_fd()), name, nix::unistd::UnlinkatFlags::RemoveDir).is_ok();
+    made.retain(|m| !remove(m));
+    for name in op["limpar"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|n| !n.contains('/') && !n.is_empty() && *n != "..") {
+        remove(name);
+    }
+    Ok(json!({"feitos": done, "ficaram": stayed, "criadas": made}))
+}
+
 fn do_op(op: &Value) -> Result<Value, String> {
     let kind = op["tipo"].as_str().unwrap_or("");
     let p = |k: &str| -> Result<PathBuf, String> { op[k].as_str().map(PathBuf::from).ok_or(format!("falta '{k}'")) };
@@ -512,6 +629,8 @@ fn do_op(op: &Value) -> Result<Value, String> {
                 .map_err(|e| format!("{} → {}: {e}", a.display(), b.display()))?;
             Ok(json!({}))
         }
+        "identidades" => identities(&p("caminho")?, op),
+        "mover_lista" => move_list(&p("pasta")?, op),
         "lixeira" => {
             // padrão freedesktop: ~/.local/share/Trash/{files,info}
             let f = p("caminho")?;
