@@ -15,6 +15,7 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
 - **Agente:** quando a resposta só promete fazer algo e nada foi feito, a conversa diz isso e oferece "Fazer agora".
 - **Ditado:** uma janela travada não perde as palavras ditas nem cola o texto errado.
 - **Conectores:** um nome reservado é recusado com o motivo.
+- **Organizar esta pasta:** o agente propõe a lista inteira, você aprova uma vez e um desfazer devolve tudo.
 
 ## [0.1.3] — 2026-12-23
 

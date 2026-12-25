@@ -239,6 +239,19 @@ fn expandir(s: &str) -> PathBuf {
     }
 }
 
+/// Where a record of the timeline put files: one move, or each file of an organised folder (its undo holds the list).
+fn moved_to(e: &serde_json::Value) -> Vec<PathBuf> {
+    match e["tool"].as_str() {
+        Some("arquivos.mover") => e["args"]["para"].as_str().map(expandir).into_iter().collect(),
+        Some("arquivos.organizar") => {
+            let undo = &e["inverse"]["argumentos"];
+            let folder = expandir(undo["caminho"].as_str().unwrap_or(""));
+            undo["itens"].as_array().into_iter().flatten().filter_map(|i| i["de"].as_str()).map(|p| folder.join(p)).collect()
+        }
+        _ => vec![],
+    }
+}
+
 // ---------------------------------------------------------------- tags (freedesktop: user.xdg.tags, comma separated)
 
 const XATTR_TAGS: &[u8] = b"user.xdg.tags\0";
@@ -1917,8 +1930,7 @@ impl Arquivos {
         let p = self.pasta.borrow().clone();
         let w = Rc::downgrade(self);
         crate::lateral::em_segundo_plano(move || crate::servicos::kalangod_registros(0, 5000).unwrap_or_default().into_iter()
-            .filter(|e| e["tool"] == "arquivos.mover" && e["status"] == "ok" && e["desfeito"] != true)
-            .filter_map(|e| e["args"]["para"].as_str().map(expandir)).filter(|d| d.parent() == Some(p.as_path())).collect::<BTreeSet<PathBuf>>(),
+            .filter(|e| e["status"] == "ok" && e["desfeito"] != true).flat_map(|e| moved_to(&e)).filter(|d| d.parent() == Some(p.as_path())).collect::<BTreeSet<PathBuf>>(),
             move |s| {
                 if let Some(a) = w.upgrade() {
                     let mudou = *a.pelo_agente.borrow() != s;
@@ -3608,6 +3620,15 @@ impl Arquivos {
                     glib::timeout_add_local_once(Duration::from_millis(1200), move || if let Some(a) = w.upgrade() { a.terminar_trabalho() });
                 }
             }
+            // (one action that moves many files: how many is seen when it ends, by what left the folder)
+            "resultado" if v["nome"] == "arquivos.organizar" => {
+                let gone: Vec<PathBuf> = self.itens.borrow().iter().filter(|i| !i.pasta && !i.caminho.exists()).map(|i| i.caminho.clone()).collect();
+                if let Some(t) = self.trabalho.borrow_mut().as_mut() {
+                    t.tocados.extend(gone);
+                    t.total = t.total.max(t.tocados.len());
+                }
+                self.trabalho_render();
+            }
             "ferramenta" => {
                 let nome = v["nome"].as_str().unwrap_or("");
                 if !nome.starts_with("arquivos.") || nome == "arquivos.listar" {
@@ -3763,7 +3784,7 @@ impl Arquivos {
     fn organizar(self: &Rc<Self>) {
         let p = self.pasta.borrow().display().to_string();
         let total = self.itens.borrow().iter().filter(|i| !i.pasta).count();
-        self.pedir_ao_agente(&trf("Organise the folder {folder}: list it, then move each file into a subfolder by kind (for example PDFs, Images, Installers, Documents), keeping the names.", &[("folder", p)]), total);
+        self.pedir_ao_agente(&trf("Organise the folder {folder}: put its files into subfolders by kind, keeping the names.", &[("folder", p)]), total);
     }
 
     /// A tag: in the side bar a row (a dot and its name) that filters and takes dropped files; elsewhere a chip.

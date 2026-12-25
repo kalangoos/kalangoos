@@ -781,6 +781,22 @@ aberto por outro programa, ou por uma rotina, conta como programa de fora.
   pai: é o mesmo teste que diz ao Mind que um texto é da pessoa (`persons_engine`). O cartão de um motor aberto por outro
   programa oferece parar esse processo e, se ele insistir, recusar os programas de fora.
 
+## Organizar uma pasta: muitos arquivos, uma aprovação
+
+`arquivos.organizar` põe os arquivos de uma pasta em subpastas por tipo. O agente só diz a pasta (e, se quiser, as
+subpastas e as extensões); quem monta a lista é o `kalangod` (`tools/organizar.rs`), e a tela de aprovação mostra cada
+arquivo e para onde vai. "Permitir" só responde depois que o fim da lista foi visto, e não há "Sempre".
+
+- O aprovado é a lista. Cada arquivo leva a identidade que tinha quando a pergunta apareceu (aparelho, inode, tamanho e
+  hora da última mudança), e a pasta também: o que mudou, foi trocado, sumiu ou chegou depois fica onde está e é dito.
+- Nada sai da pasta: a subpasta é um nome só, aberta sem seguir links a partir do descritor da pasta. Nada é
+  sobrescrito (`RENAME_NOREPLACE`).
+- Ficam de fora, com o motivo: links, arquivos protegidos e os que podem rodar no login (esses têm o cartão deles). Os
+  ocultos e as subpastas não são olhados.
+- No máximo 300 arquivos por pedido, para a lista poder ser lida; os outros são contados para um próximo pedido.
+- Um desfazer só devolve todos e tira as subpastas criadas que ficaram vazias.
+- Com "mover arquivos" em "nunca" nas permissões do agente, organizar também não é oferecido.
+
 ## Processo
 
 - Divulgação responsável em `kalangoos.com/seguranca` (a publicar), com resposta em até 5 dias úteis.

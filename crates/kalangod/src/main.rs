@@ -248,11 +248,23 @@ fn main() {
     }
 }
 
+/// The moves of an organising's request (`tools/organizar.rs`), each name written safe.
+fn moves(p: &serde_json::Value) -> Vec<(String, String)> {
+    let safe = |v: &serde_json::Value| kalango_i18n::safe_text(v.as_str().unwrap_or(""));
+    let card = &p["cartao"];
+    if card["tipo"] != "organizar" {
+        return vec![];
+    }
+    card["arquivos"].as_array().into_iter().flatten().map(|m| (safe(&m[0]), safe(&m[1]))).collect()
+}
+
 /// A request waiting for the person, as the terminal lists it: written safe (`kalango_i18n::safe_text`), and whether the
 /// agent's conversation read from outside.
 fn pending_line(p: &serde_json::Value) -> String {
     let t = |k: &str| kalango_i18n::safe_text(p[k].as_str().unwrap_or(""));
     let line = trf("#{id}  {caller}  asks for {tool} (level {level})  {args}", &[("id", p["id"].to_string()), ("caller", t("caller")), ("tool", t("tool")), ("level", t("level")), ("args", kalango_i18n::safe_text(&p["args"].to_string()))]);
+    // (an organised folder: every move it lists, as the approval screen shows them)
+    let line = moves(p).iter().fold(line, |l, (from, to)| format!("{l}\n    {from} → {to}"));
     if p["de_fora"] == true {
         format!("{line} — {}", tr("this conversation read content from outside (a file, a page, a note), and this action may have come from it: check it before allowing"))
     } else {
@@ -262,6 +274,15 @@ fn pending_line(p: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod pending_tests {
+    /// Whoever approves an organised folder from the terminal sees every move, as on the approval screen.
+    #[test]
+    fn an_organised_folder_lists_every_move() {
+        let p = serde_json::json!({"id": 3, "caller": "a", "tool": "arquivos.organizar", "level": "organizar", "args": {"caminho": "~/Downloads"},
+            "cartao": {"tipo": "organizar", "arquivos": [["a.pdf", "PDFs/"], ["b\n#4 falso.png", "Imagens/"]]}});
+        let l = super::pending_line(&p);
+        assert!(l.contains("\n    a.pdf → PDFs/\n    b\\u{a}#4 falso.png → Imagens/") && l.lines().count() == 3, "{l}");
+    }
+
     /// What `kalangod pendentes` prints cannot steer the terminal, and says when the conversation read from outside.
     #[test]
     fn a_pending_request_is_listed_safe_and_says_it_read() {
