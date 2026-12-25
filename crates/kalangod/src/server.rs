@@ -535,8 +535,8 @@ pub fn dispatch(st: &State, peer: &Peer, msg: &Value) -> Option<Value> {
             let a = params.get("argumentos").cloned().unwrap_or(json!({}));
             let g = gate_hits(st, peer, rule, name, &a);
             let files: Vec<String> = g.all().iter().map(|(_, b)| crate::startup::tilde(b, &peer.home)).collect();
-            // (and a folder asked for the commands: the approval screen asks it, with the folder)
-            let ask = g.asks(st, peer) || name == "tarefas.pedir_pasta";
+            // (and a folder asked for the commands, or the list of an organising: the approval screen asks it, with all of it)
+            let ask = g.asks(st, peer) || name == "tarefas.pedir_pasta" || name == tools::organizar::ORGANIZE;
             ok(id, json!({"pede": ask, "arquivos": files}))
         }
         // "Aprovar sozinho": the engine says the next call of this exact action was let through by the d1; kalangod keeps
@@ -975,6 +975,25 @@ fn call_because(st: &State, peer: &Peer, rule: &CallerRule, name: &str, args: &V
                 }
             }
         }
+        // an organised folder: one card with every move, and only what it listed is moved (`tools/organizar.rs`)
+        _ if name == tools::organizar::ORGANIZE => {
+            let ctx = Ctx { cfg: &st.cfg, peer, rule, timeline: &st.timeline, lan: None, state: Some(st), startup_ok: vec![], apt: None };
+            let plan = tools::organizar::plan(&ctx, args).inspect_err(|e| {
+                log(st, peer, rule, name, tool.level, args, "erro", e, None, None);
+            })?;
+            if let Some(nothing) = plan.nothing() {
+                return Ok(nothing);
+            }
+            approve_card("organizar", plan.reason(&peer.home), Some(plan.card(&peer.home)))?;
+            let Out { value, summary, inverse } = tools::organizar::run(&ctx, &plan).inspect_err(|e| {
+                log(st, peer, rule, name, tool.level, args, "erro", e, None, None);
+            })?;
+            let n = log(st, peer, rule, name, tool.level, args, "ok", &summary, inverse.clone(), None);
+            let mut v = value;
+            v["registro"] = json!(n);
+            v["desfazivel"] = json!(inverse.is_some());
+            return Ok((v, summary));
+        }
         // the virtual machines ask as the person chose in VirtualDesk (turning off and deleting, always); an
         // "always" answered here for exactly this request goes ahead
         // a creative app's tool: the level of that tool with these arguments (kalango_craft::niveis); confirm allows
@@ -1258,9 +1277,10 @@ fn undo(st: &State, peer: &Peer, rule: &CallerRule, args: &Value, rp: Option<Str
 }
 
 /// Tools whose approval can never be answered "always": what they create is not in their arguments (a flow draft the
-/// server holds), so an "always" would cover whatever the next draft holds.
+/// server holds), so an "always" would cover whatever the next draft holds. The same for an organising: its list is what is in
+/// the folder now, and the next one is another list.
 pub fn no_always_for(tool: &str) -> bool {
-    tool == "fluxos.concluir"
+    tool == "fluxos.concluir" || tool == tools::organizar::ORGANIZE
 }
 
 /// What the approval screen says of a change to a startup file, or outside the work folders: the files the model named,

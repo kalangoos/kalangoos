@@ -6,6 +6,7 @@ pub mod admin;
 pub mod arquivos;
 pub mod importar;
 pub mod observar;
+pub mod organizar;
 pub mod sistema;
 pub mod navegador;
 pub mod live_browser;
@@ -72,6 +73,7 @@ pub struct Tool {
 pub fn all() -> Vec<Tool> {
     let mut v = observar::tools();
     v.extend(arquivos::tools());
+    v.extend(organizar::tools());
     v.extend(sistema::tools());
     v.extend(admin::tools());
     v.extend(importar::tools());
@@ -236,6 +238,8 @@ pub fn precheck(state_dir: &std::path::Path, peer: &Peer, name: &str, args: &Val
         "gpu.vfio_reservar" => gpu::precheck(args),
         n if n.starts_with("vm.") => maquinas::precheck(state_dir, peer, n, args),
         "remoto.consultar" => suporte_remoto::precheck(peer, name, args),
+        // (an undo runs it from the record; asked for by a program, its list was never seen by anyone)
+        organizar::PUT_BACK => Err(kalango_i18n::tr("this action only runs after the person approves its list").into()),
         _ => Ok(()),
     }
 }

@@ -219,7 +219,11 @@ impl Settings {
     }
 
     /// The permission in force for a tool: the tool's own, else its column's, else the default.
+    /// (Organising a folder is many moves at once: with moving turned off, it is off too.)
     pub fn get(&self, tool: &Tool) -> Perm {
+        if tool.name == "arquivos.organizar" && self.tools.get("arquivos.mover") == Some(&Perm::Never) {
+            return Perm::Never;
+        }
         self.tools.get(&tool.name).or_else(|| self.categories.get(category(tool).id())).copied().unwrap_or_else(|| default_for(tool))
     }
 
@@ -613,6 +617,14 @@ mod tests {
         assert_eq!(std::fs::read(&p).unwrap(), before);
         other.join().unwrap();
         update_at(&p, |s| s.paused = false).unwrap();
+    }
+
+    #[test]
+    fn organising_is_off_when_moving_is() {
+        let organize = tool("arquivos.organizar", "usuario", false, false);
+        assert_eq!(Settings::default().get(&organize), Perm::Ask);
+        assert_eq!(Settings::parse(&json!({"arquivos.mover": "nunca"})).get(&organize), Perm::Never);
+        assert_eq!(Settings::parse(&json!({"arquivos.mover": "nunca", "arquivos.organizar": "livre"})).get(&organize), Perm::Never);
     }
 
     #[test]

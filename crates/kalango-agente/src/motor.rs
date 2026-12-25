@@ -121,7 +121,7 @@ fn answer_rule(style: AnswerStyle, language: &str) -> String {
 /// Turns in a row where every call failed: the agent is going in circles (stop and ask the person).
 const MAX_FAILED_TURNS: usize = 3;
 /// Tools the engine never offers: they exist for kalangod's own undo.
-pub(crate) const INTERNAL: &[&str] = &["arquivos.restaurar", "arquivos.apagar_criado", "agentes.apagar_criado", "remoto.maquinas", "remoto.consultar"];
+pub(crate) const INTERNAL: &[&str] = &["arquivos.restaurar", "arquivos.apagar_criado", "arquivos.desorganizar", "agentes.apagar_criado", "remoto.maquinas", "remoto.consultar"];
 
 /// Domains of the tools and the words of a request that bring them in (pt and en). A small model chooses
 /// better among a dozen tools than among fifty.

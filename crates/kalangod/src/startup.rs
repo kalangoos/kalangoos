@@ -418,6 +418,8 @@ pub fn changed_paths(name: &str, args: &Value) -> Vec<String> {
             }
             v
         }
+        // (an organising itself never takes a startup file, and its card shows every move: only its undo is looked at here)
+        crate::tools::organizar::PUT_BACK => crate::tools::organizar::changed(args),
         "vm.copiar_arquivo" if args["sentido"].as_str() == Some("da_maquina") => get("para").into_iter().collect(),
         _ => vec![],
     };

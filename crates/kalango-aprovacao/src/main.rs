@@ -320,6 +320,13 @@ fn folder_lines(c: &Value) -> (String, String) {
     (parts.join(" · "), entries)
 }
 
+/// How many files an organising moves, and each move on a line of its own (the box scrolls; "Allow" waits for its end).
+fn organize_lines(c: &Value) -> (String, String) {
+    let moves: Vec<String> = c["arquivos"].as_array().into_iter().flatten().map(|m| format!("{} → {}", m[0].as_str().unwrap_or(""), m[1].as_str().unwrap_or(""))).collect();
+    let files = if moves.len() == 1 { tr("1 file").to_string() } else { trf("{n} files", &[("n", moves.len().to_string())]) };
+    (files, moves.join("\n"))
+}
+
 fn capitalized(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
@@ -475,9 +482,9 @@ impl Ui {
     fn recommend(self: &Rc<Self>, p: &Value) {
         let n = self.d1_pedido.get() + 1;
         self.d1_pedido.set(n);
-        // the cards of a folder, of an install and of the internet tunnel and triggers are not in the design of this screen
+        // the cards of a folder, of an organised folder, of an install and of the internet tunnel and triggers are not in the design of this screen
         // with a recommendation: none there (these cards are the person's own decision, with their own warning)
-        if matches!(p["level"].as_str(), Some("pasta" | "instalar")) || p["cartao"]["tipo"] == "internet" {
+        if matches!(p["level"].as_str(), Some("pasta" | "instalar" | "organizar")) || p["cartao"]["tipo"] == "internet" {
             self.d1.set_visible(false);
             return;
         }
@@ -665,6 +672,26 @@ impl Ui {
                 self.sempre.set_label(tr("Always in this folder"));
                 self.sempre.set_visible(true);
             }
+            self.mostrar_comum(p);
+            return;
+        }
+        // an organised folder: every move it will make, from and to; that list is what is approved, once
+        if nivel == "organizar" {
+            let c = &p["cartao"];
+            self.risco.set_text(tr("Medium risk"));
+            self.risco.set_css_classes(&["risco", "medio"]);
+            let (files, moves) = organize_lines(c);
+            self.frase.set_text(&trf("The agent {agent} wants to organise {folder} · {files}:", &[("agent", agente), ("folder", c["caminho"].as_str().unwrap_or("").to_string()), ("files", files.clone())]));
+            if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
+                eprintln!("debug aprovação: organizar {files}");
+            }
+            self.comando.set_text(&moves);
+            let stay = c["ficam"].as_u64().unwrap_or(0) + c["depois"].as_u64().unwrap_or(0);
+            self.detalhe.set_text(&trf("Not in this list, so left where they are: {n}", &[("n", stay.to_string())]));
+            self.detalhe.set_visible(stay > 0);
+            self.escopo.set_text(tr("Only these files, inside this folder · nothing is overwritten · a file that changes meanwhile stays · one undo in the timeline puts all of them back"));
+            self.aprovar.set_label(tr("Allow once"));
+            self.sempre.set_visible(false);
             self.mostrar_comum(p);
             return;
         }
@@ -1057,6 +1084,15 @@ mod platform_tests {
         let b = platform_box("mcp.registrar", &p);
         assert!(!b.chars().any(|c| c != '\n' && kalango_i18n::is_hidden(c)) && b.matches("\\u{202e}").count() >= 3 && b.contains("\\u{a}") && b.contains("\\u{2009}"), "{b:?}");
         assert!(!platform_box("agentes.criar", &p).contains("npx"));
+    }
+
+    /// Every move of an organised folder is on the card, one to a line: a name that breaks a line stays on its own.
+    #[test]
+    fn an_organised_folder_shows_every_move() {
+        let moves: Vec<serde_json::Value> = (0..300).map(|i| serde_json::json!([format!("{i}\n.pdf"), "PDFs/"])).collect();
+        let p = shown_request(&serde_json::json!({"cartao": {"tipo": "organizar", "arquivos": moves}}));
+        let (files, text) = super::organize_lines(&p["cartao"]);
+        assert!(files.contains("300") && text.lines().count() == 300 && text.ends_with("299\\u{a}.pdf → PDFs/"), "{files} {text}");
     }
 
     #[test]
