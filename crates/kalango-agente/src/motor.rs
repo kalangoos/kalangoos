@@ -2198,7 +2198,7 @@ impl Agent {
     /// call a tool. Only for the conversation's last answer, and only while nothing came after it.
     pub fn do_now(&mut self, on_event: &dyn Fn(Event), confirm: &mut dyn FnMut(u64) -> Answer) -> Result<(), String> {
         let Some(request) = self.take_unkept() else {
-            return Err(tr("There is nothing left to do from that answer. Ask again.").into());
+            return Err(tr("There is nothing left to do from that answer. Ask again.").into()); // ui
         };
         self.unkept = crate::unkept::Request::of_a_click();
         let pasted = if self.pasted.current { vec![(0, request.chars().count())] } else { Vec::new() };
