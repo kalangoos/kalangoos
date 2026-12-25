@@ -6559,5 +6559,19 @@
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "NVIDIA 驱动未安装：{why}。有一部分仍保留：{error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "已移除 NVIDIA 驱动；重启后显卡使用开源驱动",
  "it would also change {package}": "还会更改 {package}",
- "NVIDIA: the open driver, nouveau": "NVIDIA：开源驱动 nouveau"
+ "nouveau (open)": "nouveau（开源）",
+ "installing {series}…": "正在安装 {series}…",
+ "Downloading and building it for this computer. It may take more than 10 minutes. You can keep using the system.": "正在下载并为这台电脑编译。可能需要 10 分钟以上。你可以继续使用系统。",
+ "To go back to the open driver, undo the installation in the Timeline.": "要恢复开源驱动，请在“时间线”中撤销安装。",
+ "{series} installed": "{series} 已安装",
+ "The driver takes effect after a restart.": "驱动在重启后生效。",
+ "{series} available": "{series} 可用",
+ "Faster in games and video, and needed to use the card with the AI models. The download is large and the system asks for your approval. It takes effect after a restart.": "游戏和视频更快，AI 模型使用显卡也需要它。下载较大，系统会请求你的批准。重启后生效。",
+ "no version found": "未找到版本",
+ "The package lists of this computer have no NVIDIA driver for this card. Looking for one needs the internet.": "这台电脑的软件包列表中没有适用于此显卡的 NVIDIA 驱动。查找需要联网。",
+ "Looking…": "正在查找…",
+ "Look": "查找",
+ "Card": "显卡",
+ "Driver in use": "正在使用的驱动",
+ "NVIDIA driver": "NVIDIA 驱动"
 }

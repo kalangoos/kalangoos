@@ -424,6 +424,7 @@ pub struct SystemPage {
     loading: Cell<bool>,
     // about
     hw: gtk::Box,
+    nvidia: gtk::Box,
     sw: gtk::Box,
     about: RefCell<About>,
     host: gtk::Entry,
@@ -503,6 +504,9 @@ impl SystemPage {
         let hw = caixa(Orientation::Vertical, 6, "");
         hwc.append(&hw);
         ab.append(&hwc);
+        let nvidia = caixa(Orientation::Vertical, 0, "");
+        nvidia.set_visible(false);
+        ab.append(&nvidia);
         let swc = caixa(Orientation::Vertical, 6, "cfg-cartao");
         swc.append(&rotulo_cartao("olho-d", tr("SOFTWARE")));
         let sw = caixa(Orientation::Vertical, 6, "");
@@ -716,7 +720,7 @@ impl SystemPage {
 
         let page = Rc::new(SystemPage {
             frame: m, settings: Rc::downgrade(c), body, panel, tab: RefCell::new("sobre".into()), loading: Cell::new(false),
-            hw, sw, about: RefCell::default(), host, host_note, version, wallpaper,
+            hw, nvidia, sw, about: RefCell::default(), host, host_note, version, wallpaper,
             upd_main, upd_history, auto_update, off_hours, restore_point,
             st_main, st_others, st_clean, auto_clean, storage: RefCell::default(),
             accounts, account_panel, chosen: RefCell::default(),
@@ -1049,6 +1053,7 @@ impl SystemPage {
         crate::lateral::em_segundo_plano(read_about, move |a| {
             let Some(p) = w.upgrade() else { return };
             clear(&p.hw);
+            crate::graphics_card::refresh(&p.nvidia, &a.gpu);
             clear(&p.sw);
             for (k, v) in [(tr("Processor"), &a.cpu), (tr("Memory"), &a.memory), (tr("Graphics card"), &a.gpu), (tr("Storage"), &a.disks), (tr("Motherboard"), &a.board)] {
                 if !v.is_empty() {

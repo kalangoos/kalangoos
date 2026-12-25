@@ -118,6 +118,7 @@ mod shutdown_screen;
 mod syntax;
 mod system_sounds;
 mod focus_session;
+mod graphics_card;
 mod screen_share;
 mod screenshot_tool;
 mod shelf;

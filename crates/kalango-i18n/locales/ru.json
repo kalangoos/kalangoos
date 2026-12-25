@@ -6559,5 +6559,19 @@
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "Драйвер NVIDIA не установлен: {why}. Часть его осталась: {error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "драйвер NVIDIA удалён; после перезагрузки карта работает с открытым",
  "it would also change {package}": "это изменило бы и {package}",
- "NVIDIA: the open driver, nouveau": "NVIDIA: открытый драйвер nouveau"
+ "nouveau (open)": "nouveau (открытый)",
+ "installing {series}…": "установка {series}…",
+ "Downloading and building it for this computer. It may take more than 10 minutes. You can keep using the system.": "Загрузка и сборка для этого компьютера. Это может занять больше 10 минут. Системой можно пользоваться.",
+ "To go back to the open driver, undo the installation in the Timeline.": "Чтобы вернуться к открытому драйверу, отмените установку в разделе «Хронология».",
+ "{series} installed": "{series} установлен",
+ "The driver takes effect after a restart.": "Драйвер начнёт работать после перезагрузки.",
+ "{series} available": "доступен {series}",
+ "Faster in games and video, and needed to use the card with the AI models. The download is large and the system asks for your approval. It takes effect after a restart.": "Быстрее в играх и видео и нужен, чтобы модели ИИ работали на видеокарте. Загрузка большая, система попросит ваше разрешение. Начнёт работать после перезагрузки.",
+ "no version found": "версия не найдена",
+ "The package lists of this computer have no NVIDIA driver for this card. Looking for one needs the internet.": "В списках пакетов этого компьютера нет драйвера NVIDIA для этой видеокарты. Для поиска нужен интернет.",
+ "Looking…": "Поиск…",
+ "Look": "Искать",
+ "Card": "Видеокарта",
+ "Driver in use": "Используемый драйвер",
+ "NVIDIA driver": "Драйвер NVIDIA"
 }
