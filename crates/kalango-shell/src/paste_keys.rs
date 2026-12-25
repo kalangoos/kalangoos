@@ -4,6 +4,8 @@
 use crate::clipboard_lend::{Lent, Why};
 use std::io::Write;
 use std::os::fd::AsFd;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, QueueHandle};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{zwp_virtual_keyboard_manager_v1 as manager, zwp_virtual_keyboard_v1 as keyboard};
@@ -91,15 +93,26 @@ pub fn paste_text(text: &str, target: Target) {
     }
     let words = text.clone();
     let shell_terminal = target.over && shell_terminal_in_use();
+    let program = Arc::new(AtomicU32::new(0));
+    let got_keys = program.clone();
     let keys = move || {
         // (again: the clipboard took a moment to be read)
         let (window, app) = window_in_use();
         if window != target.window {
             return Err(Why::Elsewhere);
         }
+        if !target.over {
+            got_keys.store(window_program(), Ordering::Relaxed);
+        }
         paste(shell_terminal || !target.over && crate::clipboard::is_terminal(&app)).map_err(Why::Failed)
     };
-    crate::clipboard_lend::lend(&text, keys, move |l| {
+    // (once she is in another window, her own copy is back there, and the stalled one does not hear of it: the compositor
+    // tells only the window in use what is on the clipboard)
+    let behind = move |since| match program.load(Ordering::Relaxed) {
+        0 => false,
+        pid => crate::stalled::behind(pid, since) && window_in_use().0 == target.window,
+    };
+    crate::clipboard_lend::lend(&text, keys, behind, move |l| {
         if std::env::var_os("KALANGO_SHELL_DEBUG").is_some() {
             eprintln!("debug colar: {l:?}");
         }
@@ -170,6 +183,12 @@ fn has_a_terminal(w: &gtk::Widget) -> bool {
     w.is::<vte4::Terminal>() || std::iter::successors(w.first_child(), |c| c.next_sibling()).any(|c| has_a_terminal(&c))
 }
 
+/// The process of the window in use (0: not known).
+fn window_program() -> u32 {
+    let w = crate::servicos::niri_pedido(serde_json::json!("FocusedWindow")).unwrap_or_default();
+    w["FocusedWindow"]["pid"].as_u64().and_then(|p| p.try_into().ok()).unwrap_or(0)
+}
+
 /// The window in use and its app id (none and empty: there is none, or it is not known).
 fn window_in_use() -> (Option<u64>, String) {
     #[cfg(test)]
@@ -201,7 +220,7 @@ fn keep(words: &str, why: Why) {
     let words = words.trim().to_string();
     if let Some(s) = crate::shell_atual() {
         let body = format!("{why}\n“{words}”");
-        s.notificacoes().notify_local_acoes(tr("Dictation"), tr("Dictation"), &body, &[("copiar", tr("Copy"))], move |_| {
+        s.notificacoes().notify_only_copy(tr("Dictation"), tr("Dictation"), &body, &[("copiar", tr("Copy"))], move |_| {
             if let Err(e) = crate::clipboard::copy_text(&words, false) {
                 eprintln!("kalango-shell: copiar o ditado: {e}");
             }

@@ -297,6 +297,10 @@ pub fn by_rules(request: &str) -> Option<bool> {
     if !now && recurrence && has_block {
         return Some(true);
     }
+    // a picture of a flow ("desenhe em mermaid um fluxograma com três passos") is an answer, not an automation
+    if !recurrence && has(&["fluxogram", "flowchart", "mermaid"]) {
+        return Some(false);
+    }
     None
 }
 
@@ -522,6 +526,21 @@ mod tests {
     }
 
     /// One-off requests that look like automations (a connector, an agent, a notice) go to the d1, never straight to the planner.
+    /// A drawing of a flow is an answer; with a flow word or a recurrence it can still be an automation.
+    #[test]
+    fn a_flowchart_is_a_drawing_not_an_automation() {
+        for r in [
+            "Desenhe em mermaid um fluxograma LR com tres passos ligados: Pedido, Analisar e Responder",
+            "Draw a flowchart of how an order is approved",
+            "Faça um fluxograma: pedir aprovação, esperar 2 minutos, enviar",
+        ] {
+            assert_eq!(by_rules(r), Some(false), "{r}");
+        }
+        assert_eq!(by_rules("Crie uma automação que monta um fluxograma"), Some(true));
+        assert_eq!(by_rules("Toda segunda, rode o agente que atualiza o fluxograma"), Some(true));
+        assert_eq!(by_rules("Toda segunda, um fluxograma novo da equipe"), None, "every week: not just a drawing");
+    }
+
     /// Something to keep about the person is a memory (Kalango Mind), never a flow, and the d1 is not asked.
     #[test]
     fn something_to_keep_about_the_person_is_never_a_flow() {

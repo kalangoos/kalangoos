@@ -197,6 +197,17 @@ pub(crate) fn imported_part(key: &str, v: &serde_json::Value) -> serde_json::Val
     }
 }
 
+/// Reads an exported configuration and puts it back, off the interface's thread: the file can be on a slow disk, and an
+/// agent changing its permissions at that moment makes the writing wait for its lock (up to 2 s).
+pub fn import_file(path: std::path::PathBuf, done: impl FnOnce(Result<Vec<&'static str>, String>) + 'static) {
+    crate::lateral::em_segundo_plano(move || import_bundle(&read_bundle(&path)), done);
+}
+
+/// What the file has (nothing, when it cannot be read: `import_bundle` says it is not a configuration).
+fn read_bundle(path: &std::path::Path) -> serde_json::Value {
+    std::fs::read(path).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
+}
+
 /// Puts an exported configuration back (each part that is in it); returns what came in.
 pub fn import_bundle(v: &serde_json::Value) -> Result<Vec<&'static str>, String> {
     if v["kalangoos"] != "configuracao-dos-agentes" {
@@ -235,6 +246,31 @@ pub fn import_bundle(v: &serde_json::Value) -> Result<Vec<&'static str>, String>
 #[cfg(test)]
 mod tests {
     use super::AgentPrefs;
+
+    /// The import does not hold the interface: a file that does not answer (a pipe nobody writes to yet) blocks only its
+    /// own thread, and the answer comes when it does.
+    #[test]
+    fn importing_does_not_hold_the_interface() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("configuracao.json");
+        assert!(kalango_proc::command("mkfifo").arg(&pipe).status().unwrap().success());
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let (a, p) = (answer.clone(), pipe.clone());
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            std::fs::write(p, "{}").unwrap();
+        });
+        let began = std::time::Instant::now();
+        super::import_file(pipe, move |r| *a.borrow_mut() = Some(r));
+        assert!(began.elapsed() < std::time::Duration::from_millis(1000), "it waited for the file: {:?}", began.elapsed());
+        let context = gtk::glib::MainContext::default();
+        while answer.borrow().is_none() && began.elapsed() < std::time::Duration::from_secs(20) {
+            context.iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(answer.borrow().as_ref().is_some_and(|r| r.is_err()), "not a configuration, and it says so");
+        writer.join().unwrap();
+    }
 
     #[test]
     fn missing_keys_take_the_defaults() {

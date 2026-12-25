@@ -13,7 +13,9 @@ filter=${1:-.}
 python3 - <<'PY' || exit 1
 import pathlib, re, sys
 spellings = re.compile(r"\b(?:gtk4?|adw|libadwaita)\s*::\s*(?:init\b|\{[^;]*\binit\b)|\b(?:gtk|adw)_init\b|\binit\s+as\b"
-                       r"|\b(?:use|crate)\s+(?:::)?(?:gtk4?|adw|libadwaita)\s+as\b|\bgtk4?::\{[^;]*\bself\s+as\b")
+                       r"|\b(?:gtk4?|adw|libadwaita)\s+as\s+\w|\b(?:gtk4?|adw|libadwaita)\s*::\s*\{[^;]*\bself\s+as\b"
+                       # (everything of GTK in scope: a bare init() would start it)
+                       r"|\b(?:gtk4?|adw|libadwaita)\s*::\s*(?:\*|\{(?:[^;{}]*,)?\s*\*)")
 found = []
 for f in sorted(pathlib.Path("crates").rglob("*.rs")):
     if str(f) != "crates/kalango-shell/src/gtk_test.rs":
@@ -59,8 +61,13 @@ for line in "${binaries[@]}"; do
     echo "the tests of $crate did not say which of them need GTK (exit $code)" >&2
     tail -n 40 "$asked/out" >&2
   fi
+  said=$(wc -l < "$asked/list")
   rm -rf "$asked"
   [ $code -eq 0 ] || exit 1
+  # (these two have GTK tests: an empty list means that asking them stopped working, not that nothing is missing)
+  case $crate in kalango-shell | kalango-aprovacao)
+    [ "$said" -gt 0 ] || { echo "$crate did not say that any test needs GTK" >&2; exit 1; } ;;
+  esac
   [ -z "$missing" ] || { printf 'GTK tests of %s that would never run, name them <something>_gtk_<what it checks>:\n%s\n' "$crate" "$missing" >&2; exit 1; }
   for t in "${found[@]}"; do
     tests+=("$crate $folder $binary $t")

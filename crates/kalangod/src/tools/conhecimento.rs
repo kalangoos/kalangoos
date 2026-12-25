@@ -534,7 +534,7 @@ fn propose(c: &Ctx, args: &Value) -> Result<Out, String> {
     };
     let origin = attested_origin(persons_engine(c), args["origem"].as_str())?;
     let v = ask(c.peer, &agent_id(c), &propose_args(&text, &about, origin), WRITE_TIMEOUT).map_err(|e| match e {
-        MindError::Down => tr("Kalango Mind is not running: nothing was proposed").to_string(),
+        MindError::Down => tr("Kalango Mind is not running: nothing was kept. To turn it on, press “Open Kalango Mind” in Agents center › Memory, then ask again").to_string(),
         MindError::Failed(e) => e,
     })?;
     let (value, summary) = proposal_answer(&v);

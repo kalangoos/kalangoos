@@ -1,5 +1,5 @@
 [
- {"id": "relogio", "titulo": "Relógio mundial", "descricao": "Hora atual em outras cidades. Exemplo do KalangoOS: só leitura, sem rede.", "glifo": "relogio",
+ {"id": "fusos", "titulo": "Relógio mundial", "descricao": "Hora atual em outras cidades. Exemplo do KalangoOS: só leitura, sem rede.", "glifo": "relogio",
   "comando": "/usr/bin/python3", "argumentos": ["-I", "@KALANGO_CONECTORES@/relogio-mcp.py"], "pasta": "@KALANGO_CONECTORES@", "rede": false},
  {"id": "arquivos-mcp", "titulo": "Arquivos (servidor de referência)", "descricao": "Lê e escreve numa pasta escolhida. Servidor de referência do MCP (Node.js).", "glifo": "pasta",
   "comando": "npx", "argumentos": ["-y", "@modelcontextprotocol/server-filesystem", "@PASTA@"], "rede": true, "pasta_pedida": true},

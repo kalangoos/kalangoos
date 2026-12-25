@@ -499,6 +499,11 @@ impl Modelos {
                 }
             });
         }
+        // (the licence's box is below the fold on a short screen: the session test scrolls to it and asks where it is)
+        if crate::debug() {
+            let accept = self.lic_aceito.clone();
+            self.root.vadjustment().connect_value_changed(move |_| crate::lugar("aceito", &accept));
+        }
         let w = Rc::downgrade(self);
         self.lic_aceito.connect_toggled(move |c| {
             if let Some(m) = w.upgrade() {

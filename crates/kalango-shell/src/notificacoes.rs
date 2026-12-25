@@ -100,6 +100,8 @@ struct Pedido {
     expira: i32,
     /// an approval the agent waits for (category "x-kalango.approval")
     approval: bool,
+    /// what it says is nowhere else (`notification_policy::Notice::only_copy`)
+    only_copy: bool,
     /// straight into the list, no banner (an agent's finished task, when the person chose "Only in the list")
     so_lista: bool,
 }
@@ -121,6 +123,7 @@ fn pedido(params: &glib::Variant) -> Pedido {
         critica: dicas.get("urgency").and_then(|v| v.get::<u8>()).map(|u| u == 2).unwrap_or(false),
         expira: params.child_value(7).get().unwrap_or(-1),
         approval: dica_s("category").is_some_and(|c| c == "x-kalango.approval"),
+        only_copy: false,
         so_lista: false,
     }
 }
@@ -278,6 +281,15 @@ impl Notificacoes {
         id
     }
 
+    /// A notice with something of hers that is nowhere else (words that were not written): never dropped, also with the app's
+    /// notices off.
+    pub fn notify_only_copy(self: &Rc<Self>, app: &str, title: &str, body: &str, acoes: &[(&str, &str)], f: impl Fn(&str) + 'static) -> u32 {
+        let id = self.mostrar(Pedido { app: app.into(), titulo: title.into(), corpo: body.into(), expira: -1, only_copy: true,
+            acoes: acoes.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(), ..Default::default() });
+        self.locais.borrow_mut().insert(id, Box::new(f));
+        id
+    }
+
     /// A critical notice of the shell's (battery, disk): it stays until answered and gets past Do not disturb.
     pub fn notify_critico(self: &Rc<Self>, app: &str, title: &str, body: &str, acoes: &[(&str, &str)], f: impl Fn(&str) + 'static) -> u32 {
         let id = self.mostrar(Pedido { app: app.into(), titulo: title.into(), corpo: body.into(), expira: 0, critica: true,
@@ -342,7 +354,7 @@ impl Notificacoes {
         if p.so_lista {
             return crate::notification_policy::Route::ListOnly;
         }
-        let n = crate::notification_policy::Notice { app: &p.app, title: &p.titulo, body: &p.corpo, critical: p.critica, approval: p.approval };
+        let n = crate::notification_policy::Notice { app: &p.app, title: &p.titulo, body: &p.corpo, critical: p.critica, approval: p.approval, only_copy: p.only_copy };
         // the agents' notices may pass Do not disturb when the person says so (Agents › Settings › Notifications)
         let dnd = self.dnd_now() && !(p.app == tr("Agents") && !crate::agent_prefs::load().respect_dnd);
         let r = crate::notification_policy::route(&crate::notification_policy::read(), &n, dnd);

@@ -133,6 +133,8 @@ pub struct Notice<'a> {
     pub critical: bool,
     /// an approval the agent waits for
     pub approval: bool,
+    /// what it says is nowhere else (words she dictated that were not written): dropping it would lose them
+    pub only_copy: bool,
 }
 
 /// Mentions someone the person marked as important.
@@ -146,14 +148,14 @@ pub fn important(p: &Policy, n: &Notice) -> bool {
 pub fn route(p: &Policy, n: &Notice, dnd: bool) -> Route {
     let rule = p.apps.get(n.app).copied().unwrap_or_default();
     let important = important(p, n);
-    if !rule.on && !n.approval {
+    if !rule.on && !n.approval && !n.only_copy {
         return Route::Drop;
     }
     let breaks = (n.critical && p.breaks.alarms) || (n.approval && p.breaks.approvals) || (important && p.breaks.people);
     if dnd && !breaks {
         return Route::ListOnly;
     }
-    if rule.mode == Mode::DigestOnly && p.agent_digest && !important && !n.critical && !n.approval {
+    if rule.mode == Mode::DigestOnly && p.agent_digest && !important && !n.critical && !n.approval && !n.only_copy {
         return Route::Digest;
     }
     // with its sound, or when it matters more: an alarm, someone important
@@ -245,7 +247,7 @@ mod tests {
     use super::*;
 
     fn notice<'a>(app: &'a str, title: &'a str) -> Notice<'a> {
-        Notice { app, title, body: "", critical: false, approval: false }
+        Notice { app, title, body: "", critical: false, approval: false, only_copy: false }
     }
 
     #[test]
@@ -268,6 +270,13 @@ mod tests {
         // the agent's approvals show even from an app turned off
         p.apps.insert("Agentes".into(), AppRule { on: false, mode: Mode::Banners });
         assert_eq!(route(&p, &Notice { approval: true, ..notice("Agentes", "Aprovar?") }, true), Route::Banner { sound: false });
+        // words that are nowhere else are never dropped, nor held for the digest; Do not disturb leaves them in the list
+        for rule in [AppRule { on: false, mode: Mode::Banners }, AppRule { on: true, mode: Mode::DigestOnly }] {
+            p.apps.insert("Ditado".into(), rule);
+            let words = Notice { only_copy: true, ..notice("Ditado", "não foi escrito") };
+            assert_eq!(route(&p, &words, false), Route::Banner { sound: false }, "{rule:?}");
+            assert_eq!(route(&p, &words, true), Route::ListOnly, "{rule:?}");
+        }
         // without the agent's digest, "digest only" shows as banners
         p.agent_digest = false;
         assert_eq!(route(&p, &notice("Correio", "Promoção"), false), Route::Banner { sound: false });

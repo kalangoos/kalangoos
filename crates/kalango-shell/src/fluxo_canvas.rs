@@ -541,6 +541,7 @@ impl Canvas {
         let dot_state = if is_trigger { (!d.states.is_empty()).then_some("done") } else { state };
         if let Some(s) = dot_state {
             let p = caixa(Orientation::Horizontal, 0, "fluxo-no-ponto");
+            p.set_valign(Align::Center);
             p.add_css_class(match s {
                 "waiting" => "aguarda",
                 "failed" => "falhou",

@@ -17,6 +17,8 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
 - **`kalango-shell pedir`:** deixa o pedido escrito, e só a pessoa envia.
 - **Terminal:** copiar sem nada selecionado não esvazia a área de transferência.
 - **Pacotes:** um pacote mantido na versão aparece como instalado.
+- **Ditado:** uma janela travada não perde as palavras ditas nem cola o texto errado.
+- **Conectores:** um nome reservado é recusado com o motivo.
 
 ## [0.1.3] — 2026-12-23
 

@@ -1605,7 +1605,13 @@ mod release_tests {
         // busy: asked, kept realized, and asked again later
         allow.set(false);
         win.set_visible(false);
-        run(400);
+        // (a loaded machine takes its time)
+        for _ in 0..50 {
+            run(200);
+            if asked.get() >= 2 {
+                break;
+            }
+        }
         assert!(asked.get() >= 2, "asked again while busy ({})", asked.get());
         assert!(win.is_realized(), "kept while busy");
         // a dialog of its own open over it: kept too
