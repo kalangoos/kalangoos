@@ -40,8 +40,9 @@ pub fn command(tool: &str, args: &Value, dry_run: bool) -> Result<Vec<String>, S
 fn command_with(tool: &str, args: &Value, versions: Versions, listed: bool) -> Result<Vec<String>, String> {
     if tool == "driver.nvidia_instalar" {
         let series = args["serie"].as_str().filter(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit())).ok_or_else(|| trf("invalid version: {v}", &[("v", args["serie"].to_string())]))?;
-        // (the module's source by name: without it apt may choose modules built for another kernel)
-        let names = [format!("nvidia-driver-{series}-open"), format!("nvidia-dkms-{series}-open")];
+        // (the module's source by name: without it apt may choose modules built for another kernel. And pahole: our
+        // kernel has BTF, the build of any module calls it, and no package of the driver asks for it)
+        let names = [format!("nvidia-driver-{series}-open"), format!("nvidia-dkms-{series}-open"), "pahole".into()];
         return command_with("pacotes.instalar", &json!({"nomes": names}), versions, listed);
     }
     let (flags, list): (&[&str], Vec<&str>) = match tool {
@@ -1453,7 +1454,7 @@ mail-transport-agent:
         assert!(series_for(about, &[0x0fff]).is_empty());
         let known = |_: &str| vec!["1".to_string()];
         assert_eq!(command_with("driver.nvidia_instalar", &json!({"serie": "620"}), &known, true).unwrap(),
-            ["install", "-y", "-q", "--no-install-recommends", "--no-remove", "--", "nvidia-driver-620-open", "nvidia-dkms-620-open"]);
+            ["install", "-y", "-q", "--no-install-recommends", "--no-remove", "--", "nvidia-driver-620-open", "nvidia-dkms-620-open", "pahole"]);
         for bad in [json!("62"), json!("62a"), json!("620 x"), json!(620), json!(null)] {
             assert!(command_with("driver.nvidia_instalar", &json!({"serie": bad}), &known, true).is_err());
         }
