@@ -23,6 +23,10 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
 - **Cofre:** nenhum caminho grava um segredo em pasta de outra conta.
 - **Ditado:** uma janela travada não perde as palavras ditas nem cola o texto errado.
 - **Conectores:** um nome reservado é recusado com o motivo.
+- **Instalador:** "Instalar no espaço livre" usa só o trecho do disco sem partição, com uma partição de inicialização
+  própria; as que já existem ficam como estão. É a escolha inicial quando há espaço livre. E "ao lado de outro sistema"
+  não erra mais a partição nova num disco com a numeração incompleta, o que podia formatar uma da pessoa.
+  A instalação com criptografia não termina mais em erro quando a sessão ao vivo ainda segura o disco.
 
 ## [0.1.3] — 2026-12-23
 

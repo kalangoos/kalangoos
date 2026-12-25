@@ -6585,5 +6585,11 @@
  "Do it now": "Fazer agora",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "Nada foi feito no computador: não achei uma ação para este pedido. Diga de outro jeito.",
  "There is nothing left to do from that answer. Ask again.": "Não há mais nada a fazer daquela resposta. Peça de novo.",
- "The network did not answer. If its password changed, forget the network and connect again.": "A rede não respondeu. Se a senha dela mudou, esqueça a rede e conecte de novo."
+ "The network did not answer. If its password changed, forget the network and connect again.": "A rede não respondeu. Se a senha dela mudou, esqueça a rede e conecte de novo.",
+ "Install in the free space": "Instalar no espaço livre",
+ "{size} free · the partitions there stay as they are": "{size} livres · as partições que já existem ficam como estão",
+ "the free space on this disk changed: go back and choose again": "o espaço livre deste disco mudou: volte e escolha de novo",
+ "using the free space on the {disk}": "usando o espaço livre do {disk}",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "a partição nova {partition} não apareceu onde devia: nada foi formatado",
+ "data · {size} free": "dados · {size} livres"
 }

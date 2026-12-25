@@ -6585,5 +6585,11 @@
  "Do it now": "今すぐ実行",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "パソコンでは何も実行されていません。この依頼に合う操作が見つかりませんでした。別の言い方でお試しください。",
  "There is nothing left to do from that answer. Ask again.": "その回答から実行できることはもうありません。もう一度依頼してください。",
- "The network did not answer. If its password changed, forget the network and connect again.": "ネットワークが応答しませんでした。パスワードが変わった場合は、ネットワークを削除してからもう一度接続してください。"
+ "The network did not answer. If its password changed, forget the network and connect again.": "ネットワークが応答しませんでした。パスワードが変わった場合は、ネットワークを削除してからもう一度接続してください。",
+ "Install in the free space": "空き領域にインストール",
+ "{size} free · the partitions there stay as they are": "空き {size} · 既存のパーティションはそのまま残ります",
+ "the free space on this disk changed: go back and choose again": "このディスクの空き領域が変わりました。戻って選び直してください",
+ "using the free space on the {disk}": "{disk} の空き領域を使用しています",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "新しいパーティション {partition} が想定の位置に現れませんでした。何もフォーマットしていません",
+ "data · {size} free": "データ · 空き {size}"
 }

@@ -72,6 +72,36 @@ pub fn part(disk: &str, n: u32) -> String {
     if disk.chars().last().is_some_and(|c| c.is_ascii_digit()) { format!("{disk}p{n}") } else { format!("{disk}{n}") }
 }
 
+/// A partition to make: its number, first and last sectors, type and name.
+struct NewPartition {
+    number: u32,
+    start: u64,
+    end: u64,
+    kind: &'static str,
+    name: &'static str,
+}
+
+/// KalangoOS's partitions in a free stretch, from the number `first` on: EFI, /boot when the root is encrypted, the root.
+fn free_partitions(f: &discos::Free, first: u32, encrypt: bool) -> Vec<NewPartition> {
+    const MIB: u64 = 2048;
+    let mut sizes = vec![(512 * MIB, "EF00", "EFI")];
+    if encrypt {
+        sizes.push((1024 * MIB, "8300", "boot"));
+    }
+    let mut start = f.start;
+    let mut out = Vec::new();
+    for (n, kind, name) in sizes {
+        out.push(NewPartition { number: first + out.len() as u32, start, end: start + n - 1, kind, name });
+        start += n;
+    }
+    out.push(NewPartition { number: first + out.len() as u32, start, end: f.end, kind: if encrypt { "8309" } else { "8300" }, name: "KalangoOS" });
+    out
+}
+
+fn sgdisk_args(new: &[NewPartition]) -> Vec<String> {
+    new.iter().flat_map(|x| [format!("-n{}:{}:{}", x.number, x.start, x.end), format!("-t{}:{}", x.number, x.kind), format!("-c{}:{}", x.number, x.name)]).collect()
+}
+
 /// The disk ready: (EFI partition, /boot partition when the root is encrypted, the root partition), mounted at /target.
 fn prepare_disk(c: &Ctx, p: &Plan) -> Result<(String, Option<String>, String), String> {
     let d = discos::read().into_iter().find(|d| d.path == p.disk);
@@ -89,6 +119,28 @@ fn prepare_disk(c: &Ctx, p: &Plan) -> Result<(String, Option<String>, String), S
             let esp = part(&p.disk, 1);
             c.run("mkfs.vfat", &["-F32", "-n", "EFI", &esp], None)?;
             if p.encrypt { (esp, Some(part(&p.disk, 2)), part(&p.disk, 3)) } else { (esp, None, part(&p.disk, 2)) }
+        }
+        Mode::Free => {
+            // only what no partition holds, looked at again now: another program may have used it since the screen
+            let d = d.ok_or_else(|| tr("the disk is not there any more").to_string())?;
+            let f = d.room().filter(|f| f.bytes() == p.size).ok_or_else(|| tr("the free space on this disk changed: go back and choose again").to_string())?;
+            step("disco", "fazendo", 0.2, &trf("using the free space on the {disk}", &[("disk", p.disk_title.clone())]));
+            let new = free_partitions(&f, d.next_number(), p.encrypt);
+            // (one command: all of them or none; it refuses a sector that is not free)
+            c.run("sgdisk", &sgdisk_args(&new).iter().chain([&p.disk]).map(String::as_str).collect::<Vec<_>>(), None)?;
+            c.run("partprobe", &[&p.disk], None)?;
+            c.run("udevadm", &["settle"], None)?;
+            if c.real {
+                // nothing is formatted unless each one is where it was asked for
+                let now = discos::read().into_iter().find(|x| x.path == p.disk).unwrap_or_default();
+                if let Some(x) = new.iter().find(|x| !now.partitions.iter().any(|y| y.path == part(&p.disk, x.number) && y.start == x.start)) {
+                    return Err(trf("the new partition {partition} did not appear where it should: nothing was formatted", &[("partition", part(&p.disk, x.number))]));
+                }
+            }
+            let path = |i: usize| part(&p.disk, new[i].number);
+            // (an EFI partition of its own: the one of another system is not written to)
+            c.run("mkfs.vfat", &["-F32", "-n", "EFI", &path(0)], None)?;
+            if p.encrypt { (path(0), Some(path(1)), path(2)) } else { (path(0), None, path(1)) }
         }
         Mode::Beside => {
             // the system's last partition gives up `size` bytes; KalangoOS gets them, the EFI partition is shared
@@ -109,12 +161,14 @@ fn prepare_disk(c: &Ctx, p: &Plan) -> Result<(String, Option<String>, String), S
             }
             // made again where it starts (never "the first free sector", which may be elsewhere on the disk)
             c.run("sgdisk", &[&format!("-d{num}"), &format!("-n{num}:{}:+{new_size_k}K", last.start), &format!("-t{num}:{}", if last.fstype == "ntfs" { "0700" } else { "8300" }), &p.disk], None)?;
-            let n_new = d.partitions.iter().filter(|x| x.path.starts_with(&p.disk)).count() as u32 + 1;
-            if p.encrypt {
-                c.run("sgdisk", &["-n0:0:+1G", "-t0:8300", "-c0:boot", "-n0:0:0", "-t0:8309", "-c0:KalangoOS", &p.disk], None)?;
+            let n_new = d.next_number();
+            let new = |n: u32, end: &str, kind: &str, name: &str| [format!("-n{n}:0:{end}"), format!("-t{n}:{kind}"), format!("-c{n}:{name}")];
+            let args: Vec<String> = if p.encrypt {
+                [new(n_new, "+1G", "8300", "boot"), new(n_new + 1, "0", "8309", "KalangoOS")].concat()
             } else {
-                c.run("sgdisk", &["-n0:0:0", "-t0:8300", "-c0:KalangoOS", &p.disk], None)?;
-            }
+                new(n_new, "0", "8300", "KalangoOS").to_vec()
+            };
+            c.run("sgdisk", &args.iter().chain([&p.disk]).map(String::as_str).collect::<Vec<_>>(), None)?;
             c.run("partprobe", &[&p.disk], None)?;
             if p.encrypt { (esp, Some(part(&p.disk, n_new)), part(&p.disk, n_new + 1)) } else { (esp, None, part(&p.disk, n_new)) }
         }
@@ -279,7 +333,9 @@ fn finish(c: &Ctx, p: &Plan, esp: &str, boot: Option<&str>, root: &str) -> Resul
         c.run("umount", &["-R", "--lazy", TARGET], None)?;
     }
     if p.encrypt {
-        c.run("cryptsetup", &["close", "kalango-raiz"], None)?;
+        // (when what holds it lets go: asked to close now, it refuses after a lazy unmount, and an installation that is
+        // whole on the disk ended as a failure)
+        c.run("cryptsetup", &["close", "--deferred", "kalango-raiz"], None)?;
     }
     Ok(())
 }
@@ -441,6 +497,45 @@ pub fn run(plan_path: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The real sgdisk on a disk image whose partitions are 1 and 3, with a hole between: KalangoOS goes in the hole and
+    /// the two stay exactly as they were, sector by sector.
+    #[test]
+    fn the_free_space_is_used_and_the_partitions_there_stay() {
+        let sgdisk = |args: &[&str]| Command::new("sgdisk").args(args).output().map(|o| (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()));
+        if sgdisk(&["--version"]).is_err() {
+            assert!(std::env::var_os("CI").is_none(), "sgdisk is missing");
+            return;
+        }
+        for encrypt in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            let img = d.path().join("disco.img");
+            std::fs::File::create(&img).unwrap().set_len(200 << 30).unwrap();
+            let img = img.to_str().unwrap();
+            assert!(sgdisk(&["-n1:2048:+50G", "-t1:0700", "-c1:Fotos", "-n3:300000000:+20G", "-t3:0700", "-c3:Aulas", img]).unwrap().0);
+            let table = || (sgdisk(&["-i1", img]).unwrap().1, sgdisk(&["-i3", img]).unwrap().1);
+            let before = table();
+            let json = json!({"blockdevices": [{"name": "sda", "path": "/dev/sda", "size": 200u64 << 30, "type": "disk", "pttype": "gpt", "log-sec": 512, "children": [
+                {"name": "sda1", "path": "/dev/sda1", "size": 50u64 << 30, "start": 2048, "type": "part", "fstype": "ntfs", "label": "Fotos"},
+                {"name": "sda3", "path": "/dev/sda3", "size": 20u64 << 30, "start": 300000000u64, "type": "part", "fstype": "ntfs", "label": "Aulas"}]}]});
+            let disk = discos::parse(&json.to_string()).remove(0);
+            let new = free_partitions(&disk.room().unwrap(), disk.next_number(), encrypt);
+            let args = sgdisk_args(&new);
+            let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+            args.push(img);
+            assert!(sgdisk(&args).unwrap().0);
+            assert_eq!(table(), before);
+            assert!(new.iter().all(|x| x.number > 3 && sgdisk(&[&format!("-i{}", x.number), img]).unwrap().1.contains(&format!("First sector: {} ", x.start))));
+            assert_eq!(new.len(), if encrypt { 3 } else { 2 });
+            assert!(sgdisk(&["-v", img]).unwrap().1.contains("No problems found"));
+            // asked for a second time, on sectors now taken: refused, with nothing changed
+            let again = sgdisk_args(&free_partitions(&disk.room().unwrap(), 9, encrypt));
+            let mut again: Vec<&str> = again.iter().map(String::as_str).collect();
+            again.push(img);
+            assert!(!sgdisk(&again).unwrap().0);
+            assert_eq!(table(), before);
+        }
+    }
 
     #[test]
     fn only_a_graphics_card_of_nvidia_counts() {
