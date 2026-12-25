@@ -1105,7 +1105,7 @@ mod platform_tests {
 }
 
 fn demo_pedido() -> Value {
-    // (KALANGO_APROVACAO_DEMO=pasta / instalar: the folder and the install cards, as in design page 32)
+    // (KALANGO_APROVACAO_DEMO=pasta / instalar / organizar: the folder, the install and the organise cards, as in design page 32)
     match std::env::var("KALANGO_APROVACAO_DEMO").as_deref() {
         // a creative app's tool that saves or exports (design 346477)
         Ok("craft") => return json!({"id": 7, "tool": "craft.chamar", "level": "craft", "caller": "Editor de clipes (/usr/libexec/kalango/agente)",
@@ -1119,6 +1119,10 @@ fn demo_pedido() -> Value {
             "descricao": "", "efeito": "escreve", "reversivel": true, "no_always": false, "args": {"pasta": "~/Projetos/kalango-site"}, "reason": "", "criado": now(), "prazo_s": 120,
             "cartao": {"caminho": "~/Projetos/kalango-site", "arquivos": 214, "mais": false, "bytes": 18_874_368u64, "git": "main",
                 "entradas": ["public/", "src/", "package.json", "README.md"], "outras": 3, "pessoa": false}}),
+        Ok("organizar") => return json!({"id": 7, "tool": "arquivos.organizar", "level": "organizar", "caller": "Assistente (/usr/libexec/kalango/agente)",
+            "descricao": "", "efeito": "escreve", "reversivel": true, "no_always": true, "args": {"pasta": "~/Downloads"}, "reason": "", "criado": now(), "prazo_s": 120,
+            "cartao": {"caminho": "~/Downloads", "ficam": 3, "depois": 0, "arquivos": [["nota-fiscal-marco.pdf", "Documentos/"], ["ferias-praia-01.jpg", "Imagens/"],
+                ["ferias-praia-02.jpg", "Imagens/"], ["musica-nova.mp3", "Músicas/"], ["aula-gravada.mp4", "Vídeos/"], ["backup-site.zip", "Compactados/"]]}}),
         Ok("instalar") => return json!({"id": 7, "tool": "tarefas.executar", "level": "instalar", "caller": "Assistente (/usr/libexec/kalango/agente)",
             "descricao": "", "efeito": "escreve", "reversivel": false, "no_always": true, "args": {"programa": "pip"}, "reason": "", "criado": now(), "prazo_s": 120,
             "cartao": {"comando": "pip install --user requests", "escreve": ["~/.local/lib/python3.12", "~/.local/bin"], "no_path": ["~/.local/bin"], "o_que": "pip install --user"}}),
