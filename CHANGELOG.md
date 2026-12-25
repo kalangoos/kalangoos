@@ -10,6 +10,7 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
 - **Driver da NVIDIA depois de instalar:** o agente vê a placa, baixa dos pacotes do Ubuntu a versão que serve nela e a
   compila para o kernel do KalangoOS, com aprovação. Se não compilar, tudo o que veio sai. Uma placa que nenhum driver
   pegou volta ao nouveau antes da tela de entrada. O driver não vem na ISO; ela passa a trazer os cabeçalhos do kernel.
+  Em Configurações › Sistema › Sobre, a placa mostra o driver em uso e tem o botão de instalar.
 - **Kalango Remote:** sai o `default_net`, que não tem licença.
 
 ## [0.1.3] — 2026-12-23
