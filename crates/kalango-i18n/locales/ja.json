@@ -6584,5 +6584,6 @@
  "Nothing has been done yet.": "まだ何も実行されていません。",
  "Do it now": "今すぐ実行",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "パソコンでは何も実行されていません。この依頼に合う操作が見つかりませんでした。別の言い方でお試しください。",
- "There is nothing left to do from that answer. Ask again.": "その回答から実行できることはもうありません。もう一度依頼してください。"
+ "There is nothing left to do from that answer. Ask again.": "その回答から実行できることはもうありません。もう一度依頼してください。",
+ "The network did not answer. If its password changed, forget the network and connect again.": "ネットワークが応答しませんでした。パスワードが変わった場合は、ネットワークを削除してからもう一度接続してください。"
 }

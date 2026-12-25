@@ -6584,5 +6584,6 @@
  "Nothing has been done yet.": "尚未执行任何操作。",
  "Do it now": "立即执行",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "电脑上未执行任何操作：我没有找到适合此请求的操作。请换一种说法。",
- "There is nothing left to do from that answer. Ask again.": "该回答已没有可执行的内容。请重新提出请求。"
+ "There is nothing left to do from that answer. Ask again.": "该回答已没有可执行的内容。请重新提出请求。",
+ "The network did not answer. If its password changed, forget the network and connect again.": "网络没有响应。如果密码已更改，请忘记该网络并重新连接。"
 }

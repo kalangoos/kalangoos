@@ -6584,5 +6584,6 @@
  "Nothing has been done yet.": "Todavía no se ha hecho nada.",
  "Do it now": "Hacerlo ahora",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "No se hizo nada en el equipo: no encontré una acción para este pedido. Dígalo de otra forma.",
- "There is nothing left to do from that answer. Ask again.": "No queda nada por hacer de esa respuesta. Pídalo de nuevo."
+ "There is nothing left to do from that answer. Ask again.": "No queda nada por hacer de esa respuesta. Pídalo de nuevo.",
+ "The network did not answer. If its password changed, forget the network and connect again.": "La red no respondió. Si su contraseña cambió, olvida la red y conéctate de nuevo."
 }

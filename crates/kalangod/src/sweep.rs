@@ -136,6 +136,8 @@ fn clear(top: OwnedFd, owners: &[u32]) -> io::Result<()> {
 /// no longer under this name), it is root's from now on.
 fn remove_dir(above: &OwnedFd, name: &CStr, dir: &OwnedFd) -> io::Result<()> {
     match unlinkat(Some(above.as_raw_fd()), name, UnlinkatFlags::RemoveDir) {
+        // (what went may be another one, put under this name while this one was moved elsewhere: it would be the next guest's)
+        Ok(()) if fstat(dir.as_raw_fd())?.st_nlink > 0 => give_to_root(dir),
         Ok(()) => Ok(()),
         Err(Errno::ENOTEMPTY | Errno::EEXIST | Errno::EBUSY | Errno::ENOENT | Errno::ENOTDIR) => give_to_root(dir),
         Err(e) => Err(io::Error::new(io::Error::from(e).kind(), format!("{}: {e}", name.to_string_lossy()))),
@@ -268,6 +270,25 @@ mod tests {
     fn swap(dir: &Path) {
         std::fs::rename(dir, dir.with_file_name("movida")).unwrap();
         std::os::unix::fs::symlink(dir.with_file_name("ana"), dir).unwrap();
+    }
+
+    /// The guest's folder moved elsewhere and an empty one put under its name: the one that goes is the other, and the
+    /// guest's must not stay as it was, for the next guest (without root here, that is an error and not a "done").
+    #[test]
+    fn a_folder_changed_for_an_empty_one_meanwhile_does_not_stay_the_guests() {
+        let d = tempfile::tempdir().unwrap();
+        let (x, moved) = (d.path().join("x"), d.path().join("movida"));
+        std::fs::create_dir(&x).unwrap();
+        let (from, to) = (x.clone(), moved.clone());
+        MEANWHILE.set(Some(Box::new(move |name| {
+            if name == c"x" {
+                std::fs::rename(&from, &to).unwrap();
+                std::fs::create_dir(&from).unwrap();
+            }
+        })));
+        let r = sweep(d.path(), me().0);
+        MEANWHILE.set(None);
+        assert!(moved.is_dir() && (r.is_err() || moved.metadata().unwrap().uid() == 0), "{r:?}");
     }
 
     #[test]

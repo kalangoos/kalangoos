@@ -6584,5 +6584,6 @@
  "Nothing has been done yet.": "Пока ничего не сделано.",
  "Do it now": "Сделать сейчас",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "На компьютере ничего не сделано: я не нашёл действия для этого запроса. Сформулируйте его иначе.",
- "There is nothing left to do from that answer. Ask again.": "По тому ответу больше нечего делать. Попросите ещё раз."
+ "There is nothing left to do from that answer. Ask again.": "По тому ответу больше нечего делать. Попросите ещё раз.",
+ "The network did not answer. If its password changed, forget the network and connect again.": "Сеть не ответила. Если её пароль изменился, забудьте сеть и подключитесь снова."
 }
