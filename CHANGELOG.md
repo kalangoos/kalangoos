@@ -12,6 +12,7 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
   pegou volta ao nouveau antes da tela de entrada. O driver não vem na ISO; ela passa a trazer os cabeçalhos do kernel.
   Em Configurações › Sistema › Sobre, a placa mostra o driver em uso e tem o botão de instalar.
 - **Kalango Remote:** sai o `default_net`, que não tem licença.
+- **Agente:** quando a resposta só promete fazer algo e nada foi feito, a conversa diz isso e oferece "Fazer agora".
 
 ## [0.1.3] — 2026-12-23
 
