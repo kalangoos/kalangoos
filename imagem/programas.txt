@@ -136,6 +136,7 @@ systemd-run
 tar
 timedatectl
 timeout
+udevadm
 udisksctl
 ufw - o firewall, pedido a um agente: sem ele a ferramenta diz que não conseguiu
 umount

@@ -333,7 +333,9 @@ fn finish(c: &Ctx, p: &Plan, esp: &str, boot: Option<&str>, root: &str) -> Resul
         c.run("umount", &["-R", "--lazy", TARGET], None)?;
     }
     if p.encrypt {
-        c.run("cryptsetup", &["close", "kalango-raiz"], None)?;
+        // (when what holds it lets go: asked to close now, it refuses after a lazy unmount, and an installation that is
+        // whole on the disk ended as a failure)
+        c.run("cryptsetup", &["close", "--deferred", "kalango-raiz"], None)?;
     }
     Ok(())
 }
