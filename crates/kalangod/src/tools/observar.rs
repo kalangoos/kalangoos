@@ -211,7 +211,8 @@ fn packages(_: &Ctx, a: &Value) -> Result<Out, String> {
     let raw = exec("dpkg-query", &["-W", "-f", "${Package}\t${Version}\t${db:Status-Abbrev}\n"])?;
     let list: Vec<Value> = raw.lines().filter_map(|l| {
         let f: Vec<&str> = l.split('\t').collect();
-        (f.len() == 3 && f[2].starts_with("ii") && f[0].contains(&q)).then(|| json!({ "nome": f[0], "versao": f[1] }))
+        // ("hi" is one held at its version: installed too)
+        (f.len() == 3 && matches!(f[2].get(..2), Some("ii" | "hi")) && f[0].contains(&q)).then(|| json!({ "nome": f[0], "versao": f[1] }))
     }).take(500).collect();
     let n = list.len();
     Ok(Out::read(json!({ "pacotes": list }), trf("{n} packages", &[("n", n.to_string())])))

@@ -13,6 +13,10 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
   Em Configurações › Sistema › Sobre, a placa mostra o driver em uso e tem o botão de instalar.
 - **Kalango Remote:** sai o `default_net`, que não tem licença.
 - **Agente:** quando a resposta só promete fazer algo e nada foi feito, a conversa diz isso e oferece "Fazer agora".
+- **Linha do tempo:** um registro cortado (falta de energia, disco cheio) não leva outros junto.
+- **`kalango-shell pedir`:** deixa o pedido escrito, e só a pessoa envia.
+- **Terminal:** copiar sem nada selecionado não esvazia a área de transferência.
+- **Pacotes:** um pacote mantido na versão aparece como instalado.
 - **Ditado:** uma janela travada não perde as palavras ditas nem cola o texto errado.
 - **Conectores:** um nome reservado é recusado com o motivo.
 - **Organizar esta pasta:** o agente propõe a lista inteira, você aprova uma vez e um desfazer devolve tudo.
