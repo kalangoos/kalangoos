@@ -10,7 +10,7 @@
 //!   kalango-shell lateral avisos|controles|agente   barra lateral direita (Super+N, Super+C)
 //!   kalango-shell hoje            barra lateral esquerda "Hoje" (Super+W)
 //!   kalango-shell terminal-suspenso [expandir]   o Terminal suspenso (F12; Shift+F12 expande)
-//!   kalango-shell pedir TEXTO     dá um pedido ao agente da barra lateral
+//!   kalango-shell pedir TEXTO     deixa um pedido escrito para o agente da barra lateral; a pessoa é quem envia
 //!   kalango-shell conversar TEXTO uma conversa nova na Central de agentes, com esse pedido
 //!   kalango-shell sair            encerra o shell
 
@@ -609,7 +609,7 @@ impl Shell {
                 Some(p) => configuracoes::abrir_painel(p),
                 None => self.abrir_configuracoes(None),
             },
-            Some("pedir") if args.len() > 1 => self.right_bar().ask_agent(&args[1..].join(" ")),
+            Some("pedir") if args.len() > 1 => self.right_bar().leave_request(&args[1..].join(" ")),
             // the clipboard history (Super+V); "copiar TEXTO" puts a text on the clipboard (scripts), "--segredo" marks it
             // as a password manager does (it must stay out of the history)
             Some("transferencia") => match args.get(1).map(String::as_str) {

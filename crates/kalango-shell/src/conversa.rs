@@ -1422,21 +1422,26 @@ impl Conversa {
     /// or not (what an app adds to it: a window's title, a file's path, its own instructions).
     pub fn ask_pieces(self: &Rc<Self>, pieces: &[(&str, bool)]) {
         if self.busy.get() {
-            let b = self.texto.buffer();
-            b.set_text("");
-            for (t, typed) in pieces {
-                let mut end = b.end_iter();
-                if *typed {
-                    crate::typed_input::insert_hers(&b, &mut end, t);
-                } else {
-                    b.insert_with_tags_by_name(&mut end, t, &[PASTED_TAG]);
-                }
-            }
-            self.focus();
+            self.leave(pieces);
         } else {
             *self.pegados.borrow_mut() = not_typed(pieces);
             self.send(&pieces.iter().map(|(t, _)| *t).collect::<String>());
         }
+    }
+
+    /// The request in the composer, for the person to send or not, in the place of what was there.
+    pub fn leave(self: &Rc<Self>, pieces: &[(&str, bool)]) {
+        let b = self.texto.buffer();
+        b.set_text("");
+        for (t, typed) in pieces {
+            let mut end = b.end_iter();
+            if *typed {
+                crate::typed_input::insert_hers(&b, &mut end, t);
+            } else {
+                b.insert_with_tags_by_name(&mut end, t, &[PASTED_TAG]);
+            }
+        }
+        self.focus();
     }
 
     fn send(self: &Rc<Self>, text: &str) {
