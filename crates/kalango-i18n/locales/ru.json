@@ -6584,5 +6584,11 @@
  "Nothing has been done yet.": "Пока ничего не сделано.",
  "Do it now": "Сделать сейчас",
  "Nothing was done on the computer: I found no action for this request. Say it another way.": "На компьютере ничего не сделано: я не нашёл действия для этого запроса. Сформулируйте его иначе.",
- "There is nothing left to do from that answer. Ask again.": "По тому ответу больше нечего делать. Попросите ещё раз."
+ "There is nothing left to do from that answer. Ask again.": "По тому ответу больше нечего делать. Попросите ещё раз.",
+ "Install in the free space": "Установить в свободное место",
+ "{size} free · the partitions there stay as they are": "Свободно {size} · существующие разделы останутся как есть",
+ "the free space on this disk changed: go back and choose again": "свободное место на этом диске изменилось: вернитесь и выберите снова",
+ "using the free space on the {disk}": "используется свободное место на {disk}",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "новый раздел {partition} не появился там, где должен: ничего не отформатировано",
+ "data · {size} free": "данные · свободно {size}"
 }
