@@ -6612,5 +6612,11 @@
  "Organising a folder…": "Ordnet einen Ordner…",
  "organise a folder": "einen Ordner ordnen",
  "PDFs": "PDFs",
- "Archives": "Archive"
+ "Archives": "Archive",
+ "Install in the free space": "Im freien Speicherplatz installieren",
+ "{size} free · the partitions there stay as they are": "{size} frei · die vorhandenen Partitionen bleiben, wie sie sind",
+ "the free space on this disk changed: go back and choose again": "der freie Platz auf diesem Datenträger hat sich geändert: Gehen Sie zurück und wählen Sie erneut",
+ "using the free space on the {disk}": "freier Platz auf {disk} wird verwendet",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "die neue Partition {partition} ist nicht an der erwarteten Stelle erschienen: Es wurde nichts formatiert",
+ "data · {size} free": "Daten · {size} frei"
 }

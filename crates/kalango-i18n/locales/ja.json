@@ -6612,5 +6612,11 @@
  "Organising a folder…": "フォルダーを整理中…",
  "organise a folder": "フォルダーの整理",
  "PDFs": "PDF",
- "Archives": "アーカイブ"
+ "Archives": "アーカイブ",
+ "Install in the free space": "空き領域にインストール",
+ "{size} free · the partitions there stay as they are": "空き {size} · 既存のパーティションはそのまま残ります",
+ "the free space on this disk changed: go back and choose again": "このディスクの空き領域が変わりました。戻って選び直してください",
+ "using the free space on the {disk}": "{disk} の空き領域を使用しています",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "新しいパーティション {partition} が想定の位置に現れませんでした。何もフォーマットしていません",
+ "data · {size} free": "データ · 空き {size}"
 }

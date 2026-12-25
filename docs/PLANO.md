@@ -165,7 +165,7 @@ pela Linha do tempo.
 
 - [x] Instalador próprio (`crates/kalango-instalador`, os 4 passos do design): discos pelo lsblk (o da sessão ao vivo
   nunca aparece; disco de dados ≠ sistema), ao lado de outro sistema (a partição dele encolhe **no mesmo setor de
-  início**) ou o disco inteiro, LUKS2 com /boot separado, conta com força da senha, entrar sem senha (greetd). O motor
+  início**), no espaço sem partição (nenhuma existente é tocada) ou o disco inteiro, LUKS2 com /boot separado, conta com força da senha, entrar sem senha (greetd). O motor
   (`--instalar PLANO`, por pkexec) recebe a senha pela entrada padrão e nunca a grava; sem root, só descreve os
   comandos. Falta: rodar de verdade num disco virtual (passo 2 abaixo).
 - [x] Primeiro uso (43017, 43114, 43227): traz as pastas e o navegador do outro sistema do disco (kalangod

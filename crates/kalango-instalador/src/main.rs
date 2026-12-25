@@ -102,6 +102,7 @@ struct Instalador {
     disco: Cell<usize>,
     discos_box: gtk::Box,
     modo_ao_lado: gtk::CheckButton,
+    modo_livre: gtk::CheckButton,
     modo_apagar: gtk::CheckButton,
     manual: gtk::CheckButton,
     divisao: gtk::DrawingArea,
@@ -362,12 +363,15 @@ impl Instalador {
             (r, c)
         };
         let (r_lado, modo_ao_lado) = modo("", tr("both stay in the boot menu"));
+        let (r_livre, modo_livre) = modo(tr("Install in the free space"), "");
+        modo_livre.set_group(Some(&modo_ao_lado));
         let (r_apagar, modo_apagar) = modo("", "");
         modo_apagar.set_group(Some(&modo_ao_lado));
         let (r_manual, manual) = modo(tr("Partition by hand"), tr("for those who know what they want"));
         manual.set_group(Some(&modo_ao_lado));
         r_manual.set_visible(glib::find_program_in_path("gparted").is_some());
         modos.append(&r_lado);
+        modos.append(&r_livre);
         modos.append(&r_apagar);
         modos.append(&r_manual);
         p2.append(&modos);
@@ -541,7 +545,7 @@ impl Instalador {
         let i = Rc::new(Instalador {
             janela, passo: Cell::new(0), paginas, modelos, raiz: raiz.clone(), estreito, marcas, titulo, sub, voltar, contagem, seguir,
             instalar, idioma, idiomas: RefCell::default(), teclado, teclados: RefCell::default(), rede,
-            discos: RefCell::default(), disco: Cell::new(0), discos_box, modo_ao_lado, modo_apagar, manual, divisao, divisao_txt, fracao: Cell::new(0.6), cripto,
+            discos: RefCell::default(), disco: Cell::new(0), discos_box, modo_ao_lado, modo_livre, modo_apagar, manual, divisao, divisao_txt, fracao: Cell::new(0.6), cripto,
             nome, usuario, usuario_tocado: Cell::new(false), computador, senha, senha2, forca, forca_txt, confere, sem_senha, digital, avatar: RefCell::default(),
             confirmar: Cell::new(false),
             progresso_pct, progresso_txt, barra, barra_valor: Cell::new((0.0, 0.0)), etapas, dica_n, dica_t, dica_s, dica, terminou: Cell::new(false),
@@ -640,7 +644,7 @@ impl Instalador {
             }
         });
         // the disk: the modes, the split
-        for c in [&self.modo_ao_lado, &self.modo_apagar, &self.manual] {
+        for c in [&self.modo_ao_lado, &self.modo_livre, &self.modo_apagar, &self.manual] {
             let w = Rc::downgrade(self);
             c.connect_toggled(move |c| {
                 if let Some(i) = w.upgrade().filter(|_| c.is_active()) {
@@ -651,6 +655,7 @@ impl Instalador {
                 }
             });
         }
+        lugar("modo livre", &self.modo_livre);
         lugar("modo apagar", &self.modo_apagar);
         lugar("modo ao lado", &self.modo_ao_lado);
         let w = Rc::downgrade(self);
@@ -851,7 +856,10 @@ impl Instalador {
             let s = match &d.system {
                 Some(sys) => trf("has {system}", &[("system", sys.clone())]),
                 None if d.partitions.is_empty() => tr("empty").to_string(),
-                None => tr("data · will not be touched").to_string(),
+                None => match d.room() {
+                    Some(f) => trf("data · {size} free", &[("size", discos::human(f.bytes()))]),
+                    None => tr("data · will not be touched").to_string(),
+                },
             };
             col.append(&rotulo(&s, "inst-sub"));
             c.append(&col);
@@ -889,8 +897,18 @@ impl Instalador {
         if let Some(s) = self.modo_apagar.next_sibling().and_downcast::<gtk::Label>() {
             s.set_text(&trf("removes everything on the {disk}", &[("disk", d.title())]));
         }
-        if !cabe && self.modo_ao_lado.is_active() || (!self.modo_ao_lado.is_active() && !self.modo_apagar.is_active() && !self.manual.is_active()) {
-            if cabe { self.modo_ao_lado.set_active(true) } else { self.modo_apagar.set_active(true) }
+        let livre = d.room();
+        if let Some(row) = self.modo_livre.parent() {
+            row.set_visible(livre.is_some());
+        }
+        if let (Some(f), Some(s)) = (livre, self.modo_livre.next_sibling().and_downcast::<gtk::Label>()) {
+            s.set_text(&trf("{size} free · the partitions there stay as they are", &[("size", discos::human(f.bytes()))]));
+        }
+        // erasing is the choice only when it is the only one: with free space, that comes first
+        let gone = !cabe && self.modo_ao_lado.is_active() || livre.is_none() && self.modo_livre.is_active();
+        let none = ![&self.modo_ao_lado, &self.modo_livre, &self.modo_apagar, &self.manual].iter().any(|c| c.is_active());
+        if gone || none {
+            if livre.is_some() { self.modo_livre.set_active(true) } else if cabe { self.modo_ao_lado.set_active(true) } else { self.modo_apagar.set_active(true) }
         }
         let lado = self.modo_ao_lado.is_active() && cabe;
         self.divisao.set_visible(lado);
@@ -1066,7 +1084,22 @@ impl Instalador {
     fn capacidade(&self) -> u64 {
         let discos = self.discos.borrow();
         let Some(d) = discos.get(self.disco.get()) else { return 0 };
-        if self.modo_ao_lado.is_active() && self.modo_ao_lado.parent().is_some_and(|p| p.get_visible()) { (d.size as f64 * self.fracao.get()) as u64 } else { d.size }
+        self.size_for(d)
+    }
+
+    /// How KalangoOS goes on the disk. (the row's own flag: is_visible() is false when the disk's page is hidden, on the
+    /// account's step)
+    fn mode(&self) -> Mode {
+        let chosen = |c: &gtk::CheckButton| c.is_active() && c.parent().is_some_and(|p| p.get_visible());
+        if chosen(&self.modo_ao_lado) { Mode::Beside } else if chosen(&self.modo_livre) { Mode::Free } else { Mode::Erase }
+    }
+
+    fn size_for(&self, d: &discos::Disk) -> u64 {
+        match self.mode() {
+            Mode::Beside => (d.size as f64 * self.fracao.get()) as u64,
+            Mode::Free => d.room().map(|f| f.bytes()).unwrap_or(0),
+            Mode::Erase => d.size,
+        }
     }
 
     fn plano(&self) -> Plan {
@@ -1076,9 +1109,8 @@ impl Instalador {
         Plan {
             disk: d.path.clone(),
             disk_title: d.title(),
-            // (the row's own flag: is_visible() is false here, the disk's page being hidden on the account's step)
-            mode: if self.modo_ao_lado.is_active() && self.modo_ao_lado.parent().is_some_and(|p| p.get_visible()) { Mode::Beside } else { Mode::Erase },
-            size: (d.size as f64 * self.fracao.get()) as u64,
+            mode: self.mode(),
+            size: self.size_for(&d),
             encrypt: self.cripto.is_active(),
             locale: self.idiomas.borrow().get(self.idioma.selected() as usize).cloned().unwrap_or_else(|| "pt_BR.UTF-8".into()),
             keyboard: if v.is_empty() { l } else { format!("{l}:{v}") },

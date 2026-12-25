@@ -6612,5 +6612,11 @@
  "Organising a folder…": "Наводит порядок в папке…",
  "organise a folder": "упорядочить папку",
  "PDFs": "PDF",
- "Archives": "Архивы"
+ "Archives": "Архивы",
+ "Install in the free space": "Установить в свободное место",
+ "{size} free · the partitions there stay as they are": "Свободно {size} · существующие разделы останутся как есть",
+ "the free space on this disk changed: go back and choose again": "свободное место на этом диске изменилось: вернитесь и выберите снова",
+ "using the free space on the {disk}": "используется свободное место на {disk}",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "новый раздел {partition} не появился там, где должен: ничего не отформатировано",
+ "data · {size} free": "данные · свободно {size}"
 }

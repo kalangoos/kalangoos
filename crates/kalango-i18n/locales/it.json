@@ -6612,5 +6612,11 @@
  "Organising a folder…": "Organizza una cartella…",
  "organise a folder": "organizzare una cartella",
  "PDFs": "PDF",
- "Archives": "Archivi"
+ "Archives": "Archivi",
+ "Install in the free space": "Installa nello spazio libero",
+ "{size} free · the partitions there stay as they are": "{size} liberi · le partizioni esistenti restano come sono",
+ "the free space on this disk changed: go back and choose again": "lo spazio libero di questo disco è cambiato: torna indietro e scegli di nuovo",
+ "using the free space on the {disk}": "uso dello spazio libero del {disk}",
+ "the new partition {partition} did not appear where it should: nothing was formatted": "la nuova partizione {partition} non è comparsa dove doveva: nulla è stato formattato",
+ "data · {size} free": "dati · {size} liberi"
 }
