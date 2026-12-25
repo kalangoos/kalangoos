@@ -6559,5 +6559,19 @@
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "NVIDIAs Treiber wurde nicht installiert: {why}. Ein Teil davon ist geblieben: {error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "NVIDIAs Treiber wurde entfernt; nach einem Neustart läuft die Karte mit dem freien",
  "it would also change {package}": "es würde auch {package} ändern",
- "NVIDIA: the open driver, nouveau": "NVIDIA: der freie Treiber nouveau"
+ "nouveau (open)": "nouveau (offen)",
+ "installing {series}…": "{series} wird installiert…",
+ "Downloading and building it for this computer. It may take more than 10 minutes. You can keep using the system.": "Wird heruntergeladen und für diesen Computer kompiliert. Das kann mehr als 10 Minuten dauern. Sie können das System weiter benutzen.",
+ "To go back to the open driver, undo the installation in the Timeline.": "Um zum offenen Treiber zurückzukehren, machen Sie die Installation in „Zeitleiste“ rückgängig.",
+ "{series} installed": "{series} installiert",
+ "The driver takes effect after a restart.": "Der Treiber wirkt nach einem Neustart.",
+ "{series} available": "{series} verfügbar",
+ "Faster in games and video, and needed to use the card with the AI models. The download is large and the system asks for your approval. It takes effect after a restart.": "Schneller bei Spielen und Videos und nötig, um die Karte mit den KI-Modellen zu nutzen. Der Download ist groß und das System fragt nach Ihrer Zustimmung. Wirkt nach einem Neustart.",
+ "no version found": "keine Version gefunden",
+ "The package lists of this computer have no NVIDIA driver for this card. Looking for one needs the internet.": "Die Paketlisten dieses Computers enthalten keinen NVIDIA-Treiber für diese Karte. Die Suche braucht das Internet.",
+ "Looking…": "Suche…",
+ "Look": "Suchen",
+ "Card": "Karte",
+ "Driver in use": "Verwendeter Treiber",
+ "NVIDIA driver": "NVIDIA-Treiber"
 }

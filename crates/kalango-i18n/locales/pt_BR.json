@@ -6559,5 +6559,19 @@
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "O driver da NVIDIA não foi instalado: {why}. Uma parte dele ficou: {error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "o driver da NVIDIA saiu; depois de reiniciar, a placa usa o aberto",
  "it would also change {package}": "também mudaria {package}",
- "NVIDIA: the open driver, nouveau": "NVIDIA: o driver aberto, nouveau"
+ "nouveau (open)": "nouveau (aberto)",
+ "installing {series}…": "instalando a {series}…",
+ "Downloading and building it for this computer. It may take more than 10 minutes. You can keep using the system.": "Baixando e compilando para este computador. Pode levar mais de 10 minutos. Você pode continuar usando o sistema.",
+ "To go back to the open driver, undo the installation in the Timeline.": "Para voltar ao driver aberto, desfaça a instalação na Linha do tempo.",
+ "{series} installed": "{series} instalado",
+ "The driver takes effect after a restart.": "O driver vale depois de reiniciar.",
+ "{series} available": "{series} disponível",
+ "Faster in games and video, and needed to use the card with the AI models. The download is large and the system asks for your approval. It takes effect after a restart.": "Mais rápido em jogos e vídeo, e necessário para usar a placa com os modelos de IA. O download é grande e o sistema pede a sua aprovação. Vale depois de reiniciar.",
+ "no version found": "nenhuma versão encontrada",
+ "The package lists of this computer have no NVIDIA driver for this card. Looking for one needs the internet.": "As listas de pacotes deste computador não têm um driver da NVIDIA para esta placa. Procurar um precisa da internet.",
+ "Looking…": "Procurando…",
+ "Look": "Procurar",
+ "Card": "Placa",
+ "Driver in use": "Driver em uso",
+ "NVIDIA driver": "Driver da NVIDIA"
 }

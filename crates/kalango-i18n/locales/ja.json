@@ -6559,5 +6559,19 @@
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "NVIDIA のドライバーはインストールされませんでした：{why}。一部が残っています：{error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "NVIDIA のドライバーを取り除きました。再起動後、カードはオープンドライバーで動作します",
  "it would also change {package}": "{package} も変更されます",
- "NVIDIA: the open driver, nouveau": "NVIDIA: オープンドライバー nouveau"
+ "nouveau (open)": "nouveau (オープン)",
+ "installing {series}…": "{series} をインストール中…",
+ "Downloading and building it for this computer. It may take more than 10 minutes. You can keep using the system.": "ダウンロードして、このコンピューター用にビルドしています。10 分以上かかることがあります。その間もシステムを使えます。",
+ "To go back to the open driver, undo the installation in the Timeline.": "オープンドライバーに戻すには、「タイムライン」でインストールを元に戻します。",
+ "{series} installed": "{series} インストール済み",
+ "The driver takes effect after a restart.": "ドライバーは再起動後に有効になります。",
+ "{series} available": "{series} 利用可能",
+ "Faster in games and video, and needed to use the card with the AI models. The download is large and the system asks for your approval. It takes effect after a restart.": "ゲームや動画が速くなり、AI モデルでカードを使うために必要です。ダウンロードは大きく、システムが承認を求めます。再起動後に有効になります。",
+ "no version found": "バージョンが見つかりません",
+ "The package lists of this computer have no NVIDIA driver for this card. Looking for one needs the internet.": "このコンピューターのパッケージ一覧には、このカード用の NVIDIA ドライバーがありません。探すにはインターネットが必要です。",
+ "Looking…": "検索中…",
+ "Look": "探す",
+ "Card": "カード",
+ "Driver in use": "使用中のドライバー",
+ "NVIDIA driver": "NVIDIA ドライバー"
 }

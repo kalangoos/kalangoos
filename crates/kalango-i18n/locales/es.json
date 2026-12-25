@@ -6559,5 +6559,19 @@
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "El controlador de NVIDIA no se instaló: {why}. Una parte se quedó: {error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "se quitó el controlador de NVIDIA; tras reiniciar, la tarjeta usa el libre",
  "it would also change {package}": "también cambiaría {package}",
- "NVIDIA: the open driver, nouveau": "NVIDIA: el controlador libre, nouveau"
+ "nouveau (open)": "nouveau (abierto)",
+ "installing {series}…": "instalando la {series}…",
+ "Downloading and building it for this computer. It may take more than 10 minutes. You can keep using the system.": "Descargando y compilando para este equipo. Puede tardar más de 10 minutos. Puedes seguir usando el sistema.",
+ "To go back to the open driver, undo the installation in the Timeline.": "Para volver al controlador abierto, deshaz la instalación en «Cronología».",
+ "{series} installed": "{series} instalado",
+ "The driver takes effect after a restart.": "El controlador se aplica después de reiniciar.",
+ "{series} available": "{series} disponible",
+ "Faster in games and video, and needed to use the card with the AI models. The download is large and the system asks for your approval. It takes effect after a restart.": "Más rápido en juegos y vídeo, y necesario para usar la tarjeta con los modelos de IA. La descarga es grande y el sistema pide tu aprobación. Se aplica después de reiniciar.",
+ "no version found": "ninguna versión encontrada",
+ "The package lists of this computer have no NVIDIA driver for this card. Looking for one needs the internet.": "Las listas de paquetes de este equipo no tienen un controlador de NVIDIA para esta tarjeta. Buscar uno requiere internet.",
+ "Looking…": "Buscando…",
+ "Look": "Buscar",
+ "Card": "Tarjeta",
+ "Driver in use": "Controlador en uso",
+ "NVIDIA driver": "Controlador de NVIDIA"
 }

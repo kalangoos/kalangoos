@@ -6559,5 +6559,19 @@
  "NVIDIA's driver was not installed: {why}. Part of it stayed: {error}": "Le pilote de NVIDIA n’a pas été installé : {why}. Une partie est restée : {error}",
  "NVIDIA's driver was taken out; after a restart the card works with the open one": "le pilote de NVIDIA a été retiré ; après un redémarrage, la carte utilise le pilote libre",
  "it would also change {package}": "cela modifierait aussi {package}",
- "NVIDIA: the open driver, nouveau": "NVIDIA : le pilote libre, nouveau"
+ "nouveau (open)": "nouveau (libre)",
+ "installing {series}…": "installation de {series}…",
+ "Downloading and building it for this computer. It may take more than 10 minutes. You can keep using the system.": "Téléchargement et compilation pour cet ordinateur. Cela peut prendre plus de 10 minutes. Vous pouvez continuer à utiliser le système.",
+ "To go back to the open driver, undo the installation in the Timeline.": "Pour revenir au pilote libre, annulez l’installation dans « Chronologie ».",
+ "{series} installed": "{series} installé",
+ "The driver takes effect after a restart.": "Le pilote prend effet après un redémarrage.",
+ "{series} available": "{series} disponible",
+ "Faster in games and video, and needed to use the card with the AI models. The download is large and the system asks for your approval. It takes effect after a restart.": "Plus rapide dans les jeux et la vidéo, et nécessaire pour utiliser la carte avec les modèles d’IA. Le téléchargement est volumineux et le système demande votre approbation. Prend effet après un redémarrage.",
+ "no version found": "aucune version trouvée",
+ "The package lists of this computer have no NVIDIA driver for this card. Looking for one needs the internet.": "Les listes de paquets de cet ordinateur n’ont pas de pilote NVIDIA pour cette carte. En chercher un nécessite internet.",
+ "Looking…": "Recherche…",
+ "Look": "Rechercher",
+ "Card": "Carte",
+ "Driver in use": "Pilote utilisé",
+ "NVIDIA driver": "Pilote NVIDIA"
 }
