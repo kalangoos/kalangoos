@@ -85,7 +85,7 @@ env:
   AUDIO_REF: 93cf5eb1bb710b61113d76905815fa307135b89f
   MIND_REF: 073b1cead9699a970d97e9d796fa74dbac989705
   VIRTUALDESK_REF: a05836dba8dd941cba957580d808e31ee5841e03
-  TRAIN_REF: ee848ac705b9c1b4a1736dc1d859359fc21f7aeb
+  TRAIN_REF: 562c11d3e056acf274bad5553f644c19127d3ef1
   FLUXOS_REF: 4f57e06ef2bfd9abb3d0a13a27525fcaf459a82a
 
 jobs:
@@ -331,6 +331,7 @@ jobs:
             poc/.deps/src/llama.cpp/build-imagem/bin/llama-server
             poc/.deps/src/llama.cpp/build-imagem/bin/lib*.so*
             poc/.deps/moli
+            poc/.deps/treino
             pecas-manifesto/llama.txt
           key: ${{ steps.chave.outputs.chave }}
       - uses: ./.github/actions/apt
@@ -344,8 +345,10 @@ jobs:
           # glslc and the SPIR-V headers (apt-get download, no sudo) and Moli; then llama.cpp itself
           KALANGO_SEM_LAYER_SHELL=1 KALANGO_DEPS="glslc spirv-headers" poc/setup-deps.sh
           imagem/dependencias.sh llama
+          # what Kalango Train trains with: source and llama-quantize (no Python package, no model)
+          imagem/dependencias.sh treino
           imagem/manifesto-pecas.sh gravar llama poc/.deps/src/llama.cpp/build-imagem/bin/llama-server \
-            poc/.deps/src/llama.cpp/build-imagem/bin/lib*.so* poc/.deps/moli
+            poc/.deps/src/llama.cpp/build-imagem/bin/lib*.so* poc/.deps/moli poc/.deps/treino
       - name: Conferir (o Moli ausente não derruba a montagem da imagem, só a deixa sem ele)
         run: |
           test -x poc/.deps/moli/moli && test -x poc/.deps/src/llama.cpp/build-imagem/bin/llama-server

@@ -567,6 +567,17 @@ if quer KALANGO_IMAGEM_TRAIN "$TRAIN/target/release/kalango-train-app" "o Kalang
   # (os casos do portão, que o programa lê ao lado de si mesmo: sem os de segurança nenhum modelo treinado é aprovado)
   d usr/lib/kalango/train/avaliacao
   install -m 644 "$TRAIN"/testes/avaliacao/*.jsonl "$C/usr/lib/kalango/train/avaliacao/"
+  # (o que ele usa para treinar, só código: a ferramenta, o conversor e o llama-quantize. Sem isto o app abre e não treina)
+  TREINO=$DEPS/treino
+  for f in liquid-finetune/COMMIT liquid-finetune/pyproject.toml llama.cpp/convert_hf_to_gguf.py llama.cpp/build/bin/llama-quantize; do
+    [ -s "$TREINO/$f" ] || { echo "falta $TREINO/$f: rode imagem/dependencias.sh treino" >&2; exit 1; }
+  done
+  # (o Train recusa outro commit: melhor saber aqui do que depois de instalado)
+  grep -q "\"$(cat "$TREINO/liquid-finetune/COMMIT")\"" "$TRAIN/crates/train-runner/src/env.rs" || {
+    echo "o liquid-finetune de imagem/dependencias.sh não é o que o Kalango Train aceita (PINNED_COMMIT)" >&2; exit 1; }
+  d usr/lib/kalango/treino
+  cp -r --no-preserve=ownership "$TREINO/." "$C/usr/lib/kalango/treino/"
+  chmod -R u=rwX,go=rX "$C/usr/lib/kalango/treino"
   for b in kalango-train-app kalango-train; do ln -s "../lib/kalango/train/$b" "$C/usr/bin/$b"; done
   install -m 644 imagem/train/os.kalango.Train.desktop "$C/usr/share/applications/os.kalango.Train.desktop"
   d usr/share/icons/hicolor/512x512/apps
@@ -815,7 +826,8 @@ for b in "$C"/usr/libexec/kalango/*.bin "$C"/usr/libexec/kalango/kalangod "$C"/u
          "$C"/usr/libexec/kalango/kalango-entrada "$C"/usr/libexec/kalango/kalango-instalador \
          "$C"/usr/lib/kalango/llama/llama-server "$C"/usr/lib/kalango/llama/*.so "$C"/usr/lib/kalango/moli \
          "$C"/usr/lib/kalango/remote/kalango-remote "$C"/usr/lib/kalango/remote/kalango-remote-core "$C"/usr/bin/kalango-audio \
-         "$C"/usr/bin/kalango-virtualdesk "$C"/usr/lib/kalango/kalango-fluxosd "$C"/usr/lib/kalango/train/kalango-train*; do
+         "$C"/usr/bin/kalango-virtualdesk "$C"/usr/lib/kalango/kalango-fluxosd "$C"/usr/lib/kalango/train/kalango-train* \
+         "$C"/usr/lib/kalango/treino/llama.cpp/build/bin/llama-quantize; do
   [ -f "$b" ] || continue
   bibliotecas_chamadas "$b"
 done | sort -u | comm -23 - "$W/sonames.txt" > "$W/faltam.txt"
