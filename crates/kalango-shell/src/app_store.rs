@@ -1505,8 +1505,8 @@ mod list_tests {
         assert!(installed[0].installed(), "installed: the card opens the app");
         assert_eq!(installed[0].kind, tr("App"));
 
-        // (an app of the shelf that is in no catalog here and not installed stays out, as before)
+        // (an app of the shelf that is in no catalog here and not installed stays out; those that come with KalangoOS are listed)
         let all = list_apps(&AppsQuery { shelf: &shelf, catalog: &[], query: "", category: "", flatpaks: &none, user_remotes: &none, desktop_of: &|_, _| None });
-        assert_eq!(all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["os.kalango.Mind"]);
+        assert_eq!(all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["os.kalango.Mind", "os.kalango.Train"]);
     }
 }

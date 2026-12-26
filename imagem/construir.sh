@@ -67,6 +67,7 @@ PAC=$(grep -v '^\s*#' imagem/pacotes.txt | tr -s ' \n' ',' | sed 's/^,//; s/,$//
 # VirtualDesk precisam estar na raiz de pacotes, que é a etapa 1: por isso a decisão vem antes dela)
 VDESK=${KALANGO_VIRTUALDESK_DIR:-$ROOT/../kalango-virtualdesk}
 FLUXOS=${KALANGO_FLUXOS_DIR:-$ROOT/../kalango-fluxos}
+TRAIN=${KALANGO_TRAIN_DIR:-$ROOT/../kalango-train}
 quer() {  # quer NOME-DA-VARIÁVEL BINÁRIO TEXTO → 0 se deve entrar; 1 se não; sai com erro se foi exigido e falta
   local modo=${!1:-auto}
   [ "${KALANGO_IMAGEM_SEM_APPS:-0}" = 1 ] && modo=0
@@ -397,7 +398,9 @@ fi
 #   VirtualDesk (GPL-3.0-or-later): /usr/bin/kalango-virtualdesk, o atalho, os ícones e as dependências de execução
 #     (QEMU, UEFI, TPM: pacotes do Ubuntu, abaixo) mais uma regra do udev que libera o /dev/kvm à pessoa da sessão;
 #   Fluxos (Apache-2.0): /usr/lib/kalango/kalango-fluxosd e as unidades de usuário do systemd. O serviço é por ativação
-#     de soquete (kalango-fluxos.socket): nada roda até alguém falar com ele, e ele sai sozinho depois de 10 min ocioso.
+#     de soquete (kalango-fluxos.socket): nada roda até alguém falar com ele, e ele sai sozinho depois de 10 min ocioso;
+#   Kalango Train (GPL-3.0-only; KALANGO_TRAIN_DIR, KALANGO_IMAGEM_TRAIN): os quatro programas em /usr/lib/kalango/train,
+#     o atalho e o ícone. Nenhum serviço, nenhum modelo e nenhum ambiente de treino: a pessoa instala o ambiente pelo app.
 # KALANGO_IMAGEM_PUBLICAVEL=1 (posto pela CI que publica): a ISO tem de poder ser publicada, e então tudo o que falta
 # para isso é erro em vez de aviso: lista de dependências, procedência dos apps, código-fonte da GPL, nenhum modelo.
 PUBLICAVEL=${KALANGO_IMAGEM_PUBLICAVEL:-0}
@@ -550,6 +553,39 @@ if quer KALANGO_IMAGEM_VIRTUALDESK "$VDESK/target/release/kalango-virtualdesk" "
     echo "o VirtualDesk (GPL-3.0-or-later) só entra numa ISO publicável com o código-fonte do commit $VD_COMMIT ao lado (KALANGO_VIRTUALDESK_FONTE=...tar.gz)" >&2; exit 1
   else
     echo "AVISO: ISO local com o VirtualDesk (GPL-3.0-or-later) sem o código-fonte junto: não a publique (KALANGO_VIRTUALDESK_FONTE)" >&2
+  fi
+fi
+if quer KALANGO_IMAGEM_TRAIN "$TRAIN/target/release/kalango-train-app" "o Kalango Train"; then
+  # (os quatro juntos na mesma pasta: o app e a linha de comando acham o isolamento do treino (kalango-train-sandbox) e o
+  # instalador do ambiente (kalango-train-ambiente) ao lado de si mesmos, nunca pelo PATH. Um que falte só apareceria na
+  # hora de treinar: por isso é erro aqui)
+  d usr/lib/kalango/train
+  for b in kalango-train-app kalango-train kalango-train-sandbox kalango-train-ambiente; do
+    [ -x "$TRAIN/target/release/$b" ] || { echo "falta $TRAIN/target/release/$b: compile o Kalango Train com imagem/compilar-train.sh $TRAIN" >&2; exit 1; }
+    install -m 755 "$TRAIN/target/release/$b" "$C/usr/lib/kalango/train/$b"
+  done
+  # (os casos do portão, que o programa lê ao lado de si mesmo: sem os de segurança nenhum modelo treinado é aprovado)
+  d usr/lib/kalango/train/avaliacao
+  install -m 644 "$TRAIN"/testes/avaliacao/*.jsonl "$C/usr/lib/kalango/train/avaliacao/"
+  for b in kalango-train-app kalango-train; do ln -s "../lib/kalango/train/$b" "$C/usr/bin/$b"; done
+  install -m 644 imagem/train/os.kalango.Train.desktop "$C/usr/share/applications/os.kalango.Train.desktop"
+  d usr/share/icons/hicolor/512x512/apps
+  install -m 644 "$TRAIN/assets/marca/icone-kalango-train.png" "$C/usr/share/icons/hicolor/512x512/apps/os.kalango.Train.png"
+  # (as duas pastas já nascem com a conta, fechadas, para a guarda do kernel do kalangod as conhecer desde o começo da
+  # sessão, como a do Mind: a das conversas guardadas e do que a pessoa aprovou, e a do registro dos modelos e do ambiente)
+  install -d -m 700 "$C/etc/skel/.local/share/kalango/train" "$C/etc/skel/.local/share/kalango-train"
+  inventario "$TRAIN" usr/share/doc/kalango/train "$TRAIN/target/release/kalango-train-app"
+  # (a GPL-3.0: como no VirtualDesk, a ISO publicável só o leva com o tar.gz do fonte desse commit ao lado)
+  FONTE=${KALANGO_TRAIN_FONTE:-}
+  TR_COMMIT=$(cat "$C/usr/share/doc/kalango/train/COMMIT")
+  if [ -n "$FONTE" ]; then
+    [ -f "$FONTE" ] || { echo "KALANGO_TRAIN_FONTE: não existe $FONTE" >&2; exit 1; }
+    case "$(basename "$FONTE")" in *"$TR_COMMIT"*) ;; *) echo "KALANGO_TRAIN_FONTE: o nome de $FONTE não tem o commit $TR_COMMIT do binário" >&2; exit 1 ;; esac
+    printf 'O Kalango Train (/usr/lib/kalango/train) é software livre sob a GPL-3.0-only (LICENSE, nesta pasta).\nO código-fonte correspondente destes binários (commit %s) é distribuído junto desta ISO, no arquivo\n%s\n(GPLv3, seção 6).\n' "$TR_COMMIT" "$(basename "$FONTE")" > "$C/usr/share/doc/kalango/train/FONTE.txt"
+  elif [ "$PUBLICAVEL" = 1 ]; then
+    echo "o Kalango Train (GPL-3.0-only) só entra numa ISO publicável com o código-fonte do commit $TR_COMMIT ao lado (KALANGO_TRAIN_FONTE=...tar.gz)" >&2; exit 1
+  else
+    echo "AVISO: ISO local com o Kalango Train (GPL-3.0-only) sem o código-fonte junto: não a publique (KALANGO_TRAIN_FONTE)" >&2
   fi
 fi
 if quer KALANGO_IMAGEM_FLUXOS "$FLUXOS/target/release/kalango-fluxosd" "o serviço dos agentes e fluxos (kalango-fluxosd)"; then
@@ -779,7 +815,7 @@ for b in "$C"/usr/libexec/kalango/*.bin "$C"/usr/libexec/kalango/kalangod "$C"/u
          "$C"/usr/libexec/kalango/kalango-entrada "$C"/usr/libexec/kalango/kalango-instalador \
          "$C"/usr/lib/kalango/llama/llama-server "$C"/usr/lib/kalango/llama/*.so "$C"/usr/lib/kalango/moli \
          "$C"/usr/lib/kalango/remote/kalango-remote "$C"/usr/lib/kalango/remote/kalango-remote-core "$C"/usr/bin/kalango-audio \
-         "$C"/usr/bin/kalango-virtualdesk "$C"/usr/lib/kalango/kalango-fluxosd; do
+         "$C"/usr/bin/kalango-virtualdesk "$C"/usr/lib/kalango/kalango-fluxosd "$C"/usr/lib/kalango/train/kalango-train*; do
   [ -f "$b" ] || continue
   bibliotecas_chamadas "$b"
 done | sort -u | comm -23 - "$W/sonames.txt" > "$W/faltam.txt"

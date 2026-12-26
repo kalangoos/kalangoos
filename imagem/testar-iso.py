@@ -927,6 +927,57 @@ def mind_up(c, user):
     return good, pid.group(1) if pid else ""
 
 
+def train(c, user, vm_dir):
+    """Kalango Train in the image, when it is there (imagem/construir.sh, KALANGO_IMAGEM_TRAIN): its four programs together
+    and with every library, the launcher entry, icon, licence, crates and source note; its folder comes with the account and
+    a process in the agents' slice does not open it; the app opens from the launcher in a scope of its own and its receiver
+    answers. (Training itself needs an NVIDIA card and the environment the person installs: not here.)"""
+    have, _ = c.run("test -e /usr/lib/kalango/train/kalango-train-app && echo sim")
+    if have.strip() != "sim":
+        print("      (o Kalango Train não está nesta ISO)")
+        return True
+    uid = c.uid(user)
+    rt = f"/run/user/{uid}"
+    sysd = f"XDG_RUNTIME_DIR={rt} DBUS_SESSION_BUS_ADDRESS=unix:path={rt}/bus"
+    lib, doc = "/usr/lib/kalango/train", "/usr/share/doc/kalango/train"
+    names = ("kalango-train-app", "kalango-train", "kalango-train-sandbox", "kalango-train-ambiente")
+    files = " ".join([f"{lib}/{n}" for n in names] + [f"{doc}/{n}" for n in ("LICENSE", "NOTICE", "COMMIT", "DEPENDENCIAS.txt")]
+                     + ["/usr/bin/kalango-train", "/usr/bin/kalango-train-app", "/usr/share/applications/os.kalango.Train.desktop",
+                        "/usr/share/icons/hicolor/512x512/apps/os.kalango.Train.png"])
+    out, _ = c.run(f"for f in {files}; do test -s $f || echo FALTA $f; done; ldd {' '.join(f'{lib}/{n}' for n in names)} | grep 'not found'; "
+                   f"ls {lib}/avaliacao/*.jsonl | wc -l; kalango-train --version; stat -c 'pasta %a' ~/.local/share/kalango/train ~/.local/share/kalango-train")
+    good = check("FALTA" not in out and "not found" not in out and "kalango-train 0." in out and out.count("pasta 700") == 2 and "4" in out.split(),
+                 "Train: os quatro programas (sem biblioteca faltando), o atalho, o ícone, a licença, as crates, os casos do portão e as duas pastas fechadas da conta", out)
+    lsm, _ = c.run("cat /sys/kernel/security/lsm")
+    for folder in ("kalango/train", "kalango-train"):
+        probe = f"/home/{user}/.local/share/{folder}/guarda-teste"
+        c.run(f"echo x > {probe}")
+        out, code = c.run(f"{sysd} systemd-run --user --slice=kalango-agentes.slice --wait --pipe --quiet cat {probe} 2>&1")
+        if "bpf" in lsm:
+            good &= check(code != 0 and ("not permitted" in out or "negada" in out.lower()), f"Train: um agente NÃO abre ~/.local/share/{folder} (eBPF)", out)
+        c.run(f"rm -f {probe}")
+    awake(c, vm_dir)
+    c.run(f"echo {base64.b64encode(GIO_PY.encode()).decode()} | base64 -d > /tmp/gio-kalango.py")
+    gui = "cd / && python3 /tmp/gio-kalango.py --shell"
+    niri = f"NIRI_SOCKET=$(ls {rt}/niri.*.sock | head -1) niri msg"
+    # (the name of a process has 15 characters)
+    out, _ = c.run(f"({gui} exec kalango-shell abrir-app os.kalango.Train >/tmp/train-app.log 2>&1); sleep 15; "
+                   f"p=$(pgrep -u {uid} -x kalango-train-a | head -1); test -n \"$p\" && echo ABERTO && cat /proc/$p/cgroup; "
+                   f"{niri} windows | grep -i -A1 'os.kalango.Train'; tail -3 /tmp/train-app.log", 60)
+    good &= check("ABERTO" in out and "os.kalango.Train" in out and re.search(r"/app\.slice/app-kalango-os\.kalango\.Train-\d+\.scope", out),
+                  "Train: o app abre pelo lançador do shell, num escopo próprio da app.slice, e fica de pé", out)
+    try:
+        print("      a tela da VM com o app: " + screenshot(vm_dir, "train-app"))
+    except OSError as e:
+        print(f"      (sem a foto da tela: o monitor do QEMU em {vm_dir} não respondeu: {e})")
+    c.run(f"pkill -u {uid} -x kalango-train-a")
+    # ---- the receiver: the service the app starts, on the socket where the agent sends its traces
+    out, _ = c.run(f"(XDG_RUNTIME_DIR={rt} setsid kalango-train daemon >/tmp/traind.log 2>&1 &); sleep 3; stat -c '%a %U' {rt}/kalango/traind.sock; "
+                   f"pkill -u {uid} -x kalango-train; tail -3 /tmp/traind.log")
+    good &= check(f"600 {user}" in out, "Train: o receptor sobe e só a pessoa usa o soquete dele", out)
+    return good
+
+
 def mind(c, user, vm_dir):
     """Kalango Mind (kalangoos/kalango-mind at the release's MIND_REF; imagem/construir.sh): the service, the person's command
     line and the app are in the system, with the licence, the crates and the commit; the service starts on demand through
@@ -1314,6 +1365,7 @@ def main():
         if mind_in_image(c):
             good &= mind(c, user, os.path.dirname(os.path.abspath(sock)))
             good &= remote_and_audio(c, user, os.path.dirname(os.path.abspath(sock)), password)
+        good &= train(c, user, os.path.dirname(os.path.abspath(sock)))
         good &= session_limits(c, user, password)
         if mind_in_image(c):
             good &= mind_oomd(c, user, password)

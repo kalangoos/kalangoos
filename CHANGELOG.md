@@ -28,6 +28,8 @@ prévias de desenvolvimento ([docs/LANCAMENTO.md](docs/LANCAMENTO.md)).
   não erra mais a partição nova num disco com a numeração incompleta, o que podia formatar uma da pessoa.
   A instalação com criptografia não termina mais em erro quando a sessão ao vivo ainda segura o disco.
 - **Organizar esta pasta:** o agente propõe a lista inteira, você aprova uma vez e um desfazer devolve tudo.
+- **Kalango Train:** o app que treina o modelo local com as conversas que você aprovar. Só troca o modelo do agente se o
+  novo for melhor e seguro nos testes, e o de fábrica volta com um botão. O treino pede uma placa NVIDIA.
 
 ## [0.1.3] — 2026-12-23
 

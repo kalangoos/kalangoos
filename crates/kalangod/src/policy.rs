@@ -263,6 +263,12 @@ pub const KALANGO_PROTECTED: &[&str] = &[
     // (a file tool that could read it would go around the scopes, one that could write it could plant "confirmed"
     // knowledge)
     "~/.local/share/kalango/mind",
+    // Kalango Train: the kept conversations and what the person approved for training. An agent that could read it would
+    // see every conversation, one that could write it could approve its own answers
+    "~/.local/share/kalango/train",
+    // its other folder: the registry that says which trained model the agent may use, and the training environment, whose
+    // programs run as the person
+    "~/.local/share/kalango-train",
     // the Mind's confirmation codes (`%t` = the caller's `$XDG_RUNTIME_DIR`, `/run/user/UID`): what the person's own
     // session reads to confirm something an agent asked to remember. An agent that could read one would confirm its
     // own request. The folder is made when the service first needs it, so the rule goes by its place, not by what is

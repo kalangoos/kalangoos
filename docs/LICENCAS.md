@@ -16,6 +16,7 @@
 | Kalango Remote (na ISO; repositório próprio, derivado do RustDesk) | Projeto KalangoOS sobre o RustDesk | AGPL-3.0 (arquivo `LICENCE` do repositório) |
 | Kalango Audio (na ISO; repositório próprio) | Projeto KalangoOS | GPL-3.0-or-later (README e `Cargo.toml` do repositório) |
 | Kalango Mind (na ISO; repositório próprio) | Projeto KalangoOS | GPL-3.0-or-later (`LICENSE` e `Cargo.toml` do repositório; vai em `/usr/share/doc/kalango/mind/`) |
+| Kalango Train (na ISO quando compilado ao lado; repositório próprio) | Projeto KalangoOS | GPL-3.0-only (`LICENSE` e `Cargo.toml` do repositório; vai em `/usr/share/doc/kalango/train/`, com o código-fonte ao lado da ISO publicada) |
 | llama.cpp (motor dos modelos locais, na ISO) | ggml-org | MIT |
 | Compositor base (niri ou cosmic-comp) | Projetos de código aberto | GPL-3.0 |
 | Inter, Roboto, Ubuntu, JetBrains Mono | Google Fonts / autores | SIL OFL 1.1 / Ubuntu Font Licence |
