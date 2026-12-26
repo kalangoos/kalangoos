@@ -71,6 +71,7 @@ kalango-mind ~ o Kalango Mind: idem
 kalango-remote ~ o Kalango Remote: idem
 kalango-sessao
 kalango-shell
+kalango-train ~ o Kalango Train: idem
 kalango-virtualdesk ~ o VirtualDesk: idem
 kalangod
 kill

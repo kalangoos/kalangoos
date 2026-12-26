@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Name=Kalango Train
+GenericName=Treino de modelos
+GenericName[en]=Model training
+GenericName[de]=Modelltraining
+GenericName[es]=Entrenamiento de modelos
+GenericName[fr]=Entraînement de modèles
+GenericName[it]=Addestramento di modelli
+GenericName[ja]=モデルの学習
+GenericName[ru]=Обучение моделей
+GenericName[zh_CN]=模型训练
+Comment=Escolha as conversas, treine o modelo local na sua placa e só troque se ele melhorar
+Comment[en]=Choose the conversations, train the local model on your graphics card and switch only if it improves
+Comment[de]=Wählen Sie die Gespräche aus, trainieren Sie das lokale Modell auf Ihrer Grafikkarte und wechseln Sie nur, wenn es besser wird
+Comment[es]=Elige las conversaciones, entrena el modelo local en tu tarjeta gráfica y cámbialo solo si mejora
+Comment[fr]=Choisissez les conversations, entraînez le modèle local sur votre carte graphique et n'en changez que s'il s'améliore
+Comment[it]=Scegli le conversazioni, addestra il modello locale sulla tua scheda grafica e cambialo solo se migliora
+Comment[ja]=会話を選び、ローカルモデルをお使いのグラフィックカードで学習させ、良くなったときだけ切り替えます
+Comment[ru]=Выберите разговоры, обучите локальную модель на своей видеокарте и переключайтесь, только если она стала лучше
+Comment[zh_CN]=选择对话，用你的显卡训练本地模型，只有变得更好时才切换
+Exec=kalango-train-app
+Icon=os.kalango.Train
+Terminal=false
+Categories=Development;
+StartupWMClass=os.kalango.Train
+Keywords=treino;treinar;training;modelo;model;dataset;lora;gguf;avaliação;evaluation;

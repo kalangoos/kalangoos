@@ -706,3 +706,20 @@ dois microcódigos estão no initramfs e reprova uma ISO publicável acima de 1,
 - As fontes de escritas além da latina, cirílica, grega e CJK (`fonts-noto-core`) não estão.
 - Peças mais novas que o `linux-firmware` do Ubuntu 26.04, como os Wi-Fi MediaTek MT7927 e Realtek RTL8922DE e o amplificador de som AW88399 de alguns notebooks Lenovo, esperam o Ubuntu trazer o arquivo.
 - Uma máquina virtual prova que o arquivo está lá e que o kernel o carrega. Que uma placa funcione, só num computador com ela.
+
+## 8. Kalango Train dentro da ISO
+
+O Kalango Train (GPL-3.0-only) entra quando os programas dele estão compilados ao lado (`KALANGO_TRAIN_DIR`;
+`KALANGO_IMAGEM_TRAIN`: `auto`, `1` exige, `0` nunca). Compile com `imagem/compilar-train.sh PASTA`: um programa por vez,
+porque cada um tem o próprio jeito de registrar a aprovação da pessoa e o cargo os juntaria. O que vai:
+
+- em `/usr/lib/kalango/train/`, juntos: o app (`kalango-train-app`), a linha de comando e receptor de rastros (`kalango-train`),
+  o isolamento do treino (`kalango-train-sandbox`) e o instalador do ambiente (`kalango-train-ambiente`); os dois primeiros
+  também em `/usr/bin`, por link;
+- o atalho `os.kalango.Train.desktop` (nove idiomas), o ícone e a entrada na Central de Apps;
+- a pasta dos dados, `~/.local/share/kalango/train` (0700), que nasce com a conta e que nenhum agente abre;
+- a licença, o `NOTICE`, as crates e o commit em `/usr/share/doc/kalango/train/`. Uma ISO publicável exige o código-fonte
+  desse commit ao lado dela (`KALANGO_TRAIN_FONTE`).
+
+Nenhum serviço sobe sozinho, e não vão nem modelo nem ambiente de treino: a pessoa instala o ambiente pelo app, que mostra
+o tamanho e as licenças antes. O treino pede uma placa NVIDIA com o driver.
