@@ -15,8 +15,8 @@ protected_paths = ["~/.ssh", "~/.gnupg", "~/.local/share/keyrings",
   # memórias antigas o motor dos agentes já propôs ao Mind (uma pasta só dela, com o arquivo temporário de cada
   # gravação dentro: um agente que a escrevesse as daria por levadas)
   "~/.local/share/kalango/mind", "%t/kalango/mind-confirm", "~/.local/share/kalango/memoria-migrada",
-  # o Kalango Train: as conversas guardadas, o que a pessoa aprovou para treinar e os modelos treinados
-  "~/.local/share/kalango/train",
+  # o Kalango Train: as conversas guardadas e o que a pessoa aprovou para treinar; o registro dos modelos e o ambiente
+  "~/.local/share/kalango/train", "~/.local/share/kalango-train",
   # o Flatpak da pessoa: uma exceção global alarga o que um app criativo aberto pelo kalangod vê
   "~/.local/share/flatpak/overrides", "~/.config/flatpak",
   # a pasta do cofre: os segredos cifrados e o arquivo de cada gravação

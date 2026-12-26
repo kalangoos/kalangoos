@@ -564,13 +564,16 @@ if quer KALANGO_IMAGEM_TRAIN "$TRAIN/target/release/kalango-train-app" "o Kalang
     [ -x "$TRAIN/target/release/$b" ] || { echo "falta $TRAIN/target/release/$b: compile o Kalango Train com imagem/compilar-train.sh $TRAIN" >&2; exit 1; }
     install -m 755 "$TRAIN/target/release/$b" "$C/usr/lib/kalango/train/$b"
   done
+  # (os casos do portão, que o programa lê ao lado de si mesmo: sem os de segurança nenhum modelo treinado é aprovado)
+  d usr/lib/kalango/train/avaliacao
+  install -m 644 "$TRAIN"/testes/avaliacao/*.jsonl "$C/usr/lib/kalango/train/avaliacao/"
   for b in kalango-train-app kalango-train; do ln -s "../lib/kalango/train/$b" "$C/usr/bin/$b"; done
   install -m 644 imagem/train/os.kalango.Train.desktop "$C/usr/share/applications/os.kalango.Train.desktop"
   d usr/share/icons/hicolor/512x512/apps
   install -m 644 "$TRAIN/assets/marca/icone-kalango-train.png" "$C/usr/share/icons/hicolor/512x512/apps/os.kalango.Train.png"
-  # (a pasta dos dados já nasce com a conta, fechada, para a guarda do kernel do kalangod a conhecer desde o começo da
-  # sessão, como a do Mind: nela estão as conversas guardadas e o que a pessoa aprovou para treinar)
-  install -d -m 700 "$C/etc/skel/.local/share/kalango/train"
+  # (as duas pastas já nascem com a conta, fechadas, para a guarda do kernel do kalangod as conhecer desde o começo da
+  # sessão, como a do Mind: a das conversas guardadas e do que a pessoa aprovou, e a do registro dos modelos e do ambiente)
+  install -d -m 700 "$C/etc/skel/.local/share/kalango/train" "$C/etc/skel/.local/share/kalango-train"
   inventario "$TRAIN" usr/share/doc/kalango/train "$TRAIN/target/release/kalango-train-app"
   # (a GPL-3.0: como no VirtualDesk, a ISO publicável só o leva com o tar.gz do fonte desse commit ao lado)
   FONTE=${KALANGO_TRAIN_FONTE:-}
@@ -812,7 +815,7 @@ for b in "$C"/usr/libexec/kalango/*.bin "$C"/usr/libexec/kalango/kalangod "$C"/u
          "$C"/usr/libexec/kalango/kalango-entrada "$C"/usr/libexec/kalango/kalango-instalador \
          "$C"/usr/lib/kalango/llama/llama-server "$C"/usr/lib/kalango/llama/*.so "$C"/usr/lib/kalango/moli \
          "$C"/usr/lib/kalango/remote/kalango-remote "$C"/usr/lib/kalango/remote/kalango-remote-core "$C"/usr/bin/kalango-audio \
-         "$C"/usr/bin/kalango-virtualdesk "$C"/usr/lib/kalango/kalango-fluxosd "$C"/usr/lib/kalango/train/*; do
+         "$C"/usr/bin/kalango-virtualdesk "$C"/usr/lib/kalango/kalango-fluxosd "$C"/usr/lib/kalango/train/kalango-train*; do
   [ -f "$b" ] || continue
   bibliotecas_chamadas "$b"
 done | sort -u | comm -23 - "$W/sonames.txt" > "$W/faltam.txt"

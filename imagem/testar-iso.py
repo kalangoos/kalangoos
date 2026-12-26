@@ -945,16 +945,17 @@ def train(c, user, vm_dir):
                      + ["/usr/bin/kalango-train", "/usr/bin/kalango-train-app", "/usr/share/applications/os.kalango.Train.desktop",
                         "/usr/share/icons/hicolor/512x512/apps/os.kalango.Train.png"])
     out, _ = c.run(f"for f in {files}; do test -s $f || echo FALTA $f; done; ldd {' '.join(f'{lib}/{n}' for n in names)} | grep 'not found'; "
-                   "kalango-train --version; stat -c 'pasta %a' ~/.local/share/kalango/train")
-    good = check("FALTA" not in out and "not found" not in out and "kalango-train 0." in out and "pasta 700" in out,
-                 "Train: os quatro programas (sem biblioteca faltando), o atalho, o ícone, a licença, as crates e a pasta fechada da conta", out)
-    probe = f"/home/{user}/.local/share/kalango/train/guarda-teste"
-    c.run(f"echo x > {probe}")
-    out, code = c.run(f"{sysd} systemd-run --user --slice=kalango-agentes.slice --wait --pipe --quiet cat {probe} 2>&1")
+                   f"ls {lib}/avaliacao/*.jsonl | wc -l; kalango-train --version; stat -c 'pasta %a' ~/.local/share/kalango/train ~/.local/share/kalango-train")
+    good = check("FALTA" not in out and "not found" not in out and "kalango-train 0." in out and out.count("pasta 700") == 2 and "4" in out.split(),
+                 "Train: os quatro programas (sem biblioteca faltando), o atalho, o ícone, a licença, as crates, os casos do portão e as duas pastas fechadas da conta", out)
     lsm, _ = c.run("cat /sys/kernel/security/lsm")
-    if "bpf" in lsm:
-        good &= check(code != 0 and ("not permitted" in out or "negada" in out.lower()), "Train: um agente NÃO abre a pasta dele (eBPF)", out)
-    c.run(f"rm -f {probe}")
+    for folder in ("kalango/train", "kalango-train"):
+        probe = f"/home/{user}/.local/share/{folder}/guarda-teste"
+        c.run(f"echo x > {probe}")
+        out, code = c.run(f"{sysd} systemd-run --user --slice=kalango-agentes.slice --wait --pipe --quiet cat {probe} 2>&1")
+        if "bpf" in lsm:
+            good &= check(code != 0 and ("not permitted" in out or "negada" in out.lower()), f"Train: um agente NÃO abre ~/.local/share/{folder} (eBPF)", out)
+        c.run(f"rm -f {probe}")
     awake(c, vm_dir)
     c.run(f"echo {base64.b64encode(GIO_PY.encode()).decode()} | base64 -d > /tmp/gio-kalango.py")
     gui = "cd / && python3 /tmp/gio-kalango.py --shell"

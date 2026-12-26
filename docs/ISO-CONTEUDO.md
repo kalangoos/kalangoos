@@ -717,7 +717,9 @@ porque cada um tem o próprio jeito de registrar a aprovação da pessoa e o car
   o isolamento do treino (`kalango-train-sandbox`) e o instalador do ambiente (`kalango-train-ambiente`); os dois primeiros
   também em `/usr/bin`, por link;
 - o atalho `os.kalango.Train.desktop` (nove idiomas), o ícone e a entrada na Central de Apps;
-- a pasta dos dados, `~/.local/share/kalango/train` (0700), que nasce com a conta e que nenhum agente abre;
+- os casos de avaliação e de segurança do portão, em `/usr/lib/kalango/train/avaliacao/`;
+- as pastas `~/.local/share/kalango/train` (conversas e aprovações) e `~/.local/share/kalango-train` (registro dos modelos e
+  ambiente de treino), 0700, que nascem com a conta e que nenhum agente abre;
 - a licença, o `NOTICE`, as crates e o commit em `/usr/share/doc/kalango/train/`. Uma ISO publicável exige o código-fonte
   desse commit ao lado dela (`KALANGO_TRAIN_FONTE`).
 
