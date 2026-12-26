@@ -10,7 +10,7 @@ name: Release
 #
 # The pieces of the ISO that do not depend on each other are built in jobs that run at the same time, and the ISO job only
 # assembles them: the OS binaries (binarios), the kernel, niri, llama.cpp + Moli, Kalango Remote, Kalango Audio, Kalango
-# Mind, Kalango VirtualDesk and the root filesystem of Ubuntu packages (rootfs). Each piece is cached by everything that changes its result (the key is
+# Mind, Kalango VirtualDesk, Kalango Train and the root filesystem of Ubuntu packages (rootfs). Each piece is cached by everything that changes its result (the key is
 # written in its job), so a run that changes nothing in a piece reuses it. This workflow has no pull request trigger:
 # it only runs on a tag, on a schedule or a push of main, and by hand, so no pull request can restore or write these caches.
 #
@@ -85,6 +85,7 @@ env:
   AUDIO_REF: 93cf5eb1bb710b61113d76905815fa307135b89f
   MIND_REF: 073b1cead9699a970d97e9d796fa74dbac989705
   VIRTUALDESK_REF: a05836dba8dd941cba957580d808e31ee5841e03
+  TRAIN_REF: 4a6631f2cda7a6efb4f09aa0718a91c750481f2b
   FLUXOS_REF: 4f57e06ef2bfd9abb3d0a13a27525fcaf459a82a
 
 jobs:
@@ -330,6 +331,7 @@ jobs:
             poc/.deps/src/llama.cpp/build-imagem/bin/llama-server
             poc/.deps/src/llama.cpp/build-imagem/bin/lib*.so*
             poc/.deps/moli
+            poc/.deps/treino
             pecas-manifesto/llama.txt
           key: ${{ steps.chave.outputs.chave }}
       - uses: ./.github/actions/apt
@@ -343,8 +345,10 @@ jobs:
           # glslc and the SPIR-V headers (apt-get download, no sudo) and Moli; then llama.cpp itself
           KALANGO_SEM_LAYER_SHELL=1 KALANGO_DEPS="glslc spirv-headers" poc/setup-deps.sh
           imagem/dependencias.sh llama
+          # what Kalango Train trains with: source and llama-quantize (no Python package, no model)
+          imagem/dependencias.sh treino
           imagem/manifesto-pecas.sh gravar llama poc/.deps/src/llama.cpp/build-imagem/bin/llama-server \
-            poc/.deps/src/llama.cpp/build-imagem/bin/lib*.so* poc/.deps/moli
+            poc/.deps/src/llama.cpp/build-imagem/bin/lib*.so* poc/.deps/moli poc/.deps/treino
       - name: Conferir (o Moli ausente não derruba a montagem da imagem, só a deixa sem ele)
         run: |
           test -x poc/.deps/moli/moli && test -x poc/.deps/src/llama.cpp/build-imagem/bin/llama-server
@@ -548,6 +552,68 @@ jobs:
       - name: Conferir o manifesto
         run: imagem/manifesto-pecas.sh conferir mind
 
+  train:
+    name: Kalango Train
+    if: ${{ !inputs.somente-kernel }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      chave: ${{ steps.chave.outputs.chave }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # key: the pinned commit + the build environment and the crate list's script + the month (GTK 4 comes from the
+      # Ubuntu archive at build time)
+      - name: Chave do cache
+        id: chave
+        env:
+          HASH: ${{ hashFiles('.github/actions/preparar/action.yml', '.github/actions/apt/action.yml', 'imagem/lista-crates.sh', 'imagem/compilar-train.sh') }}
+        run: echo "chave=train-${TRAIN_REF}-${HASH}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kalangoos/kalango-train
+          ref: ${{ env.TRAIN_REF }}
+          path: apps/kalango-train
+          persist-credentials: false
+      - name: Cache do Kalango Train
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/kalango-train/target/release/kalango-train-app
+            apps/kalango-train/target/release/kalango-train
+            apps/kalango-train/target/release/kalango-train-sandbox
+            apps/kalango-train/target/release/kalango-train-ambiente
+            apps/kalango-train/target/release/DEPENDENCIAS.txt
+            pecas-manifesto/train.txt
+          key: ${{ steps.chave.outputs.chave }}
+      - uses: ./.github/actions/preparar
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          cargo-cache: "false"
+          # (the app needs only GTK 4, which Ubuntu 24.04 has: no layer shell, VTE, Poppler or GStreamer)
+          gtk: "false"
+          pacotes-extras: libgtk-4-dev
+      # the four programs, one build each (imagem/compilar-train.sh says why)
+      - name: Compilar
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          imagem/compilar-train.sh apps/kalango-train
+          # (the crates and their licences, for the image's DEPENDENCIAS.txt, as in the Mind's job)
+          (cd apps/kalango-train && cargo fetch --locked --target x86_64-unknown-linux-gnu)
+          r=apps/kalango-train/target/release
+          imagem/lista-crates.sh apps/kalango-train > "$r/DEPENDENCIAS.txt"
+          imagem/manifesto-pecas.sh gravar train "$r/kalango-train-app" "$r/kalango-train" "$r/kalango-train-sandbox" \
+            "$r/kalango-train-ambiente" "$r/DEPENDENCIAS.txt"
+      - name: Conferir o manifesto
+        run: imagem/manifesto-pecas.sh conferir train
+
   virtualdesk:
     name: Kalango VirtualDesk
     if: ${{ !inputs.somente-kernel }}
@@ -686,7 +752,7 @@ jobs:
 
   imagem:
     name: ISO (montar e instalar numa VM)
-    needs: [escopo, binarios, kernel, niri, llama, remote, audio, mind, virtualdesk, rootfs]
+    needs: [escopo, binarios, kernel, niri, llama, remote, audio, mind, virtualdesk, train, rootfs]
     if: ${{ !(github.event_name == 'push' && github.ref_type == 'branch' || inputs.somente-pecas || inputs.somente-kernel || github.event.schedule == '40 3 * * 0,2-6' && needs.escopo.outputs.completo != 'sim') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -782,6 +848,13 @@ jobs:
           ref: ${{ env.VIRTUALDESK_REF }}
           path: apps/kalango-virtualdesk
           persist-credentials: false
+      # (Kalango Train's icon, evaluation cases and licence, and its source, which goes next to the ISO: GPL-3.0, section 6)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kalangoos/kalango-train
+          ref: ${{ env.TRAIN_REF }}
+          path: apps/kalango-train
+          persist-credentials: false
       # every piece comes from the job that built it, by the exact key; a miss is an error, never a silent rebuild
       - name: Kernel (do cache)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -864,6 +937,18 @@ jobs:
             pecas-manifesto/virtualdesk.txt
           key: ${{ needs.virtualdesk.outputs.chave }}
           fail-on-cache-miss: true
+      - name: Kalango Train (do cache)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/kalango-train/target/release/kalango-train-app
+            apps/kalango-train/target/release/kalango-train
+            apps/kalango-train/target/release/kalango-train-sandbox
+            apps/kalango-train/target/release/kalango-train-ambiente
+            apps/kalango-train/target/release/DEPENDENCIAS.txt
+            pecas-manifesto/train.txt
+          key: ${{ needs.train.outputs.chave }}
+          fail-on-cache-miss: true
       # the OS binaries of this very run (job binarios): the same crates, compiled once
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -874,7 +959,7 @@ jobs:
           set -euo pipefail
           # each cached piece against the manifest written by the run that built it (SHA-256 of every file); the manifests
           # travel with the ISO (PROVENIENCIA-PECAS.txt), so the published ISO says which run built each piece
-          for p in niri llama remote audio mind virtualdesk rootfs; do imagem/manifesto-pecas.sh conferir "$p"; done
+          for p in niri llama remote audio mind virtualdesk train rootfs; do imagem/manifesto-pecas.sh conferir "$p"; done
           # (what is inside rootfs/raiz.tar is compared with its list by imagem/construir.sh, which starts from it)
           mkdir -p dist-iso
           { echo "KalangoOS: peças da ISO vindas de cache, com o run e o commit que as construíram e o SHA-256 de cada arquivo."
@@ -885,7 +970,8 @@ jobs:
             apps/kalango-remote/target/release/kalango-remote apps/kalango-remote/target/release/kalango-remote-core \
             apps/kalango-remote/kalangoos/.deps/bin/cloudflared apps/kalango-audio/target/release/kalango-audio \
             apps/kalango-mind/target/release/kalango-knowd apps/kalango-mind/target/release/kalango-mind \
-            apps/kalango-mind/target/release/kalango-mind-app apps/kalango-virtualdesk/target/release/kalango-virtualdesk
+            apps/kalango-mind/target/release/kalango-mind-app apps/kalango-virtualdesk/target/release/kalango-virtualdesk \
+            apps/kalango-train/target/release/kalango-train*
           for f in target/release/kalango-shell target/release/kalangod target/release/kalango-agente target/release/kalango-aprovacao \
                    target/release/kalango-entrada target/release/kalango-instalador target/release/kalango-tela \
                    poc/.deps/src/niri/target/release/niri poc/.deps/moli/moli rootfs/raiz.tar \
@@ -965,6 +1051,12 @@ jobs:
           nome="kalango-virtualdesk-${VIRTUALDESK_REF}"
           git -C apps/kalango-virtualdesk archive --format=tar.gz --prefix="$nome/" -o "$PWD/dist-iso/$nome-src.tar.gz" "$VIRTUALDESK_REF"
           echo "KALANGO_VIRTUALDESK_FONTE=$PWD/dist-iso/$nome-src.tar.gz" >> "$GITHUB_ENV"
+      - name: Código-fonte do Kalango Train (GPL)
+        run: |
+          set -euo pipefail
+          nome="kalango-train-${TRAIN_REF}"
+          git -C apps/kalango-train archive --format=tar.gz --prefix="$nome/" -o "$PWD/dist-iso/$nome-src.tar.gz" "$TRAIN_REF"
+          echo "KALANGO_TRAIN_FONTE=$PWD/dist-iso/$nome-src.tar.gz" >> "$GITHUB_ENV"
       - name: Montar a ISO
         env:
           KALANGO_REMOTE_DIR: ${{ github.workspace }}/apps/kalango-remote
@@ -972,7 +1064,9 @@ jobs:
           KALANGO_MIND_DIR: ${{ github.workspace }}/apps/kalango-mind
           KALANGO_VIRTUALDESK_DIR: ${{ github.workspace }}/apps/kalango-virtualdesk
           KALANGO_FLUXOS_DIR: ${{ github.workspace }}/apps/kalango-fluxos-pecas
+          KALANGO_TRAIN_DIR: ${{ github.workspace }}/apps/kalango-train
           KALANGO_IMAGEM_VIRTUALDESK: "1"
+          KALANGO_IMAGEM_TRAIN: "1"
           KALANGO_IMAGEM_FLUXOS: ${{ steps.fluxos.outputs.incluir }}
           # what an ISO needs to be published (licences, crate lists, commits, the GPL source) is an error when missing
           KALANGO_IMAGEM_PUBLICAVEL: "1"
@@ -1070,4 +1164,4 @@ jobs:
           case "$VERSAO" in 0.*|*-*) prerelease="--prerelease" ;; esac
           gh release create "$TAG" dist/* --draft $prerelease --verify-tag \
             --title "KalangoOS $VERSAO" \
-            --notes "KalangoOS $VERSAO: a ISO para instalar (x86_64, UEFI; testada numa VM: sessão ao vivo, instalação e o primeiro boot do sistema instalado), com o Kalango VirtualDesk (GPL-3.0-or-later; o código-fonte está em kalango-virtualdesk-*-src.tar.gz) e o serviço dos Fluxos, e os binários. Em desenvolvimento: veja o README."
+            --notes "KalangoOS $VERSAO: a ISO para instalar (x86_64, UEFI; testada numa VM: sessão ao vivo, instalação e o primeiro boot do sistema instalado), com o Kalango VirtualDesk (GPL-3.0-or-later; o código-fonte está em kalango-virtualdesk-*-src.tar.gz), o Kalango Train (GPL-3.0-only; em kalango-train-*-src.tar.gz) e o serviço dos Fluxos, e os binários. Em desenvolvimento: veja o README."

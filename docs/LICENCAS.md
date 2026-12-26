@@ -17,6 +17,7 @@
 | Kalango Audio (na ISO; repositório próprio) | Projeto KalangoOS | GPL-3.0-or-later (README e `Cargo.toml` do repositório) |
 | Kalango Mind (na ISO; repositório próprio) | Projeto KalangoOS | GPL-3.0-or-later (`LICENSE` e `Cargo.toml` do repositório; vai em `/usr/share/doc/kalango/mind/`) |
 | Kalango Train (na ISO quando compilado ao lado; repositório próprio) | Projeto KalangoOS | GPL-3.0-only (`LICENSE` e `Cargo.toml` do repositório; vai em `/usr/share/doc/kalango/train/`, com o código-fonte ao lado da ISO publicada) |
+| liquid-finetune (só o código, para o Kalango Train) | Liquid AI | MIT (`/usr/lib/kalango/treino/liquid-finetune/LICENSE`) |
 | llama.cpp (motor dos modelos locais, na ISO) | ggml-org | MIT |
 | Compositor base (niri ou cosmic-comp) | Projetos de código aberto | GPL-3.0 |
 | Inter, Roboto, Ubuntu, JetBrains Mono | Google Fonts / autores | SIL OFL 1.1 / Ubuntu Font Licence |
