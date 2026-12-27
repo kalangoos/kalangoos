@@ -948,6 +948,12 @@ def train(c, user, vm_dir):
                    f"ls {lib}/avaliacao/*.jsonl | wc -l; kalango-train --version; stat -c 'pasta %a' ~/.local/share/kalango/train ~/.local/share/kalango-train")
     good = check("FALTA" not in out and "not found" not in out and "kalango-train 0." in out and out.count("pasta 700") == 2 and "4" in out.split(),
                  "Train: os quatro programas (sem biblioteca faltando), o atalho, o ícone, a licença, as crates, os casos do portão e as duas pastas fechadas da conta", out)
+    tool = "/usr/lib/kalango/treino"
+    out, _ = c.run(f"for f in liquid-finetune/COMMIT liquid-finetune/LICENSE llama.cpp/LICENSE llama.cpp/convert_hf_to_gguf.py; do "
+                   f"test -s {tool}/$f || echo FALTA $f; done; {tool}/llama.cpp/build/bin/llama-quantize --help 2>&1 | grep -c Q4_K_M; "
+                   "kalango-train ambiente ver")
+    good &= check("FALTA" not in out and out.split()[:1] != ["0"] and "faltam arquivos do sistema" not in out and "huggingface.co" in out,
+                  "Train: a ferramenta de treino, o conversor e o llama-quantize estão na imagem, e o plano do ambiente diz o que baixa", out)
     lsm, _ = c.run("cat /sys/kernel/security/lsm")
     for folder in ("kalango/train", "kalango-train"):
         probe = f"/home/{user}/.local/share/{folder}/guarda-teste"

@@ -716,6 +716,8 @@ porque cada um tem o próprio jeito de registrar a aprovação da pessoa e o car
 - em `/usr/lib/kalango/train/`, juntos: o app (`kalango-train-app`), a linha de comando e receptor de rastros (`kalango-train`),
   o isolamento do treino (`kalango-train-sandbox`) e o instalador do ambiente (`kalango-train-ambiente`); os dois primeiros
   também em `/usr/bin`, por link;
+- `/usr/lib/kalango/treino`: o código do liquid-finetune (MIT), o conversor para GGUF e o `llama-quantize` do llama.cpp (MIT),
+  nos commits de `imagem/dependencias.sh treino`. Os pacotes do Python e o modelo a pessoa baixa pelo app, se quiser treinar;
 - o atalho `os.kalango.Train.desktop` (nove idiomas), o ícone e a entrada na Central de Apps;
 - os casos de avaliação e de segurança do portão, em `/usr/lib/kalango/train/avaliacao/`;
 - as pastas `~/.local/share/kalango/train` (conversas e aprovações) e `~/.local/share/kalango-train` (registro dos modelos e

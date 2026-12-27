@@ -7,7 +7,7 @@
 #   - o resto pelo poc/setup-deps.sh (Moli, glslc e os cabeçalhos SPIR-V do Vulkan, gtk4-layer-shell…).
 #
 #   imagem/dependencias.sh            tudo o que falta
-#   imagem/dependencias.sh niri       só o niri  ·  llama: só o llama.cpp
+#   imagem/dependencias.sh niri       só o niri  ·  llama: só o llama.cpp  ·  treino: só o que o Kalango Train usa para treinar
 #
 # Pacotes do sistema que a compilação usa (a CI instala; aqui, se faltar algum, o erro diz qual): cmake, clang,
 # libvulkan-dev e as bibliotecas de desenvolvimento do niri (libudev, libgbm, libxkbcommon, libinput, libseat,
@@ -26,6 +26,10 @@ LLAMA_REPO=https://github.com/ggml-org/llama.cpp.git
 LLAMA_COMMIT=b1b770d90d94cad9e9ea5b993bdbc383a522fb28
 # (a interface web do llama-server, que o agente não usa mas a compilação exige: a versão publicada para esse commit)
 LLAMA_UI=b12428
+# (a ferramenta de treino do Kalango Train: só o código, MIT; o commit é o mesmo que o Train confere antes de usar,
+# PINNED_COMMIT em crates/train-runner/src/env.rs do repositório dele)
+FINETUNE_REPO=https://github.com/Liquid4All/liquid-finetune.git
+FINETUNE_COMMIT=f773cb715c34320d587f6c456ec0c031330c87c4
 
 pegar() {  # pegar <repositório> <commit> <pasta>
   local repo=$1 commit=$2 dir=$3
@@ -74,5 +78,27 @@ if [ "$O_QUE" = tudo ] || [ "$O_QUE" = llama ]; then
     -DLLAMA_BUILD_MTMD=ON >/dev/null
   cmake --build "$L/build-imagem" --target llama-server ggml-vulkan -j"$(nproc)"
   ls "$L/build-imagem/bin/llama-server" "$L/build-imagem/bin/libggml-vulkan.so" >/dev/null
+fi
+if [ "$O_QUE" = tudo ] || [ "$O_QUE" = treino ]; then
+  # poc/.deps/treino, que vira /usr/lib/kalango/treino: o código do liquid-finetune, o conversor para GGUF do llama.cpp e o
+  # llama-quantize. Nenhum pacote do Python e nenhum modelo: isso a pessoa baixa pelo Train, se quiser treinar
+  echo ">> treino (liquid-finetune $FINETUNE_COMMIT, llama.cpp $LLAMA_COMMIT)"
+  L=$DEPS/src/llama.cpp F=$DEPS/src/liquid-finetune T=$DEPS/treino
+  [ -d "$L/.git" ] || pegar "$LLAMA_REPO" "$LLAMA_COMMIT" "$L"
+  pegar "$FINETUNE_REPO" "$FINETUNE_COMMIT" "$F"
+  # (um programa só, sem bibliotecas ao lado: ele roda isolado; e para qualquer x86-64, porque é a conta simples que ele faz)
+  cmake -S "$L" -B "$L/build-quantizar" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF \
+    -DGGML_SSE42=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_OPENMP=OFF \
+    -DGGML_CUDA=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF >/dev/null
+  cmake --build "$L/build-quantizar" --target llama-quantize -j"$(nproc)"
+  rm -rf "$T"
+  mkdir -p "$T/liquid-finetune" "$T/llama.cpp/build/bin"
+  git -C "$F" archive "$FINETUNE_COMMIT" src pyproject.toml LICENSE | tar -x -C "$T/liquid-finetune"
+  echo "$FINETUNE_COMMIT" > "$T/liquid-finetune/COMMIT"
+  git -C "$L" archive "$LLAMA_COMMIT" convert_hf_to_gguf.py conversion gguf-py/gguf gguf-py/LICENSE gguf-py/pyproject.toml LICENSE \
+    | tar -x -C "$T/llama.cpp"
+  echo "$LLAMA_COMMIT" > "$T/llama.cpp/COMMIT"
+  install -m 755 "$L/build-quantizar/bin/llama-quantize" "$T/llama.cpp/build/bin/llama-quantize"
 fi
 echo ">> pronto"
