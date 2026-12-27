@@ -890,6 +890,7 @@ jobs:
             poc/.deps/src/llama.cpp/build-imagem/bin/llama-server
             poc/.deps/src/llama.cpp/build-imagem/bin/lib*.so*
             poc/.deps/moli
+            poc/.deps/treino
             pecas-manifesto/llama.txt
           key: ${{ needs.llama.outputs.chave }}
           fail-on-cache-miss: true
